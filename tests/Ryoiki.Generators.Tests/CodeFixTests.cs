@@ -26,9 +26,14 @@ public sealed class CodeFixTests
         await Leads(new IdCodeFix(), "RYK002", source, "Use CartId.New()", Fixed);
     }
 
-    [Fact]
-    public async Task A_default_argument_has_no_fix() => Assert.Empty(await Fixes(
-        new IdCodeFix(), "RYK002", Sources.Everything + "\nstatic class Use { static void Bad(CartId id = default) { } }"));
+    /// <summary>A default argument must be a constant, and nothing ever equals a new ID.</summary>
+    [Theory]
+    [InlineData("static void Bad(CartId id = default) { }")]
+    [InlineData("static bool Bad(CartId id) => id == default;")]
+    [InlineData("static bool Bad(CartId id) => (default(CartId)) != id;")]
+    [InlineData("static bool Bad(CartId id) => id.Equals(new CartId());")]
+    public async Task An_empty_id_that_a_new_one_cannot_replace_has_no_fix(string member) => Assert.Empty(
+        await Fixes(new IdCodeFix(), "RYK002", Sources.Everything + $"\nstatic class Use {{ {member} }}"));
 
     [Theory]
     [InlineData("Add [Require<SignedIn>]", "[Feature(Verb.Post, \"/carts\"), Require<SignedIn>]")]

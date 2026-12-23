@@ -25,7 +25,8 @@ public sealed class IdCodeFix : CodeFixProvider
             || model?.GetTypeInfo(empty, context.CancellationToken) is not { } types
             || (types.Type ?? types.ConvertedType) is not INamedTypeSymbol type
             // The default of a parameter must be a constant.
-            || empty.FirstAncestorOrSelf<EqualsValueClauseSyntax>() is { Parent: ParameterSyntax })
+            || empty.FirstAncestorOrSelf<EqualsValueClauseSyntax>() is { Parent: ParameterSyntax }
+            || IsCompared(empty))
         {
             return;
         }
@@ -37,5 +38,28 @@ public sealed class IdCodeFix : CodeFixProvider
                 _ => Task.FromResult(context.Document.WithSyntaxRoot(root.ReplaceNode(empty, create))),
                 nameof(IdCodeFix)),
             context.Diagnostics);
+    }
+
+    /// <summary>Nothing equals a new ID, so there the fix would compile and quietly change what the code does.</summary>
+    private static bool IsCompared(ExpressionSyntax empty)
+    {
+        SyntaxNode operand = empty;
+        while (operand.Parent is ParenthesizedExpressionSyntax)
+        {
+            operand = operand.Parent;
+        }
+
+        return operand.Parent switch
+        {
+            BinaryExpressionSyntax comparison =>
+                comparison.IsKind(SyntaxKind.EqualsExpression) || comparison.IsKind(SyntaxKind.NotEqualsExpression),
+            ArgumentSyntax { Parent.Parent: InvocationExpressionSyntax call } => call.Expression switch
+            {
+                MemberAccessExpressionSyntax member => member.Name.Identifier.ValueText.EndsWith("Equals", System.StringComparison.Ordinal),
+                IdentifierNameSyntax name => name.Identifier.ValueText.EndsWith("Equals", System.StringComparison.Ordinal),
+                _ => false,
+            },
+            _ => false,
+        };
     }
 }
