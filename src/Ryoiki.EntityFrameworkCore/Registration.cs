@@ -30,6 +30,7 @@ public static class RyoikiBuilderExtensions
     {
         var options = new WorkerOptions();
         configure(options);
+        options.Validate();
         builder.Services.Replace(ServiceDescriptor.Singleton(options));
         return builder;
     }

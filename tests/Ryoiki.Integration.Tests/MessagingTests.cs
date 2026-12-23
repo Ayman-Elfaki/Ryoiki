@@ -236,6 +236,53 @@ public sealed class MessagingTests(Postgres postgres)
     }
 
     [Fact]
+    public async Task Work_that_a_shutdown_interrupts_is_given_back_without_an_attempt()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        await Publish(shop, 3);
+        using var stopping = new CancellationTokenSource();
+        var runs = 0;
+        var dispatcher = Dispatcher(shop, _ =>
+        {
+            if (++runs == 2)
+            {
+                stopping.Cancel();
+                stopping.Token.ThrowIfCancellationRequested();
+            }
+
+            return Task.FromResult<Delivery>(new Delivery.Done());
+        });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => dispatcher.RunOnce(stopping.Token));
+        Assert.Equal(1L, await shop.Scalar<long>("SELECT count(*) FROM orders.outbox WHERE done_at IS NOT NULL AND attempts = 1"));
+        Assert.Equal(2L, await shop.Scalar<long>(
+            "SELECT count(*) FROM orders.outbox WHERE done_at IS NULL AND attempts = 0 AND lease_token IS NULL AND lease_until IS NULL"));
+
+        // Nobody has to wait for the leases to expire.
+        Assert.Equal(2, await dispatcher.RunOnce(Token));
+    }
+
+    [Fact]
+    public async Task A_job_that_this_host_does_not_know_yet_is_left_for_another_one()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase(), workers: options => options.MaxAttempts = 2);
+        await shop.In(async services =>
+        {
+            services.GetRequiredKeyedService<IJobScheduler>("orders").Enqueue("from-the-next-version", null, ShopApp.Start);
+            return await services.GetRequiredKeyedService<IUnitOfWork>("orders").Commit(Token);
+        });
+
+        const string Dead = "SELECT count(*) FROM orders.jobs WHERE name = 'from-the-next-version' AND dead_at IS NOT NULL";
+        await shop.Services.RunDueWork(Token);
+        Assert.Equal(0L, await shop.Scalar<long>(Dead));
+
+        shop.Clock.Advance(TimeSpan.FromMinutes(5));
+        await shop.Services.RunDueWork(Token);
+        Assert.Equal(1L, await shop.Scalar<long>(Dead));
+        Assert.Contains("No job is named", await shop.Scalar<string>("SELECT failure FROM orders.jobs WHERE dead_at IS NOT NULL"));
+    }
+
+    [Fact]
     public async Task A_cancellation_that_is_not_a_shutdown_does_not_stop_the_workers()
     {
         var interrupt = new CancelFirstClaim();

@@ -58,7 +58,9 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             : type.Has("OnAttribute") ? parser.Event()
             : type.Attribute("JobAttribute") is { } job ? parser.Job(job)
             : null;
-        if (handler is { Outcome: Outcome.Decision or Outcome.Decisions } || handler?.Arguments.Any(argument => argument.Load is not null) == true)
+        if (handler is { Outcome: Outcome.Decision or Outcome.Decisions } or { Kind: HandlerKind.Job }
+            || handler?.Arguments.Any(argument =>
+                argument.Load is not null || argument.Kind is ArgumentKind.JobScheduler or ArgumentKind.UnitOfWork) == true)
         {
             found.Stored.Add(type);
         }
@@ -151,7 +153,7 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
 
         if (modules.Count > 0 && found.Databases.IsEmpty && InOrder(found.Stored).FirstOrDefault() is { } stored)
         {
-            Report(Rules.ModuleShape, stored, $"{stored.Name} loads or saves aggregates, but {modules[0].Name} has no class deriving from ModuleDbContext");
+            Report(Rules.ModuleShape, stored, $"{stored.Name} needs a database for its aggregates or jobs, but {modules[0].Name} has no class deriving from ModuleDbContext");
         }
 
         // Without a database nothing is committed, so nothing can be lost.

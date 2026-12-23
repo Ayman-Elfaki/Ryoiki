@@ -157,7 +157,8 @@ has processed in the same transaction as its changes:
 - What a handler writes to its module's database happens once.
 - What it does elsewhere, such as sending an email, can happen twice. Make it idempotent, or queue a job for it.
 
-Events are delivered in the order they were raised, unless one has to be retried: then later ones overtake it.
+One host delivers events in the order they were raised, unless one has to be retried: then later ones overtake it. Several
+hosts share the work, so an event can also overtake one that another host is still handling.
 
 A failed event is retried with growing delays and is kept as dead after 8 attempts, with the reason in the `failure` column.
 Clear `dead_at` and `attempts` to try again.
@@ -170,6 +171,9 @@ an event again after that time, those handlers run a second time.
 When you give an event a new version, keep a handler for the old one until its events are gone. An event whose handlers all
 expect another version is retried and then kept as dead. One that nobody handles in any version is simply done.
 
+That matters while a new version is rolled out: an old host that knows no handler for an event is done with it, and a handler
+that only the new hosts have never sees it. So deploy the handler of a new event everywhere first, and what raises it after that.
+
 The class name of a handler is its identity. Renaming it while events are in flight can run it twice.
 
 ## Jobs
@@ -180,6 +184,13 @@ only if the surrounding change commits.
 
 Like events, jobs run **at least once**: a worker that dies between a job's commit and reporting it leaves the job to be run
 again. Make jobs idempotent. The usual pattern of loading what still needs work does that by itself.
+
+A shutdown cancels the `CancellationToken` of the job that is running. If the job stops because of it, that does not count as
+an attempt, and any host can take it again at once.
+
+A job is queued under its name, and a workflow's timeout under the names of the workflow, the state and the method. A job
+whose name no host knows is retried, because another host may already have a newer version, and is then kept as dead. So
+after renaming or removing one, what was queued before ends up as dead, including the next occurrence of a recurring job.
 
 A job must finish within its lease (`WorkerOptions.LeaseDuration`, one minute by default, starting when the job does). After
 that another worker may start it again. A job that takes its worker down with it is given up after 8 attempts, like one that fails.
