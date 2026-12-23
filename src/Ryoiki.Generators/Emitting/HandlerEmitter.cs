@@ -26,7 +26,7 @@ internal static class HandlerEmitter
     {
         var message = model.Message ?? Success;
         var access = feature.IsPublic ? "public" : "internal";
-        var commits = module.Database is not null && feature.Verb != "GET" && !message.EndsWith(".Query");
+        var commits = module.Database is not null && !feature.Reads;
         var code = new CodeWriter();
         using (code.Type(model.Type))
         {
@@ -37,8 +37,9 @@ internal static class HandlerEmitter
                 var parameter = model.Message is null ? $"{Success} message = default" : $"{message} message";
                 using (code.Block($"public async {TaskOf}<global::Ryoiki.Result<{feature.Response}>> Handle({parameter}, {Token} = default)"))
                 {
-                    code.Line($"global::Ryoiki.Next<{feature.Response}> run = () => Execute(message, cancellationToken);");
+                    // Behaviors get a denied caller as a result, like any other error.
                     var behaviors = module.Behaviors.Concat(feature.Behaviors).ToList();
+                    code.Line($"global::Ryoiki.Next<{feature.Response}> run = () => {(behaviors.Count > 0 ? "global::Ryoiki.FeatureRuntime.Run(() => Execute(message, cancellationToken))" : "Execute(message, cancellationToken)")};");
                     for (var i = behaviors.Count - 1; i >= 0; i--)
                     {
                         code.Line($"var next{i} = run;");
@@ -184,9 +185,12 @@ internal static class HandlerEmitter
                     }
 
                     code.Line("};");
+                    var early = model.States.Where(state =>
+                        advances.All(handler => handler.State != state.Name) && advances.Any(handler => state.Later.Contains(handler.State!))).ToList();
+                    code.Line($"global::System.Func<{workflow}, bool> isEarly = static current => {(early.Count == 0 ? "false" : $"current is {string.Join(" or ", early.Select(state => state.Type))}")};");
                     var begin = start is null ? "null" : $"() => {workflow}.{start.Method}(message).As<{workflow}>()";
                     code.Line(Once(module,
-                        $"global::Ryoiki.WorkflowRuntime.Deliver<{workflow}, {id}>({store}, message.{group.First().Key}, {group.Key.EventName.Literal()}, {begin}, advance, cancellationToken)"));
+                        $"global::Ryoiki.WorkflowRuntime.Deliver<{workflow}, {id}>({store}, message.{group.First().Key}, {group.Key.EventName.Literal()}, {begin}, advance, isEarly, cancellationToken)"));
                 }
             }
 
@@ -300,13 +304,13 @@ internal static class HandlerEmitter
                 ReturnIfFailed(code, "outcome", "error", fail);
                 break;
             case Outcome.Decision:
-                code.Line($"var staged = {store}.{(model.Updates ? "Update" : "Add")}(outcome);");
+                code.Line($"var staged = {store}.Save(outcome);");
                 ReturnIfFailed(code, "staged", "error", fail);
                 code.Line($"staged.TryGetValue(out {model.State}? state);");
                 break;
             case Outcome.Decisions:
                 code.Line("await global::Ryoiki.FeatureRuntime.CommitEach(");
-                code.Line($"    {store}, {UnitOfWork(module)}, outcome, {(model.Updates ? "true" : "false")},");
+                code.Line($"    {store}, {UnitOfWork(module)}, outcome,");
                 code.Line($"    {Resolve("global::Microsoft.Extensions.Logging.ILoggerFactory")}, cancellationToken);");
                 break;
         }

@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Ryoiki.EntityFrameworkCore;
 using Ryoiki.Testing;
 using Shop.Orders.Contracts;
 using Shop.Orders.Domain;
@@ -116,6 +117,14 @@ public sealed class PersistenceTests(Postgres postgres)
     }
 
     [Fact]
+    public void Json_columns_restore_collections()
+    {
+        var column = new JsonColumnConverter<NonEmpty<Address>>();
+        var addresses = NonEmpty.Of(new Address("Main St 1", "Berlin"));
+        Assert.Equal(addresses, column.ConvertFromProvider(column.ConvertToProvider(addresses)));
+    }
+
+    [Fact]
     public async Task Corrupt_rows_are_reported_clearly()
     {
         await using var shop = new ShopApp(await postgres.CreateDatabase());
@@ -142,7 +151,7 @@ public sealed class PersistenceTests(Postgres postgres)
             await Transition<Order.Draft, Order.Draft>(shop, ids[1], order => order.Add(Line("C")));
 
             await FeatureRuntime.CommitEach(
-                store, UnitOfWork(services), drafts.Select(draft => draft.Expire()), updates: true,
+                store, UnitOfWork(services), drafts.Select(draft => draft.Expire()),
                 services.GetRequiredService<ILoggerFactory>(), TestContext.Current.CancellationToken);
         });
 

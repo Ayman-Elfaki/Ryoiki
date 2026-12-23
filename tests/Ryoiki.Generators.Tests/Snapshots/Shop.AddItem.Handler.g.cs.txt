@@ -37,7 +37,7 @@ partial class AddItem
             found_cart.TryGetValue(out global::Shop.Cart.Open? loaded_cart);
 
             var outcome = global::Shop.AddItem.Handle(message, loaded_cart!);
-            var staged = global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IAggregateStore<global::Shop.Cart, global::Shop.CartId>>(services).Update(outcome);
+            var staged = global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IAggregateStore<global::Shop.Cart, global::Shop.CartId>>(services).Save(outcome);
             if (staged.TryGetValue(out global::Ryoiki.Error? error))
             {
                 return error;

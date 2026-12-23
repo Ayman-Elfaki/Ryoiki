@@ -37,9 +37,17 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(type, "needs a known verb and a route");
         }
 
-        if (verb == "GET" && model.Outcome is Outcome.Decision or Outcome.Decisions)
+        // Reads never commit, so whatever they decide or queue would be lost.
+        var reads = verb == "GET" || _message?.Name == "Query";
+        var kind = verb == "GET" ? "Verb.Get feature" : "feature with a Query";
+        if (reads && model.Outcome is Outcome.Decision or Outcome.Decisions)
         {
-            return Fail(type, "is a Verb.Get feature but returns a Decision; reads never write");
+            return Fail(type, $"is a {kind} but returns a Decision; reads never write");
+        }
+
+        if (reads && _arguments.Any(argument => argument.Kind == ArgumentKind.JobScheduler))
+        {
+            return Fail(type, $"is a {kind} but takes an IJobScheduler; reads never commit, so the job would never run");
         }
 
         var wire = new List<WireModel>();
@@ -94,6 +102,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             Feature = new FeatureModel(
                 verb,
                 route,
+                reads,
                 response?.FullName() ?? "global::Ryoiki.Success",
                 model.Outcome == Outcome.Decision && respond is not null,
                 validate is not null,
@@ -137,9 +146,9 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(type, "sets both Cron and Every");
         }
 
-        if (cron is not null && cron.Split([' '], StringSplitOptions.RemoveEmptyEntries).Length != 5)
+        if (cron is not null && CronParser.Problem(cron) is { } problem)
         {
-            return Fail(type, $"has an invalid cron expression '{cron}'; it needs five fields");
+            return Fail(type, $"has an invalid cron expression '{cron}'; {problem}");
         }
 
         if (every is not null && (!TimeSpan.TryParse(every, CultureInfo.InvariantCulture, out interval) || interval <= TimeSpan.Zero))
@@ -255,8 +264,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             isAsync,
             decided?.FullName(),
             aggregate?.FullName(),
-            aggregate?.IdType()?.FullName(),
-            _arguments.Any(argument => argument.Load is { } load && load.Aggregate == aggregate?.FullName()));
+            aggregate?.IdType()?.FullName());
     }
 
     private static bool HoldsState(ITypeSymbol type) =>

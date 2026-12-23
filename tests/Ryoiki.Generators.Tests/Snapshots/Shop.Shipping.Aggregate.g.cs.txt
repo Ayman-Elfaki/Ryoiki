@@ -17,6 +17,13 @@ partial record Shipping : global::Ryoiki.IAggregate<global::Shop.CartId>
         public override int GetHashCode() => Id.GetHashCode();
     }
 
+    partial record Packed : global::Ryoiki.IState
+    {
+        public bool Equals(Packed? other) => other is not null && Id == other.Id;
+
+        public override int GetHashCode() => Id.GetHashCode();
+    }
+
     partial record Over : global::Ryoiki.IState
     {
         public bool Equals(Over? other) => other is not null && Id == other.Id;

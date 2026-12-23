@@ -24,7 +24,6 @@ public static class FeatureRuntime
         IAggregateStore<TAggregate, TId> store,
         IUnitOfWork unitOfWork,
         IEnumerable<Decision<TState>> decisions,
-        bool updates,
         ILoggerFactory loggers,
         CancellationToken cancellationToken)
         where TAggregate : class, IAggregate<TId>
@@ -33,7 +32,7 @@ public static class FeatureRuntime
     {
         foreach (var decision in decisions)
         {
-            var staged = updates ? store.Update(decision) : store.Add(decision);
+            var staged = store.Save(decision);
             if (!staged.TryGetValue(out Error? error) && !(await unitOfWork.Commit(cancellationToken)).TryGetValue(out error))
             {
                 continue;

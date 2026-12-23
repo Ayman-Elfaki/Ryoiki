@@ -12,6 +12,7 @@ public sealed class WorkerOptions
 
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(1);
 
+    /// <summary>How long one event or job may run before another worker may start it again.</summary>
     public TimeSpan LeaseDuration { get; set; } = TimeSpan.FromMinutes(1);
 
     public int BatchSize { get; set; } = 20;
@@ -54,16 +55,33 @@ public abstract class LeasedQueue<TDb, TRow>(
         var settled = 0;
         foreach (var row in rows)
         {
-            if (Clock.GetUtcNow() >= row.LeaseUntil)
+            // A settled row never has this many attempts, so the last one ended together with its worker.
+            if (row.Attempts >= options.MaxAttempts)
             {
-                break; // Another worker may own the rest by now.
+                await Settle(db, row, new Delivery.Dead($"Gave up after {row.Attempts} attempts. The last one never ended."), cancellationToken);
+                settled++;
             }
-
-            await Settle(db, row, await TryRun(row, cancellationToken), cancellationToken);
-            settled++;
+            else if (await Start(db, row, cancellationToken))
+            {
+                await Settle(db, row, await TryRun(row, cancellationToken), cancellationToken);
+                settled++;
+            }
         }
 
         return settled;
+    }
+
+    /// <summary>
+    /// Counts the attempt and starts a new lease, so that each item gets a whole one however long those before it took.
+    /// False if another worker has taken over in the meantime.
+    /// </summary>
+    private async Task<bool> Start(TDb db, TRow row, CancellationToken cancellationToken)
+    {
+        DateTimeOffset? until = Clock.GetUtcNow() + options.LeaseDuration;
+        row.Attempts++;
+        return await db.Set<TRow>().Where(r => r.Id == row.Id && r.LeaseToken == row.LeaseToken).ExecuteUpdateAsync(
+            set => set.SetProperty(r => r.LeaseUntil, until).SetProperty(r => r.Attempts, row.Attempts),
+            cancellationToken) == 1;
     }
 
     private async Task<Delivery> TryRun(TRow row, CancellationToken cancellationToken)
@@ -99,8 +117,7 @@ public abstract class LeasedQueue<TDb, TRow>(
         await available.Where(row => ids.Contains(row.Id)).ExecuteUpdateAsync(
             set => set
                 .SetProperty(row => row.LeaseToken, token)
-                .SetProperty(row => row.LeaseUntil, until)
-                .SetProperty(row => row.Attempts, row => row.Attempts + 1),
+                .SetProperty(row => row.LeaseUntil, until),
             cancellationToken);
 
         return await db.Set<TRow>().AsNoTracking().Where(row => row.LeaseToken == token)

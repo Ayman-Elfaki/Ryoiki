@@ -10,6 +10,8 @@ namespace Ryoiki.EntityFrameworkCore;
 /// </summary>
 public abstract class ModuleDbContext(DbContextOptions options) : DbContext(options), IUnitOfWork
 {
+    private int _queued;
+
     /// <summary>The module's name, also its database schema.</summary>
     protected internal abstract string Module { get; }
 
@@ -45,7 +47,7 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
 
     internal void Publish(IEvent @event, DateTimeOffset at) => Set<OutboxRow>().Add(new OutboxRow
     {
-        Id = Guid.CreateVersion7(at),
+        Id = NextId(at),
         Name = @event.EventName,
         EventVersion = @event.EventVersion,
         Payload = JsonSerializer.Serialize(@event, @event.GetType()),
@@ -55,12 +57,30 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
 
     internal void Schedule(string job, object? args, DateTimeOffset due, DateTimeOffset at) => Set<JobRow>().Add(new JobRow
     {
-        Id = Guid.CreateVersion7(at),
+        Id = NextId(at),
         Name = job,
         Args = args is null ? null : JsonSerializer.Serialize(args, args.GetType()),
         CreatedAt = at,
         DueAt = due,
     });
+
+    /// <summary>
+    /// A version 7 GUID that also sorts in the order of this unit of work. Everything one decision raises has the same
+    /// time, and the framework's own GUIDs are in random order within a millisecond.
+    /// </summary>
+    private Guid NextId(DateTimeOffset at)
+    {
+        Span<byte> bytes = stackalloc byte[16];
+        Guid.CreateVersion7(at).TryWriteBytes(bytes, bigEndian: true, out _);
+
+        // 26 bits of sequence right behind the time, around the version and variant bits. 48 random bits remain.
+        var sequence = _queued++;
+        bytes[6] = (byte)(0x70 | ((sequence >> 22) & 0x0F));
+        bytes[7] = (byte)(sequence >> 14);
+        bytes[8] = (byte)(0x80 | ((sequence >> 8) & 0x3F));
+        bytes[9] = (byte)sequence;
+        return new Guid(bytes, bigEndian: true);
+    }
 
     /// <summary>23505 is the SQL-standard code for a unique violation.</summary>
     internal static bool IsDuplicate(DbUpdateException exception) =>

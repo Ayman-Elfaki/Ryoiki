@@ -27,6 +27,9 @@ public interface IAggregateStore<TAggregate, TId>
 
     /// <summary>Stages a change to an aggregate loaded in this unit of work.</summary>
     Result<TState> Update<TState>(Decision<TState> decision) where TState : class, TAggregate;
+
+    /// <summary>Stages a change if this very aggregate was loaded in this unit of work, otherwise a new aggregate.</summary>
+    Result<TState> Save<TState>(Decision<TState> decision) where TState : class, TAggregate;
 }
 
 /// <summary>Also knows how long a workflow has been in its state, so late timeouts can be ignored.</summary>

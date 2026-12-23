@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.Json;
 using Ryoiki.Testing;
 using Shop.Orders.Contracts;
@@ -131,6 +132,60 @@ public sealed class CoreTests
 
         Assert.Equal(placed, JsonSerializer.Deserialize<OrderPlaced>(json));
         Assert.DoesNotContain("EventName", json);
+    }
+
+    [Fact]
+    public async Task An_event_for_a_later_state_waits_and_one_for_an_earlier_state_does_not()
+    {
+        Assert.Contains("yet", Assert.IsType<Delivery.Retry>(await Deliver(isEarly: true)).Reason);
+        Assert.IsType<Delivery.Dead>(await Deliver(isEarly: false));
+
+        static Task<Delivery> Deliver(bool isEarly) => WorkflowRuntime.Deliver<Order, OrderId>(
+            new One<Order, OrderId>(Draft().ShouldBeAccepted()), OrderId.New(), "test", null, _ => null, _ => isEarly, TestContext.Current.CancellationToken);
+    }
+
+    private sealed class One<TAggregate, TId>(TAggregate found) : IWorkflowStore<TAggregate, TId>
+        where TAggregate : class, IAggregate<TId>
+        where TId : struct, IId<TId>
+    {
+        public Task<TAggregate?> Find(TId id, CancellationToken cancellationToken) => Task.FromResult<TAggregate?>(found);
+
+        public Task<Result<TState>> Load<TState>(TId id, CancellationToken cancellationToken) where TState : class, TAggregate => throw new NotSupportedException();
+
+        public Task<Result<TState>> Find<TState>(ISpecification<TState> specification, CancellationToken cancellationToken) where TState : class, TAggregate => throw new NotSupportedException();
+
+        public Task<IReadOnlyList<TState>> List<TState>(ISpecification<TState> specification, int max, CancellationToken cancellationToken) where TState : class, TAggregate => throw new NotSupportedException();
+
+        public Result<TState> Add<TState>(Decision<TState> decision) where TState : class, TAggregate => throw new NotSupportedException();
+
+        public Result<TState> Update<TState>(Decision<TState> decision) where TState : class, TAggregate => throw new NotSupportedException();
+
+        public Result<TState> Save<TState>(Decision<TState> decision) where TState : class, TAggregate => throw new NotSupportedException();
+
+        public Task<TState?> FindUnmoved<TState>(TId id, long stateVersion, CancellationToken cancellationToken) where TState : class, TAggregate => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public void Collections_survive_json()
+    {
+        var addresses = NonEmpty.Of(new Address("Main St 1", "Berlin"), new Address("High St 2", "London"));
+        Assert.Equal(addresses, JsonSerializer.Deserialize<NonEmpty<Address>>(JsonSerializer.Serialize(addresses)));
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<NonEmpty<Address>>("[]"));
+
+        EntityList<OrderLine> lines = [Line("A"), Line("B")];
+        lines.ShouldHaveSameContentAs(JsonSerializer.Deserialize<EntityList<OrderLine>>(JsonSerializer.Serialize(lines))!);
+    }
+
+    [Fact]
+    public void Ids_and_values_can_be_dictionary_keys_in_json()
+    {
+        var byId = ImmutableDictionary<OrderId, int>.Empty.Add(OrderId.New(), 1);
+        var bySku = ImmutableDictionary<Sku, int>.Empty.Add(Value(Sku.Parse("A-1")), 2);
+        var byQuantity = ImmutableDictionary<Quantity, int>.Empty.Add(Value(Quantity.Parse(3)), 3);
+
+        Assert.Equal(byId, JsonSerializer.Deserialize<ImmutableDictionary<OrderId, int>>(JsonSerializer.Serialize(byId))!);
+        Assert.Equal(bySku, JsonSerializer.Deserialize<ImmutableDictionary<Sku, int>>(JsonSerializer.Serialize(bySku))!);
+        Assert.Equal(byQuantity, JsonSerializer.Deserialize<ImmutableDictionary<Quantity, int>>(JsonSerializer.Serialize(byQuantity))!);
     }
 
     private static Decision<Order.Draft> Draft() => Order.Open(OrderId.New(), CustomerId.New(), null, Now);

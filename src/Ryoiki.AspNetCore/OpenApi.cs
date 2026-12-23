@@ -21,15 +21,20 @@ public static class OpenApiExtensions
     {
         var names = new ConcurrentDictionary<string, Type>();
         options.CreateSchemaReferenceId = info => SchemaName(info, names);
-        return options.AddSchemaTransformer((schema, context, _) =>
+        return options.AddSchemaTransformer(async (schema, context, token) =>
         {
             var type = Nullable.GetUnderlyingType(context.JsonTypeInfo.Type) ?? context.JsonTypeInfo.Type;
             if (Primitive(type) is { } primitive)
             {
                 (schema.Type, schema.Format) = Describe(primitive);
             }
-
-            return Task.CompletedTask;
+            else if (type.IsGenericType && type.GetGenericTypeDefinition() is var list
+                && (list == typeof(NonEmpty<>) || list == typeof(EntityList<>)))
+            {
+                schema.Type = JsonSchemaType.Array;
+                schema.MinItems = list == typeof(NonEmpty<>) ? 1 : null;
+                schema.Items = await context.GetOrCreateSchemaAsync(type.GetGenericArguments()[0], null, token);
+            }
         });
     }
 

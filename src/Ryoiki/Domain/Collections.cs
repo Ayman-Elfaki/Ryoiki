@@ -1,10 +1,12 @@
 using System.Collections;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
+using System.Text.Json.Serialization;
 
 namespace Ryoiki;
 
 /// <summary>An immutable, ordered list of entities that never holds two with the same identity.</summary>
+[JsonConverter(typeof(CollectionJsonConverter))]
 [CollectionBuilder(typeof(EntityList), nameof(EntityList.Create))]
 public sealed class EntityList<T> : IReadOnlyList<T>, IEquatable<EntityList<T>> where T : class, IEntity
 {
@@ -68,6 +70,7 @@ public static class EntityList
 }
 
 /// <summary>An immutable list that always has at least one item.</summary>
+[JsonConverter(typeof(CollectionJsonConverter))]
 public sealed class NonEmpty<T> : IReadOnlyList<T>, IEquatable<NonEmpty<T>>
 {
     private readonly ImmutableArray<T> _items;

@@ -42,6 +42,8 @@ internal sealed class ShippingRowMapper : global::Ryoiki.EntityFrameworkCore.IRo
     {
         "Waiting" => new global::Shop.Shipping.Waiting(
             row.Id),
+        "Packed" => new global::Shop.Shipping.Packed(
+            row.Id),
         "Over" => new global::Shop.Shipping.Over(
             row.Id),
         _ => throw new global::Ryoiki.CorruptStateException("Shipping", $"'{row.State}' is not a known state."),
@@ -53,6 +55,9 @@ internal sealed class ShippingRowMapper : global::Ryoiki.EntityFrameworkCore.IRo
         {
             case global::Shop.Shipping.Waiting state:
                 row.State = "Waiting";
+                break;
+            case global::Shop.Shipping.Packed state:
+                row.State = "Packed";
                 break;
             case global::Shop.Shipping.Over state:
                 row.State = "Over";

@@ -50,6 +50,15 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
             Immutable(context, type);
         }
 
+        if (type.Has("EventAttribute"))
+        {
+            Serialized(context, type);
+        }
+        else if (type.Name == "Args" && type.ContainingType?.Has("JobAttribute") == true)
+        {
+            Serialized(context, type);
+        }
+
         if (type.BaseType is { } parent && parent.IsAggregate() && !SymbolEqualityComparer.Default.Equals(type.ContainingType, parent))
         {
             Report(context, Rules.Shape, type, $"{type.Name} is a state of {parent.Name}, so it must be nested in it");
@@ -98,45 +107,22 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
 
     private static void Transitions(SymbolAnalysisContext context, INamedTypeSymbol aggregate, List<INamedTypeSymbol> states)
     {
-        var next = new Dictionary<INamedTypeSymbol, List<INamedTypeSymbol>>(SymbolEqualityComparer.Default);
         foreach (var type in states.Prepend(aggregate))
         {
-            next[type] = [];
-            foreach (var method in type.GetMembers().OfType<IMethodSymbol>().Where(method =>
-                method is { MethodKind: MethodKind.Ordinary, IsImplicitlyDeclared: false, DeclaredAccessibility: not Accessibility.Private }))
+            foreach (var method in Lifecycle.Methods(type))
             {
-                var (returned, _) = method.ReturnType.UnwrapTask();
-                if (returned?.AggregateOf() is not null)
+                if (method.ReturnType.UnwrapTask().Type is { } returned && returned.AggregateOf() is not null)
                 {
                     Report(context, Rules.Transitions, method, $"{type.Name}.{method.Name} returns a bare state. Return Decision<{returned.Name}> so its events are kept, or make it private");
                 }
-                else if (returned is INamedTypeSymbol { TypeArguments: [INamedTypeSymbol state] } decision && decision.IsRyoiki("Decision`1"))
+                else if (Lifecycle.Decided(method) is { } state && !SymbolEqualityComparer.Default.Equals(state.AggregateOf(), aggregate))
                 {
-                    if (!SymbolEqualityComparer.Default.Equals(state.AggregateOf(), aggregate))
-                    {
-                        Report(context, Rules.Transitions, method, $"{type.Name}.{method.Name} decides about {state.Name}, which does not belong to {aggregate.Name}");
-                    }
-
-                    // Static methods create, wherever they are declared. A decision about the aggregate may be any state.
-                    next[method.IsStatic ? aggregate : type].AddRange(
-                        SymbolEqualityComparer.Default.Equals(state, aggregate) ? states : [state]);
+                    Report(context, Rules.Transitions, method, $"{type.Name}.{method.Name} decides about {state.Name}, which does not belong to {aggregate.Name}");
                 }
             }
         }
 
-        var reached = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        var pending = new Stack<INamedTypeSymbol>([aggregate]);
-        while (pending.Count > 0)
-        {
-            foreach (var state in next.TryGetValue(pending.Pop(), out var targets) ? targets : [])
-            {
-                if (reached.Add(state))
-                {
-                    pending.Push(state);
-                }
-            }
-        }
-
+        var reached = new Lifecycle(aggregate, states).ReachableFrom(aggregate);
         if (reached.Count == 0 && states.Count > 0)
         {
             Report(context, Rules.Transitions, aggregate, $"{aggregate.Name} cannot be created. Add a static method returning a Decision about its first state");
@@ -203,6 +189,22 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
                 }
 
                 visited.Remove(item);
+            }
+        }
+        else if (DomainParser.Property(parameter).Kind == PropertyKind.Json && JsonShape.Problem(type) is { } problem)
+        {
+            Report(context, Rules.Storage, parameter, $"{parameter.ContainingType.Name}.{parameter.Name} {problem}");
+        }
+    }
+
+    /// <summary>Events and job arguments travel as JSON.</summary>
+    private static void Serialized(SymbolAnalysisContext context, INamedTypeSymbol type)
+    {
+        foreach (var property in type.PublicProperties().Where(property => !property.IsImplicitlyDeclared || type.IsRecord))
+        {
+            if (JsonShape.Problem(property.Type.Unwrap().Type) is { } problem)
+            {
+                Report(context, Rules.Storage, property, $"{type.Name}.{property.Name} {problem}");
             }
         }
     }

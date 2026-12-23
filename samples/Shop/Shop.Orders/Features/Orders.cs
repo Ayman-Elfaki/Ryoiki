@@ -71,6 +71,28 @@ public static partial class PlaceOrder
     static Response Respond(Order.Placed order) => new(order.Id, order.PlacedAt);
 }
 
+public sealed class OwnsPlacedOrder : IPolicy<RepeatOrder.Command, Order.Placed>
+{
+    public ValueTask<bool> Allows(ICurrentUser user, RepeatOrder.Command message, Order.Placed state, CancellationToken cancellationToken) =>
+        new(user.IsAuthenticated && user.Id<CustomerId>() == state.Customer);
+}
+
+/// <summary>Loads one order and creates another. The decision's ID says which of them is saved.</summary>
+[Feature(Verb.Post, "/orders/{id}/repeat"), Require<OwnsPlacedOrder>]
+public static partial class RepeatOrder
+{
+    public sealed partial record Command(OrderId Id);
+
+    public sealed record Response(OrderId Id);
+
+    static Decision<Order.Draft> Handle(Command command, [Load] Order.Placed order, TimeProvider clock) =>
+        order.Lines.Aggregate(
+            Order.Open(OrderId.New(), order.Customer, order.ShipTo, clock.GetUtcNow()),
+            (decision, line) => decision.Then(draft => draft.Add(OrderLine.Create(OrderLineId.New(), line.Sku, line.Quantity, line.Price))));
+
+    static Response Respond(Order.Draft order) => new(order.Id);
+}
+
 [Feature(Verb.Get, "/orders/{id}")]
 public static partial class GetOrder
 {
