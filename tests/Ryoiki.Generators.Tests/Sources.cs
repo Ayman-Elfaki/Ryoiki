@@ -64,14 +64,14 @@ internal static class Sources
             public Task<Result<TResponse>> Handle(TMessage message, Next<TResponse> next, CancellationToken token) => next();
         }
 
-        [Feature(Verb.Post, "/carts")] public static partial class StartCart
+        [Feature(Verb.Post, "/carts"), Public] public static partial class StartCart
         {
             public sealed record Response(CartId Id);
             static Decision<Cart.Open> Handle() => Cart.Start(CartId.New());
             static Response Respond(Cart.Open cart) => new(cart.Id);
         }
 
-        [Feature(Verb.Post, "/carts/{id}/items")] public static partial class AddItem
+        [Feature(Verb.Post, "/carts/{id}/items"), Public] public static partial class AddItem
         {
             public sealed partial record Command(CartId Id, Name Name, Amount? Amount, IReadOnlyList<Note>? Notes);
             static IEnumerable<Violation> Validate(Command command) =>
@@ -86,7 +86,7 @@ internal static class Sources
             static Decision<Cart.Done> Handle(Command command, [Load<Holding>] Cart.Open cart, TimeProvider clock) => cart.Close(clock.GetUtcNow());
         }
 
-        [Feature(Verb.Get, "/carts/{id}")] public static partial class GetCart
+        [Feature(Verb.Get, "/carts/{id}"), Public] public static partial class GetCart
         {
             public sealed partial record Query(CartId Id);
             public sealed record Response(string State);

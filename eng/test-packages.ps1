@@ -12,10 +12,18 @@ function Invoke-Checked([string] $What, [scriptblock] $Command) {
 Get-ChildItem $packages, (Join-Path $root 'artifacts/consumer') -Filter 'ryoiki*' -ErrorAction SilentlyContinue |
     Remove-Item -Recurse -Force
 
-# The generator is built first because its output is packed as a file.
-Invoke-Checked 'Building the generator' { dotnet build "$root/src/Ryoiki.Generators" -c Release -v q --nologo }
+# These are built first because their output is packed as files.
+foreach ($project in 'Ryoiki.Generators', 'Ryoiki.CodeFixes') {
+    Invoke-Checked "Building $project" { dotnet build "$root/src/$project" -c Release -v q --nologo }
+}
 foreach ($project in 'Ryoiki', 'Ryoiki.EntityFrameworkCore', 'Ryoiki.AspNetCore', 'Ryoiki.Testing') {
     Invoke-Checked "Packing $project" { dotnet pack "$root/src/$project" -c Release -o $packages -v q --nologo }
+}
+
+$archive = [IO.Compression.ZipFile]::OpenRead((Get-Item "$packages/Ryoiki.0.*.nupkg").FullName)
+try { $packed = $archive.Entries.FullName } finally { $archive.Dispose() }
+foreach ($name in 'Ryoiki.Generators', 'Ryoiki.CodeFixes') {
+    if ($packed -notcontains "analyzers/dotnet/cs/$name.dll") { throw "The package Ryoiki lacks $name." }
 }
 
 Invoke-Checked 'Restoring the consumer' { dotnet restore $consumer --force --no-http-cache -v q }

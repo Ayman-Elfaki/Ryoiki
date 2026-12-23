@@ -24,14 +24,14 @@ public sealed class IllegalCodeTests
     [InlineData("RYK002", "static CartId Bad() => default(CartId);")]
     [InlineData("RYK002", "static CartId Bad() => new();")]
     // A handler that returns a state without its decision would answer with the state and save nothing.
-    [InlineData("RYK010", "[Feature(Verb.Post, \"/x\")] public static partial class Bad { static Cart.Done Handle() => null!; }")]
+    [InlineData("RYK010", "[Feature(Verb.Post, \"/x\"), Public] public static partial class Bad { static Cart.Done Handle() => null!; }")]
     [InlineData("RYK010", "[Feature] public static partial class Bad { static Result<Cart.Done> Handle() => null!; }")]
     [InlineData("RYK010", "[Feature] public static partial class Bad { static Task<Result<IReadOnlyList<Cart>>> Handle() => null!; }")]
     [InlineData("RYK010", "[Feature] public static partial class Bad { static Result<Decision<Cart.Done>> Handle() => null!; }")]
     // Reads never commit, so what they decide or queue would be lost without a word.
     [InlineData("RYK010", "[Feature] public static partial class Bad { public sealed record Query(CartId Id); static Decision<Cart.Open> Handle(Query query) => Cart.Start(query.Id); }")]
-    [InlineData("RYK010", "[Feature(Verb.Post, \"/x\")] public static partial class Bad { public sealed record Query(CartId Id); static Decision<Cart.Open> Handle(Query query) => Cart.Start(query.Id); }")]
-    [InlineData("RYK010", "[Feature(Verb.Get, \"/x\")] public static partial class Bad { static Result Handle(IJobScheduler jobs) => Result.Ok; }")]
+    [InlineData("RYK010", "[Feature(Verb.Post, \"/x\"), Public] public static partial class Bad { public sealed record Query(CartId Id); static Decision<Cart.Open> Handle(Query query) => Cart.Start(query.Id); }")]
+    [InlineData("RYK010", "[Feature(Verb.Get, \"/x\"), Public] public static partial class Bad { static Result Handle(IJobScheduler jobs) => Result.Ok; }")]
     // Decisions of an event handler would commit apart from the proof that it ran.
     [InlineData("RYK010", "[On] public static partial class Bad { static IEnumerable<Decision<Cart.Open>> Handle(Closed closed) => []; }")]
     // Rows.
@@ -74,7 +74,7 @@ public sealed class IllegalCodeTests
     [InlineData("RYK009", "[Module(\"shop\")]", "")]
     [InlineData("RYK009", "[Module(\"shop\")]", "[Module(\"other\")] public static partial class OtherModule; [Module(\"shop\")]")]
     [InlineData("RYK009", "public interface IClockFace;", "public interface IClockFace; public sealed partial class More(DbContextOptions<More> options) : ModuleDbContext(options);")]
-    [InlineData("RYK010", "[Feature(Verb.Post, \"/carts/{id}/items\")]", "[Feature(Verb.Get, \"/carts/{id}/items\")]")]
+    [InlineData("RYK010", "[Feature(Verb.Post, \"/carts/{id}/items\"), Public]", "[Feature(Verb.Get, \"/carts/{id}/items\"), Public]")]
     [InlineData("RYK010", "\"/carts/{id}/items\"", "\"/carts/{cart}/items\"")]
     [InlineData("RYK010", "\"/carts/{id}/items\"", "\"/carts/{id/items\"")]
     [InlineData("RYK010", "\"/carts/{id}/items\"", "\"carts/{id}/items\"")]
@@ -93,6 +93,8 @@ public sealed class IllegalCodeTests
     [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Job(\"limits\")] public static partial class More { static void Handle() { } }")]
     [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Event(\"shop.closed\")] public sealed partial record ClosedAgain(CartId CartId);")]
     [InlineData("RYK010", "[Feature(Verb.Post, \"/carts/{id}/close\")", "[Feature(Verb.Post, \"/Carts/{cart}/items/\")", "record Command(CartId Id, Name Name);", "record Command(CartId Cart, CartId Id, Name Name);")]
+    [InlineData("RYK012", "[Feature(Verb.Post, \"/carts\"), Public]", "[Feature(Verb.Post, \"/carts\")]")]
+    [InlineData("RYK012", "[Feature(Verb.Post, \"/carts\"), Public]", "[Feature(Verb.Post, \"/carts\"), Public, Require<SignedIn>]")]
     [InlineData("RYK013", "Pattern = \"^[a-z]+$\"", "Pattern = \"^[a-z+$\"")]
     [InlineData("RYK013", "MaxLength = 10,", "MaxLength = 10, MinLength = 11,")]
     [InlineData("RYK013", "MaxLength = 10,", "MaxLength = 10, Min = 1,")]
@@ -135,6 +137,23 @@ public sealed class IllegalCodeTests
             [Feature] public static partial class StartCart { static Decision<Cart.Open> Handle() => Cart.Start(CartId.New()); }
             """);
         Assert.StartsWith("RYK009", Assert.Single(errors));
+    }
+
+    [Fact]
+    public void Every_rule_links_to_its_documentation()
+    {
+        var folder = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(folder, "Ryoiki.slnx")))
+        {
+            folder = Path.GetDirectoryName(folder)!;
+        }
+
+        var documentation = File.ReadAllText(Path.Combine(folder, "docs", "diagnostics.md"));
+        foreach (var rule in Compiler.Analyzers.SelectMany(analyzer => analyzer.SupportedDiagnostics))
+        {
+            Assert.EndsWith($"docs/diagnostics.md#{rule.Id.ToLowerInvariant()}", rule.HelpLinkUri);
+            Assert.Contains($"<a id=\"{rule.Id.ToLowerInvariant()}\"></a>", documentation);
+        }
     }
 
     private static string Change(string[] changes)

@@ -60,6 +60,12 @@ public sealed class LoadAttribute<TSpecification> : Attribute
 public sealed class RequireAttribute<TPolicy> : Attribute;
 
 /// <summary>
+/// Anyone may call this endpoint, also anonymously. Every endpoint has either this or a <see cref="RequireAttribute{TPolicy}"/>.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class PublicAttribute : Attribute;
+
+/// <summary>
 /// On a static class: a pure domain service. On an instance class: an application service, registered as itself and
 /// as every interface it implements.
 /// </summary>

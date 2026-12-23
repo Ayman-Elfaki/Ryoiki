@@ -88,7 +88,7 @@ app.MapRyoiki();
 | `[Module(name)]` | static class | One assembly, one schema |
 | `[Feature]`, `[Feature(Verb.Get, "/route")]` | static class | A use case, with or without an endpoint |
 | `[Load]`, `[Load<TSpecification>]` | parameter | Load by ID or by rule |
-| `[Require<TPolicy>]` | feature | Authorization |
+| `[Require<TPolicy>]`, `[Public]` | feature | Who may call it. An endpoint needs one of them |
 | `[Service]` | class | Pure domain service, or a service in the container |
 | `[On]` | class or workflow method | React to an event, or to time passing |
 | `[Job(name)]` | static class | Scheduled or queued work |

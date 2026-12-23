@@ -30,6 +30,9 @@ public sealed partial record Sku
 `Check(T value, ref string? problem)` adds a rule. Stored values are read without validation, so making a rule stricter
 never locks you out of existing rows.
 
+The OpenAPI document describes a value as its primitive, with its lengths, bounds and pattern. They are left out if the
+value has a `Normalize` method, because it accepts input that breaks them, and so is a pattern that JavaScript cannot read.
+
 ## Aggregates
 
 Each lifecycle state is its own type with exactly the data and transitions it has. All of them are immutable, and only the
@@ -80,6 +83,9 @@ method that returns the specification, that is used instead, and it can ask for 
    load one order and create another.
 5. Everything commits once.
 6. `Respond(state)`, if present, creates the response. Without one the endpoint answers 204.
+
+A feature with a route says who may call it: one or more `[Require<TPolicy>]`, which must all agree, or `[Public]`. Leaving
+out both does not compile (RYK012). `SignedIn` is the one policy that comes with Ryoiki.
 
 A feature whose message is called `Query`, or whose verb is `Get`, only reads. It never commits, so it cannot return a
 `Decision` or queue a job.

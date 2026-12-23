@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
@@ -27,6 +28,7 @@ public static class OpenApiExtensions
             if (Primitive(type) is { } primitive)
             {
                 (schema.Type, schema.Format) = Describe(primitive);
+                Limit(schema, type);
             }
             else if (type.IsGenericType && type.GetGenericTypeDefinition() is var list
                 && (list == typeof(NonEmpty<>) || list == typeof(EntityList<>)))
@@ -36,6 +38,54 @@ public static class OpenApiExtensions
                 schema.Items = await context.GetOrCreateSchemaAsync(type.GetGenericArguments()[0], null, token);
             }
         });
+    }
+
+    /// <summary>
+    /// Publishes the rules of a value, unless it has a <c>Normalize</c> method: that one accepts input which breaks them.
+    /// </summary>
+    private static void Limit(OpenApiSchema schema, Type type)
+    {
+        const BindingFlags own = BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+        if (type.GetCustomAttribute<ValueAttribute>() is not { } rules || type.GetMethod("Normalize", own) is not null)
+        {
+            return;
+        }
+
+        if (schema.Type == JsonSchemaType.String && Primitive(type) == typeof(string))
+        {
+            schema.MinLength = rules.MinLength > 0 ? rules.MinLength : null;
+            schema.MaxLength = rules.MaxLength > 0 ? rules.MaxLength : null;
+            schema.Pattern = IsPortable(rules.Pattern) ? rules.Pattern : null;
+        }
+        else if (schema.Type is JsonSchemaType.Integer or JsonSchemaType.Number)
+        {
+            schema.Minimum = Bound(rules.Min);
+            schema.Maximum = Bound(rules.Max);
+        }
+
+        static string? Bound(double value) =>
+            double.IsFinite(value) && Math.Abs(value) < (double)decimal.MaxValue
+                ? ((decimal)value).ToString(CultureInfo.InvariantCulture)
+                : null;
+    }
+
+    /// <summary>Clients read a pattern as JavaScript does, which lacks some of what .NET understands.</summary>
+    private static bool IsPortable(string? pattern)
+    {
+        if (pattern is null || Regex.IsMatch(pattern, @"\\[AzZG]|\(\?[^:=!]"))
+        {
+            return false;
+        }
+
+        try
+        {
+            _ = new Regex(pattern, RegexOptions.ECMAScript);
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
     }
 
     /// <summary>By default all nested types called Command would share one schema.</summary>

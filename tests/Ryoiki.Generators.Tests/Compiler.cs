@@ -16,7 +16,7 @@ internal static class Compiler
             .Where(path => !Path.GetFileName(path).StartsWith("Ryoiki.Generators", StringComparison.Ordinal))
             .Select(path => MetadataReference.CreateFromFile(path))];
 
-    private static readonly ImmutableArray<DiagnosticAnalyzer> Analyzers =
+    public static readonly ImmutableArray<DiagnosticAnalyzer> Analyzers =
         [new ConstructionAnalyzer(), new DomainAnalyzer(), new ApplicationAnalyzer(), new SpecificationAnalyzer()];
 
     private const string Usings = """
