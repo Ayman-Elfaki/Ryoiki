@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.Extensions.Logging;
 
 namespace Ryoiki.EntityFrameworkCore;
@@ -59,18 +60,29 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
     {
         Decision<TState>.Accepted accepted => Stage(
             accepted,
-            db.Set<TRow>().Local.FindEntry(accepted.State.Id)?.Entity ?? throw new InvalidOperationException(
+            Loaded(accepted.State.Id)?.Entity ?? throw new InvalidOperationException(
                 $"{typeof(TAggregate).Name} {accepted.State.Id} was not loaded in this unit of work. Use Add for a new one.")),
         Decision<TState>.Rejected rejected => rejected.Error,
     };
 
     public Result<TState> Save<TState>(Decision<TState> decision) where TState : class, TAggregate =>
-        decision is Decision<TState>.Accepted accepted && db.Set<TRow>().Local.FindEntry(accepted.State.Id) is not null
+        decision is Decision<TState>.Accepted accepted && Loaded(accepted.State.Id) is not null
             ? Update(decision)
             : Add(decision);
 
+    /// <remarks>
+    /// Writes the version that is already there, but only where it still is. That finds a change by someone else, and
+    /// two decisions that only read the aggregate do not get in each other's way. If it is saved as well, nothing is added.
+    /// </remarks>
+    public void Guard(TAggregate aggregate) =>
+        (Loaded(aggregate.Id) ?? throw new InvalidOperationException(
+            $"{typeof(TAggregate).Name} {aggregate.Id} was not loaded in this unit of work, so nothing is known to guard."))
+        .Property(nameof(IAggregateRow.Version)).IsModified = true;
+
     protected Task<TRow?> FindRow(TId id, CancellationToken cancellationToken) =>
         Rows.SingleOrDefaultAsync(TMapper.HasId(id), cancellationToken);
+
+    private EntityEntry<TRow>? Loaded(TId id) => db.Set<TRow>().Local.FindEntry(id);
 
     /// <summary>Says which state it is only in the log: nobody has checked yet whether the caller may know.</summary>
     private Error.Conflict WrongState<TState>(TId id, TAggregate found)

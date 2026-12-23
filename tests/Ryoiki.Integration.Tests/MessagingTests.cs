@@ -436,6 +436,46 @@ public sealed class MessagingTests(Postgres postgres)
     }
 
     [Fact]
+    public async Task A_job_skips_what_changed_in_the_middle_of_its_batch_and_is_done()
+    {
+        var database = await postgres.CreateDatabase();
+        var meddler = new Meddler();
+        await using var shop = new ShopApp(
+            database, services: services => services.ConfigureDbContext<OrdersDb>(options => options.AddInterceptors(meddler)));
+        var client = shop.For(_customer);
+        Guid[] orders = [await client.Open(), await client.Open(), await client.Open()];
+        shop.Clock.Advance(TimeSpan.FromDays(31));
+        await shop.Services.RunDueWork(Token);
+
+        meddler.Meddle = () => shop.Execute($"UPDATE orders.orders SET version = version + 1 WHERE id = '{orders[1]}'");
+        shop.Clock.Advance(TimeSpan.FromHours(16));
+        await shop.Services.RunDueWork(Token);
+
+        Assert.Null(meddler.Meddle);
+        Assert.Equal("Draft", await shop.Scalar<string>($"SELECT state FROM orders.orders WHERE id = '{orders[1]}'"));
+        Assert.Equal(2L, await shop.Scalar<long>("SELECT count(*) FROM orders.orders WHERE state = 'Cancelled'"));
+        Assert.Equal(1L, await shop.Scalar<long>("SELECT count(*) FROM orders.jobs WHERE name = 'expire-drafts' AND done_at IS NOT NULL AND attempts = 1"));
+    }
+
+    /// <summary>Does something right before the first order is written.</summary>
+    private sealed class Meddler : DbCommandInterceptor
+    {
+        public Func<Task>? Meddle { get; set; }
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (Meddle is { } meddle && command.CommandText.Contains("UPDATE orders.orders", StringComparison.Ordinal))
+            {
+                Meddle = null;
+                await meddle();
+            }
+
+            return result;
+        }
+    }
+
+    [Fact]
     public async Task The_real_workers_deliver_without_being_driven()
     {
         await using var shop = new ShopApp(await postgres.CreateDatabase(), workers: options => options.Enabled = true);

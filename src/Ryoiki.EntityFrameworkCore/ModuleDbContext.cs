@@ -36,6 +36,11 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
             Discard();
             return new Error.Conflict("This already exists.");
         }
+        catch (Exception exception) when (IsRolledBack(exception))
+        {
+            Discard();
+            return new Error.Conflict("Someone else is changing this at the same time.");
+        }
     }
 
     public void Discard()
@@ -88,6 +93,23 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
     /// <summary>23505 is the SQL-standard code for a unique violation.</summary>
     internal static bool IsDuplicate(DbUpdateException exception) =>
         exception.InnerException is DbException { SqlState: "23505" };
+
+    /// <summary>
+    /// Class 40 of the SQL-standard codes: a deadlock or a failed serialization. Providers wrap it in exceptions of their
+    /// own, so it can be anywhere in the chain.
+    /// </summary>
+    private static bool IsRolledBack(Exception? exception)
+    {
+        for (; exception is not null; exception = exception.InnerException)
+        {
+            if (exception is DbException { SqlState: ['4', '0', ..] })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     protected override void ConfigureConventions(ModelConfigurationBuilder builder) =>
         builder.Properties<DateTimeOffset>().HaveConversion<UtcConverter>();

@@ -29,6 +29,7 @@ Among others, it reports:
 - an event handler that returns a list of decisions, because they could not commit together with the event;
 - a route placeholder without a matching message property;
 - a `[Load]` whose specification is about another state, cannot be filled, or loads a list without `Max`;
+- a handler that returns a list of decisions but loads a single aggregate, which could change between their commits;
 - a policy about a state that the feature also loads as a list, because the policy would not see the list;
 - a policy about a state that the feature does not load, because that part of it would never be asked;
 - a workflow event without exactly one property of the workflow's ID type;
