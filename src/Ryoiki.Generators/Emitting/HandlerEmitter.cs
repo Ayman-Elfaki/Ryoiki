@@ -241,7 +241,7 @@ internal static class HandlerEmitter
         {
             for (var i = 0; i < feature.Wire.Count; i++)
             {
-                code.Line($"var value{i} = {Read(feature.Wire[i])};");
+                code.Line($"var value{i} = {Read(feature.Wire[i], message)};");
             }
 
             var values = string.Join(", ", feature.Wire.Select((_, i) => $"value{i}"));
@@ -250,13 +250,14 @@ internal static class HandlerEmitter
         }
     }
 
-    private static string Read(WireModel wire)
+    private static string Read(WireModel wire, string owner)
     {
         var method = !wire.Nullable ? "Required" : wire.IsStruct ? "OptionalStruct" : "Optional";
-        return $"reader.{method}<{wire.Type}>({CamelCase(wire.Name).Literal()}, {Reader(wire)})";
+        return $"reader.{method}<{wire.Type}>({CamelCase(wire.Name).Literal()}, {Reader(wire, owner)})";
     }
 
-    private static string Reader(WireModel wire)
+    /// <param name="owner">The type whose property is read, or whose property holds the list that this is an item of.</param>
+    private static string Reader(WireModel wire, string owner)
     {
         const string Readers = "global::Ryoiki.AspNetCore.WireReaders";
         return wire.Kind switch
@@ -264,16 +265,16 @@ internal static class HandlerEmitter
             WireKind.Id => $"{Readers}.Id<{wire.Type}>",
             WireKind.Value => $"{Readers}.Value<{wire.Type}, {wire.Primitive}>",
             WireKind.Scalar => $"{Readers}.Scalar<{wire.Type}>",
-            WireKind.List => $"{Readers}.List<{wire.Children[0].Type}>({Reader(wire.Children[0])})",
-            WireKind.Collection => $"{Readers}.Collection<{wire.Children[0].Type}, {wire.Type}>({Reader(wire.Children[0])}, static items => [.. items])",
-            WireKind.NonEmpty => $"{Readers}.NonEmpty<{wire.Children[0].Type}>({Reader(wire.Children[0])})",
+            WireKind.List => $"{Readers}.List<{wire.Children[0].Type}>({Reader(wire.Children[0], owner)})",
+            WireKind.Collection => $"{Readers}.Collection<{wire.Children[0].Type}, {wire.Type}>({Reader(wire.Children[0], owner)}, static items => [.. items])",
+            WireKind.NonEmpty => $"{Readers}.NonEmpty<{wire.Children[0].Type}>({Reader(wire.Children[0], owner)})",
             WireKind.Object => Object(),
-            _ => $"{Readers}.Json<{wire.Type}>",
+            _ => $"{Readers}.Json<{owner}, {wire.Type}>({wire.Name.Literal()})",
         };
 
         string Object()
         {
-            var values = string.Concat(wire.Children.Select((child, i) => $"var value{i} = {Read(child)}; "));
+            var values = string.Concat(wire.Children.Select((child, i) => $"var value{i} = {Read(child, wire.Type)}; "));
             var arguments = string.Join(", ", wire.Children.Select((_, i) => $"value{i}"));
             return $"{Readers}.Object<{wire.Type}>(static reader => {{ {values}return reader.IsValid ? new {wire.Type}({arguments}) : null; }})";
         }

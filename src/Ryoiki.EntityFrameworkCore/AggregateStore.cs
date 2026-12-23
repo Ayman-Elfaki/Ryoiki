@@ -1,7 +1,9 @@
 using System.ComponentModel;
+using System.Transactions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.Extensions.Logging;
+using IsolationLevel = System.Data.IsolationLevel;
 
 namespace Ryoiki.EntityFrameworkCore;
 
@@ -45,11 +47,13 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
         ISpecification<TState> specification, int max, CancellationToken cancellationToken) where TState : class, TAggregate
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(max);
-        var rows = await Rows
-            .Where(SpecificationTranslator.Translate<TRow, TState>(specification))
-            .OrderBy(TMapper.Id)
-            .Take(max)
-            .ToListAsync(cancellationToken);
+        var rows = await AtOnce(
+            token => Rows
+                .Where(SpecificationTranslator.Translate<TRow, TState>(specification))
+                .OrderBy(TMapper.Id)
+                .Take(max)
+                .ToListAsync(token),
+            cancellationToken);
         return [.. rows.Select(row => (TState)ToDomain(row))];
     }
 
@@ -97,7 +101,47 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
     }
 
     protected Task<TRow?> FindRow(TId id, CancellationToken cancellationToken) =>
-        Rows.SingleOrDefaultAsync(TMapper.HasId(id), cancellationToken);
+        AtOnce(token => Rows.SingleOrDefaultAsync(TMapper.HasId(id), token), cancellationToken);
+
+    /// <summary>
+    /// Lets several queries see the same moment. Otherwise someone could save between them, and the children would belong to
+    /// another version than the aggregate. A transaction that is already there decides for itself.
+    /// </summary>
+    private Task<T> AtOnce<T>(Func<CancellationToken, Task<T>> query, CancellationToken cancellationToken)
+    {
+        if (!TMapper.IsSplit || db.Database.CurrentTransaction is not null || db.Database.GetEnlistedTransaction() is not null
+            || Transaction.Current is not null)
+        {
+            return query(cancellationToken);
+        }
+
+        var strategy = db.Database.CreateExecutionStrategy();
+        return strategy.ExecuteAsync(
+            async token =>
+            {
+                var known = strategy.RetriesOnFailure ? Tracked().ToHashSet(ReferenceEqualityComparer.Instance) : null;
+                try
+                {
+                    await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+                    var result = await query(token);
+                    await transaction.CommitAsync(token);
+                    return result;
+                }
+                catch when (known is not null)
+                {
+                    // The next attempt must not find half of this one.
+                    foreach (var entity in Tracked().Where(entity => !known.Contains(entity)).ToList())
+                    {
+                        db.Entry(entity).State = EntityState.Detached;
+                    }
+
+                    throw;
+                }
+            },
+            cancellationToken);
+
+        IEnumerable<object> Tracked() => db.ChangeTracker.Entries().Select(entry => entry.Entity);
+    }
 
     private static PropertyEntry<TRow, long> Version(EntityEntry<TRow> row) => row.Property<long>(nameof(IAggregateRow.Version));
 

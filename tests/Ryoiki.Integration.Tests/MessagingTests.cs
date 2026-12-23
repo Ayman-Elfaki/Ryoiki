@@ -167,8 +167,8 @@ public sealed class MessagingTests(Postgres postgres)
     {
         await using var shop = new ShopApp(await postgres.CreateDatabase());
         await Publish(shop, 1);
-        // Eight workers started it and none lived to report back.
-        await shop.Execute($"UPDATE orders.outbox SET attempts = 8, lease_token = '{Guid.NewGuid()}', lease_until = '{ShopApp.Start:O}'");
+        // As many workers as allowed started it and none lived to report back.
+        await shop.Execute($"UPDATE orders.outbox SET attempts = {new WorkerOptions().MaxAttempts}, lease_token = '{Guid.NewGuid()}', lease_until = '{ShopApp.Start:O}'");
         var runs = 0;
         var dispatcher = Dispatcher(shop, _ =>
         {
@@ -178,7 +178,7 @@ public sealed class MessagingTests(Postgres postgres)
 
         await dispatcher.RunOnce(Token);
         Assert.Equal(0, runs);
-        Assert.Contains("8 attempts", await shop.Scalar<string>("SELECT failure FROM orders.outbox WHERE dead_at IS NOT NULL"));
+        Assert.Contains("16 attempts", await shop.Scalar<string>("SELECT failure FROM orders.outbox WHERE dead_at IS NOT NULL"));
     }
 
     [Fact]

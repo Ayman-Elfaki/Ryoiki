@@ -11,7 +11,11 @@ namespace Boards;
 [Module("boards")]
 public static partial class BoardsModule;
 
-public sealed partial class BoardsDb(DbContextOptions<BoardsDb> options) : ModuleDbContext(options);
+public sealed partial class BoardsDb(DbContextOptions<BoardsDb> options) : ModuleDbContext(options)
+{
+    protected override void OnRowsConfigured(ModelBuilder builder) =>
+        builder.Entity<ClockRow>().Property(row => row.Wall).HasColumnType("timestamp");
+}
 
 [Id]
 public readonly partial record struct BoardId;

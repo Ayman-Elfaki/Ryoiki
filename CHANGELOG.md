@@ -24,6 +24,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 - A feature, event handler or job that commits can no longer take the `Handler` of another feature that commits (RYK010).
 - A `[Job]`, or a handler that takes an `IJobScheduler`, needs a database class in its module (RYK009). Without one it compiled
   but never ran.
+- Events and jobs are tried 16 times instead of 8, about 45 minutes in all, so that an outage of a few minutes leaves nothing dead.
 - `ConfigureWorkers` throws for values that cannot work, such as a `BatchSize` of 0.
 - More mistakes that used to compile are errors now:
   - two tables of the same name in a module, including `outbox`, `jobs` and `inbox` (RYK008);
@@ -33,7 +34,7 @@ Nothing has been published yet. Until 1.0, any version may break.
   - a cron expression for a day that none of its months has, or with `L`, `W` or `#` in a list (RYK010);
   - `with` on an accepted decision, and passing `Rehydrate` or `Raise` as a method (RYK001).
 - Events, job arguments and JSON columns that lack a value are refused, unless it is nullable or has a default. They used to be
-  restored with nulls. The same holds for requests, except for nulls inside dictionaries. Enums are stored by name in them; numbers can still be read.
+  restored with nulls. The same holds for requests, and for nulls inside collections. Enums are stored by name in them; numbers can still be read.
 - Text with a null character is refused, because PostgreSQL cannot store it.
 - A 409 from `[Load]` no longer names the state of the aggregate. The log does.
 - `IAggregateStore` has new methods `Save` and `Guard`, and `IModulePump` a new method `GetStatus`. Own implementations need them.
@@ -65,7 +66,9 @@ Nothing has been published yet. Until 1.0, any version may break.
   They are checked item by item now, can be read from a query string, and may be nested.
 - A request with half an escaped character in a property name, or with text on which the pattern of a `[Value]` times out, was
   answered with 500.
-- A `[Value<DateTimeOffset>]` could only be saved to PostgreSQL if it was in UTC.
+- A `[Value<DateTimeOffset>]` or a `DateTime` could only be saved to PostgreSQL if it was in UTC. A `DateTime` is converted now,
+  unless its column type was chosen.
+- An aggregate with several lists of entities could be loaded half from before and half from after someone else's change.
 - What a feature had staged before it threw was saved by the next commit in the same scope.
 - A tuple of states could be turned into decisions outside their aggregate (RYK001).
 - Two decisions that each loaded what the other changed could both commit, although either ruled the other out.

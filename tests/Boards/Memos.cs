@@ -22,7 +22,15 @@ public sealed partial record Phrase;
 public sealed partial record Slow;
 
 /// <summary>Stored as JSON.</summary>
-public sealed record Detail(string Text, Mood Mood, int? Number = null, string Kind = "plain", string? Remark = null);
+public sealed record Detail(string Text, Mood Mood, int? Number = null, string Kind = "plain", string? Remark = null, EquatableTags? Tags = null);
+
+/// <summary>Compares what it holds, so that tests can.</summary>
+public sealed record EquatableTags(ImmutableArray<string> Names, ImmutableArray<string?>? Blanks = null)
+{
+    public bool Equals(EquatableTags? other) => other is not null && Names.SequenceEqual(other.Names);
+
+    public override int GetHashCode() => Names.Length;
+}
 
 [Aggregate]
 public closed partial record Memo(MemoId Id)
@@ -52,7 +60,14 @@ public static partial class Survey
         Dictionary<string, Part>? More,
         Slow? Slow,
         Dictionary<string, string>? Labels,
-        List<string?>? Notes);
+        List<string?>? Notes,
+        IReadOnlyDictionary<string, List<string>>? Index,
+        Dictionary<string, string?>? Blanks,
+        List<Dictionary<string, string>>? Rows,
+        Box? Box);
+
+    /// <summary>Not a record class, so the serializer reads it as a whole.</summary>
+    public readonly record struct Box(string[] Labels, List<string?>? Notes);
 
     static string Handle(Query query) => string.Join(' ',
         query.Names.Sum(name => name.Length),

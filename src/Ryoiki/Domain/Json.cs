@@ -88,7 +88,9 @@ internal sealed class CollectionJsonConverter : JsonConverterFactory
     private sealed class EntityListConverter<T> : JsonConverter<EntityList<T>> where T : class, IEntity
     {
         public override EntityList<T> Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
-            EntityList.Create<T>(JsonSerializer.Deserialize<ImmutableArray<T>>(ref reader, options).AsSpan());
+            JsonSerializer.Deserialize<ImmutableArray<T>>(ref reader, options) is var items && items.Contains(null!)
+                ? throw new JsonException($"Expected a {typeof(T).Name}, but there is a null.")
+                : EntityList.Create<T>(items.AsSpan());
 
         public override void Write(Utf8JsonWriter writer, EntityList<T> value, JsonSerializerOptions options) =>
             WriteItems(writer, value, options);

@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
 using Ryoiki.EntityFrameworkCore;
 using Ryoiki.Testing;
 
@@ -223,12 +224,18 @@ internal sealed class BoardApp : IAsyncDisposable
 
     public string Connection { get; }
 
-    public static async Task<BoardApp> Start(Postgres postgres, BatchPlan? plan = null)
+    public static async Task<BoardApp> Start(
+        Postgres postgres, BatchPlan? plan = null, Action<DbContextOptionsBuilder>? options = null,
+        Action<NpgsqlDbContextOptionsBuilder>? database = null)
     {
         var connection = await postgres.CreateDatabase();
         var services = new ServiceCollection().AddLogging().AddSingleton(plan ?? new BatchPlan((_, _) => []));
         BoardsModule.ConfigureServices(services);
-        new RyoikiBuilder(services).UseDatabase((options, _) => options.UseNpgsql(connection)).ConfigureWorkers(options => options.Enabled = false);
+        new RyoikiBuilder(services).UseDatabase((builder, _) =>
+        {
+            builder.UseNpgsql(connection, database);
+            options?.Invoke(builder);
+        }).ConfigureWorkers(options => options.Enabled = false);
         var app = new BoardApp(connection, services.BuildServiceProvider());
         await app.In(async provider =>
         {

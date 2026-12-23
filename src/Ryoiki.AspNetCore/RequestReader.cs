@@ -242,6 +242,14 @@ public static class WireReaders
         }
     }
 
+    /// <summary>Reads the value of a property as a whole. The property tells which items of a collection may be null.</summary>
+    public static WireReader<T> Json<TOwner, T>(string property)
+    {
+        var items = typeof(TOwner).GetProperty(property) is { } member ? CollectionItems.Of(member) : null;
+        return (WireNode node, [MaybeNullWhen(false)] out T value) =>
+            Json(node, out value) && (items?.LacksOne(value) != true || node.Fail("Must not contain null."));
+    }
+
     public static WireReader<IReadOnlyList<T>> List<T>(WireReader<T> read) =>
         (WireNode node, [MaybeNullWhen(false)] out IReadOnlyList<T> value) =>
         {

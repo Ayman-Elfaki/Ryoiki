@@ -53,6 +53,15 @@ public sealed class JsonColumnComparer<T>() : ValueComparer<T>(
     private static int Hash(T value) => JsonColumnConverter<T>.Write(value).GetHashCode(StringComparison.Ordinal);
 }
 
+/// <summary>
+/// The same for a <see cref="DateTime"/>. One that does not say what it is counts as UTC, and what is read says that it is.
+/// </summary>
+public sealed class UtcDateTimeConverter() : ValueConverter<DateTime, DateTime>(value => Utc(value), value => Utc(value))
+{
+    private static DateTime Utc(DateTime value) =>
+        value.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(value, DateTimeKind.Utc) : value.ToUniversalTime();
+}
+
 /// <summary>Stores instants in UTC, which some databases insist on.</summary>
 public sealed class UtcConverter() : ValueConverter<DateTimeOffset, DateTimeOffset>(
     value => value.ToUniversalTime(), value => value);
