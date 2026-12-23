@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace Ryoiki.EntityFrameworkCore;
 
@@ -51,6 +52,7 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
         Name = @event.EventName,
         EventVersion = @event.EventVersion,
         Payload = JsonSerializer.Serialize(@event, @event.GetType()),
+        TraceParent = Telemetry.TraceParent,
         CreatedAt = at,
         DueAt = at,
     });
@@ -60,6 +62,7 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
         Id = NextId(at),
         Name = job,
         Args = args is null ? null : JsonSerializer.Serialize(args, args.GetType()),
+        TraceParent = Telemetry.TraceParent,
         CreatedAt = at,
         DueAt = due,
     });
@@ -102,7 +105,11 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
         {
             foreach (var property in entity.GetProperties())
             {
-                property.SetColumnName(SnakeCase(property.Name));
+                // A name chosen in OnRowsConfigured stays.
+                if (property.FindAnnotation(RelationalAnnotationNames.ColumnName) is null)
+                {
+                    property.SetColumnName(SnakeCase(property.Name));
+                }
             }
         }
     }
@@ -117,7 +124,10 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
     {
         row.HasKey(r => r.Id);
         row.Property(r => r.Id).ValueGeneratedNever();
-        row.HasIndex(r => r.DueAt);
+        row.Property(r => r.TraceParent).HasMaxLength(55);
+
+        // Finished rows are kept, so a search for open ones must be able to step over them.
+        row.HasIndex(r => new { r.DoneAt, r.DeadAt, r.DueAt });
     }
 
     private static string SnakeCase(string name) => string.Concat(name.Select((c, i) =>

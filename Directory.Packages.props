@@ -6,6 +6,7 @@
   <ItemGroup Label="Runtime">
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="$(EfVersion)" />
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="$(EfVersion)" />
+    <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="$(EfVersion)" />
     <PackageVersion Include="Cronos" Version="0.13.0" />
   </ItemGroup>
   <ItemGroup Label="Generator (must not exceed the compiler in the pinned SDK)">

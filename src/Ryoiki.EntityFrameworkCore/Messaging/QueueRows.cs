@@ -5,6 +5,11 @@ public abstract class QueueRow
 {
     public Guid Id { get; set; }
 
+    public required string Name { get; set; }
+
+    /// <summary>The W3C trace that caused this work, so that it shows up in the same trace.</summary>
+    public string? TraceParent { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; }
 
     public DateTimeOffset DueAt { get; set; }
@@ -26,8 +31,6 @@ public abstract class QueueRow
 /// <summary>An event committed together with the change that raised it.</summary>
 public sealed class OutboxRow : QueueRow
 {
-    public required string Name { get; set; }
-
     public int EventVersion { get; set; }
 
     public required string Payload { get; set; }
@@ -36,8 +39,6 @@ public sealed class OutboxRow : QueueRow
 /// <summary>One run of a job.</summary>
 public sealed class JobRow : QueueRow
 {
-    public required string Name { get; set; }
-
     public string? Args { get; set; }
 }
 

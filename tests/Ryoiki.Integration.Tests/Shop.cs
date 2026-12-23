@@ -55,7 +55,8 @@ public sealed class Postgres : IAsyncLifetime
 }
 
 /// <summary>The sample host with a fake clock, its workers driven by hand, and its SQL recorded.</summary>
-public sealed class ShopApp(string connection, FakeTimeProvider? clock = null, Action<WorkerOptions>? workers = null)
+public sealed class ShopApp(string connection, FakeTimeProvider? clock = null, Action<WorkerOptions>? workers = null,
+    Action<IServiceCollection>? services = null)
     : WebApplicationFactory<Program>
 {
     public static readonly DateTimeOffset Start = new(2027, 1, 1, 12, 0, 0, TimeSpan.Zero);
@@ -71,12 +72,13 @@ public sealed class ShopApp(string connection, FakeTimeProvider? clock = null, A
         builder.UseSetting("ConnectionStrings:shop", Connection);
         builder.ConfigureLogging(logging => logging.ClearProviders().AddProvider(Sql)
             .AddFilter("Microsoft.EntityFrameworkCore.Database.Command", LogLevel.Information));
-        builder.ConfigureTestServices(services =>
+        builder.ConfigureTestServices(all =>
         {
             var options = new WorkerOptions { Enabled = false };
             workers?.Invoke(options);
-            services.Replace(ServiceDescriptor.Singleton(options));
-            services.Replace(ServiceDescriptor.Singleton<TimeProvider>(options.Enabled ? TimeProvider.System : Clock));
+            all.Replace(ServiceDescriptor.Singleton(options));
+            all.Replace(ServiceDescriptor.Singleton<TimeProvider>(options.Enabled ? TimeProvider.System : Clock));
+            services?.Invoke(all);
         });
     }
 

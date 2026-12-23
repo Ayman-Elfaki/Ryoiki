@@ -9,6 +9,7 @@
     <!-- PrivateAssets=none lets the generator inside Ryoiki reach projects that only reference this package. -->
     <ProjectReference Include="../Ryoiki/Ryoiki.csproj" PrivateAssets="none" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" />
     <PackageReference Include="Cronos" />
   </ItemGroup>
 </Project>

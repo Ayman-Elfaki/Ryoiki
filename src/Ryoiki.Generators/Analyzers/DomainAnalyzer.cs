@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -20,7 +21,7 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
         ["EntityAttribute", "ValueAttribute`1", "IdAttribute", "EventAttribute", "SpecificationAttribute"];
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-        [Rules.Shape, Rules.Mutable, Rules.Transitions, Rules.Storage];
+        [Rules.Shape, Rules.Mutable, Rules.Transitions, Rules.Storage, Rules.Value];
 
     public override void Initialize(AnalysisContext context)
     {
@@ -50,6 +51,11 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
             Immutable(context, type);
         }
 
+        if (type.Attribute("ValueAttribute`1") is { } value && ValueProblem(value) is { } problem)
+        {
+            Report(context, Rules.Value, type, $"{type.Name} {problem}");
+        }
+
         if (type.Has("EventAttribute"))
         {
             Serialized(context, type);
@@ -63,6 +69,53 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
         {
             Report(context, Rules.Shape, type, $"{type.Name} is a state of {parent.Name}, so it must be nested in it");
         }
+    }
+
+    private static string? ValueProblem(AttributeData attribute)
+    {
+        if (attribute.AttributeClass?.TypeArguments is not [var primitive] || primitive.TypeKind == TypeKind.Error)
+        {
+            return null;
+        }
+
+        if (!DomainParser.IsPrimitive(primitive) && primitive.SpecialType != SpecialType.System_Char)
+        {
+            return $"wraps {primitive.Name}, which is not a primitive. Use a record for anything made of parts";
+        }
+
+        var isText = primitive.SpecialType == SpecialType.System_String;
+        var isNumber = primitive.SpecialType is >= SpecialType.System_SByte and <= SpecialType.System_Double;
+        foreach (var name in attribute.NamedArguments.Select(argument => argument.Key))
+        {
+            if (name is "MinLength" or "MaxLength" or "Pattern" ? !isText : !isNumber)
+            {
+                return $"sets {name}, which means nothing for {primitive.Name}. Implement Check instead";
+            }
+        }
+
+        var (shortest, longest) = (Named("MinLength", 1), Named("MaxLength", 0));
+        if (shortest < 0 || longest < 0 || (longest > 0 && shortest > longest))
+        {
+            return "has lengths that no text can satisfy";
+        }
+
+        if (Named("Min", double.NegativeInfinity) > Named("Max", double.PositiveInfinity))
+        {
+            return "has a Min above its Max";
+        }
+
+        try
+        {
+            _ = new Regex(attribute.Named<string>("Pattern") ?? "");
+            return null;
+        }
+        catch (ArgumentException exception)
+        {
+            return $"has an invalid Pattern: {exception.Message}";
+        }
+
+        T Named<T>(string name, T fallback) =>
+            attribute.NamedArguments.FirstOrDefault(argument => argument.Key == name).Value.Value is T given ? given : fallback;
     }
 
     private static void Aggregate(SymbolAnalysisContext context, INamedTypeSymbol type)

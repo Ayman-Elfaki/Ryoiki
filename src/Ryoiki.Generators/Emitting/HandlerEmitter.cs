@@ -46,7 +46,7 @@ internal static class HandlerEmitter
                         code.Line($"run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<{behaviors[i]}<{message}, {feature.Response}>>(services).Handle(message, next{i}, cancellationToken);");
                     }
 
-                    code.Line("var result = await global::Ryoiki.FeatureRuntime.Run(run);");
+                    code.Line($"var result = await global::Ryoiki.FeatureRuntime.Run({module.Name.Literal()}, {model.Type.Name.Literal()}, run);");
                     if (commits)
                     {
                         using (code.Block("if (!result.Succeeded)"))

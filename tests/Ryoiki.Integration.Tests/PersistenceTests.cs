@@ -98,6 +98,25 @@ public sealed class PersistenceTests(Postgres postgres)
     }
 
     [Fact]
+    public async Task After_a_conflict_the_same_scope_loads_everything_again()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var id = OrderId.New();
+        await Save(shop, (store, _) => Task.FromResult<object>(store.Add(Draft("A", "B", id))));
+        await shop.In(async services =>
+        {
+            var store = services.GetRequiredService<Store>();
+            var stale = Assert.IsType<Order.Draft>(await store.Find(id, TestContext.Current.CancellationToken));
+            await shop.Execute("UPDATE orders.orders SET version = version + 1; UPDATE orders.order_lines SET quantity = 9 WHERE sku = 'A'");
+            store.Update(stale.Add(Line("C")));
+            Assert.False((await UnitOfWork(services).Commit(TestContext.Current.CancellationToken)).Succeeded);
+
+            var fresh = Assert.IsType<Order.Draft>(await store.Find(id, TestContext.Current.CancellationToken));
+            Assert.Equal([9, 1], fresh.Lines.Select(line => line.Quantity.Value));
+        });
+    }
+
+    [Fact]
     public async Task Saving_an_aggregate_that_was_not_loaded_is_a_bug()
     {
         await using var shop = new ShopApp(await postgres.CreateDatabase());

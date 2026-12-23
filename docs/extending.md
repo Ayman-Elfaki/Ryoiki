@@ -36,7 +36,7 @@ Register your own after `AddRyoiki(...)` to replace a default.
 | `IAggregateStore<TAggregate, TId>` | EF Core rows | Store one aggregate differently |
 | `TimeProvider` | The system clock | Test |
 
-`ConfigureWorkers` inside `AddRyoiki(...)` tunes polling, leases, batches and retries.
+`ConfigureWorkers` inside `AddRyoiki(...)` tunes polling, leases, batches, retries and how long finished work is kept.
 
 ## Module hooks
 

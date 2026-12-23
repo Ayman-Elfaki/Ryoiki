@@ -17,12 +17,14 @@ builder.Services.AddRyoiki(ryoiki => ryoiki.UseDatabase((options, schema) =>
     options.UseNpgsql(connection, npgsql => npgsql
         .MigrationsAssembly("Shop.Host")
         .MigrationsHistoryTable("migrations", schema))));
+builder.Services.AddHealthChecks().AddRyoiki();
 builder.Services.AddOpenApi(options => options.AddRyoiki());
 builder.Services.AddAuthentication("Demo").AddScheme<AuthenticationSchemeOptions, DemoAuthentication>("Demo", null);
 
 var app = builder.Build();
 app.UseAuthentication();
 app.MapOpenApi();
+app.MapHealthChecks("/health");
 app.MapRyoiki();
 app.Run();
 

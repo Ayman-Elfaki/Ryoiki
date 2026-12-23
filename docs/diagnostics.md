@@ -16,6 +16,7 @@ into an error, they enforce what C# alone cannot. Generated code is exempt.
 | RYK009 | One `[Module]` and at most one database class per assembly. Both are required once something needs them | Add the missing class |
 | RYK010 | A feature, handler, job or workflow has a shape that can be wired up | The message says what is missing |
 | RYK011 | A specification uses only what SQL can express | See below |
+| RYK013 | The rules of a `[Value]` fit its type and can be met, and its pattern is a valid regular expression | Correct them, or implement `Check` |
 
 ## RYK010 in detail
 
@@ -28,7 +29,8 @@ Among others, it reports:
 - a route placeholder without a matching message property;
 - a `[Load]` whose specification is about another state, cannot be filled, or loads a list without `Max`;
 - a workflow event without exactly one property of the workflow's ID type;
-- two handlers, jobs, events or endpoints with the same name.
+- two handlers, jobs, events or endpoints with the same name;
+- two features with the same verb and route. Different placeholder names or letter case do not make a route different.
 
 ## RYK011 in detail
 

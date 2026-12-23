@@ -37,7 +37,7 @@ internal sealed class PumpWorker<TDb, TPump>(
                     continue;
                 }
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
                 logger.LogError(exception, "The {Pump} of {Database} failed and will try again.", typeof(TPump).Name, typeof(TDb).Name);
                 signal = Task.Delay(Timeout.Infinite, stoppingToken);

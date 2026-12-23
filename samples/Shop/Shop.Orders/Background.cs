@@ -55,7 +55,7 @@ public closed partial record Fulfilment(OrderId Id)
             : new DomainError("payment.too_low", $"{Due} is due.");
 
         [On(After = "3.00:00:00")]
-        public Decision<Abandoned> GiveUp() => new Abandoned(Id);
+        public Decision<Abandoned> GiveUp() => new Abandoned(Id).Raise(new PaymentOverdue(Id));
     }
 
     public sealed partial record Completed(OrderId Id, Money Paid) : Fulfilment(Id);
@@ -63,11 +63,9 @@ public closed partial record Fulfilment(OrderId Id)
     public sealed partial record Abandoned(OrderId Id) : Fulfilment(Id);
 }
 
-/// <summary>Cancelling stays in the orders module because the workflow only changes itself.</summary>
-[Feature]
-public static partial class CancelOrder
+/// <summary>A workflow only changes itself, so it says what happened and this handler cancels the order.</summary>
+[On]
+public static partial class CancelUnpaidOrder
 {
-    public sealed partial record Command(OrderId Id, string Reason);
-
-    static Decision<Order.Cancelled> Handle(Command command, [Load] Order.Placed order) => order.Cancel(command.Reason);
+    static Decision<Order.Cancelled> Handle(PaymentOverdue overdue, [Load] Order.Placed order) => order.Cancel("not paid");
 }

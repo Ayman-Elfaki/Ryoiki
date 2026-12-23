@@ -27,6 +27,10 @@ public sealed partial record OrderPlaced(OrderId OrderId, CustomerId Customer, M
 [Event("orders.order-cancelled")]
 public sealed partial record OrderCancelled(OrderId OrderId, string Reason);
 
+/// <summary>Nobody paid for a placed order in time.</summary>
+[Event("orders.payment-overdue")]
+public sealed partial record PaymentOverdue(OrderId OrderId);
+
 /// <summary>What other modules may ask the orders module directly.</summary>
 public interface IOrderLookup
 {
