@@ -8,6 +8,7 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Ryoiki/Ryoiki.csproj" PrivateAssets="none" />
-    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <!-- Its source generator reaches every consumer, and does not compile without the targets next to it. -->
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" PrivateAssets="none" />
   </ItemGroup>
 </Project>

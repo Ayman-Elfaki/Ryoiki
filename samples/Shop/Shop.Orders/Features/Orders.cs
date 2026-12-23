@@ -20,7 +20,7 @@ public static partial class OpenOrder
 }
 
 /// <summary>Adds lines in one go; the specification makes other people's orders look like they do not exist.</summary>
-[Feature(Verb.Post, "/orders/{id}/lines"), Audited]
+[Feature(Verb.Post, "/orders/{id}/lines"), Require<SignedIn>, Audited]
 public static partial class AddLines
 {
     public sealed partial record Command(OrderId Id, NonEmpty<Line> Lines);
@@ -93,7 +93,7 @@ public static partial class RepeatOrder
     static Response Respond(Order.Draft order) => new(order.Id);
 }
 
-[Feature(Verb.Get, "/orders/{id}")]
+[Feature(Verb.Get, "/orders/{id}"), Require<SignedIn>]
 public static partial class GetOrder
 {
     public sealed partial record Query(OrderId Id);

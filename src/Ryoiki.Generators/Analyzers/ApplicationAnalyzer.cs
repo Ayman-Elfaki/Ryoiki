@@ -11,7 +11,7 @@ using Ryoiki.Generators.Support;
 
 namespace Ryoiki.Generators.Analyzers;
 
-/// <summary>RYK007, RYK009 and RYK010: modules and handlers. Handlers are checked by the generator's own parser.</summary>
+/// <summary>RYK007, RYK009, RYK010 and RYK012: modules and handlers. Handlers are checked by the generator's own parser.</summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
 {
@@ -19,7 +19,7 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         ["AggregateAttribute", "WorkflowAttribute", "FeatureAttribute", "JobAttribute", "OnAttribute"];
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-        [Rules.ModuleBoundary, Rules.ModuleShape, Rules.Handler];
+        [Rules.ModuleBoundary, Rules.ModuleShape, Rules.Handler, Rules.HandlerNames, Rules.Access];
 
     public override void Initialize(AnalysisContext context)
     {
@@ -76,6 +76,7 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         {
             found.Names.Add(($"endpoint named {type.Name}", type));
             found.Names.Add(($"endpoint at {handler.Feature.Verb} {HandlerParser.RouteShape(handler.Feature.Route)}", type));
+            Access(context, type);
         }
 
         if (type.Attribute("EventAttribute") is { } @event)
@@ -96,6 +97,21 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             Diagnostic.Create(Rules.Handler, symbol.Locations.FirstOrDefault(), message));
     }
 
+    /// <summary>A forgotten policy looks like any other feature, so leaving an endpoint open has to be said.</summary>
+    private static void Access(SymbolAnalysisContext context, INamedTypeSymbol type)
+    {
+        var problem = (type.Has("PublicAttribute"), type.Has("RequireAttribute`1")) switch
+        {
+            (false, false) => $"Anyone could call {type.Name}. Add [Require<SignedIn>] or another policy, or [Public] if that is intended",
+            (true, true) => $"{type.Name} is [Public] but also requires a policy. Remove one of them",
+            _ => null,
+        };
+        if (problem is not null)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Rules.Access, type.Locations.FirstOrDefault(), problem));
+        }
+    }
+
     private static void Finish(CompilationAnalysisContext context, Found found)
     {
         var modules = InOrder(found.Modules);
@@ -113,7 +129,7 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         {
             foreach (var extra in InOrder(same.Select(entry => entry.Type)).Skip(1))
             {
-                Report(Rules.Handler, extra, $"This module already has another {same.Key}. Names identify work and endpoints, so they must be unique");
+                Report(Rules.HandlerNames, extra, $"This module already has another {same.Key}. Names identify work and endpoints, so they must be unique");
             }
         }
 

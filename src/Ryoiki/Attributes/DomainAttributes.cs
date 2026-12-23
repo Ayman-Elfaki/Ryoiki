@@ -7,8 +7,15 @@ public sealed class IdAttribute : Attribute;
 /// <summary>A validated single-value type. Goes on a <c>sealed partial record</c> without a primary constructor.</summary>
 /// <typeparam name="T">The primitive that is stored and sent over the wire.</typeparam>
 [AttributeUsage(AttributeTargets.Class)]
-public sealed class ValueAttribute<T> : Attribute
+public sealed class ValueAttribute<T> : ValueAttribute;
+
+/// <summary>The rules of a <see cref="ValueAttribute{T}"/>, whatever its primitive.</summary>
+public abstract class ValueAttribute : Attribute
 {
+    private protected ValueAttribute()
+    {
+    }
+
     /// <summary>Minimum text length after trimming. Text is never blank unless this is set to 0.</summary>
     public int MinLength { get; set; } = 1;
 

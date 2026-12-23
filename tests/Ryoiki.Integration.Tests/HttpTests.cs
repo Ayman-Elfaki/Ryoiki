@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Ryoiki.AspNetCore;
 using Ryoiki.Testing;
 using Shop.Auditing;
@@ -124,9 +125,20 @@ public sealed class HttpTests(Postgres postgres)
     [Fact]
     public async Task Behaviors_see_a_caller_without_an_identity_being_denied()
     {
-        await using var shop = new ShopApp(await postgres.CreateDatabase());
-        Assert.Equal(HttpStatusCode.Forbidden, (await shop.For(null).AddLine(Guid.NewGuid(), "A")).StatusCode);
+        await using var shop = new ShopApp(
+            await postgres.CreateDatabase(), services: services => services.Replace(ServiceDescriptor.Scoped<ICurrentUser, Nameless>()));
+        Assert.Equal(HttpStatusCode.Forbidden, (await shop.For(_customer).AddLine(Guid.NewGuid(), "A")).StatusCode);
         Assert.False(Assert.Single(shop.Services.GetRequiredService<AuditLog>().Entries).Succeeded);
+    }
+
+    /// <summary>Signed in, but with a token that does not say who it is.</summary>
+    private sealed class Nameless : ICurrentUser
+    {
+        public bool IsAuthenticated => true;
+
+        public TId Id<TId>() where TId : struct, IId<TId> => throw new AccessDeniedException();
+
+        public bool HasClaim(string type, string value) => false;
     }
 
     [Fact]
@@ -188,8 +200,15 @@ public sealed class HttpTests(Postgres postgres)
 
         Assert.False(Body(paths.GetProperty("/orders").GetProperty("post")).TryGetProperty("required", out var required) && required.GetArrayLength() > 0);
 
-        // Every feature has a Command and a Response, but each keeps its own schema.
         var schemas = document.GetProperty("components").GetProperty("schemas");
+        Assert.Equal(
+            (1, 999), (schemas.GetProperty("Quantity").GetProperty("minimum").GetInt32(), schemas.GetProperty("Quantity").GetProperty("maximum").GetInt32()));
+        Assert.Equal(0, schemas.GetProperty("Money").GetProperty("minimum").GetInt32());
+
+        // It is changed to upper case before it is checked, so a client must not check what it is about to send.
+        Assert.False(schemas.GetProperty("Sku").TryGetProperty("pattern", out _));
+
+        // Every feature has a Command and a Response, but each keeps its own schema.
         Assert.True(schemas.TryGetProperty("OpenOrderResponse", out _));
         Assert.True(schemas.TryGetProperty("GetOrderResponse", out _));
         Assert.True(schemas.TryGetProperty("AddLinesLine", out _));

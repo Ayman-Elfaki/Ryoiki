@@ -4,6 +4,8 @@
   <ItemGroup Condition="'$(UseRyoiki)' == 'true'">
     <ProjectReference Include="$(MSBuildThisFileDirectory)src/Ryoiki.Generators/Ryoiki.Generators.csproj"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)src/Ryoiki.CodeFixes/Ryoiki.CodeFixes.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <ItemGroup Condition="'$(IsPackable)' == 'true'">
     <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="/" Visible="false" />

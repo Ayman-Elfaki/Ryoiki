@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Ryoiki;
+using Ryoiki.AspNetCore;
 using Ryoiki.EntityFrameworkCore;
 
 [assembly: RyoikiHost]
@@ -11,9 +13,11 @@ builder.WebHost.UseUrls("http://127.0.0.1:0");
 builder.Services.AddRyoiki(ryoiki => ryoiki
     .UseDatabase((options, _) => options.UseNpgsql("Host=localhost;Database=never_opened"))
     .ConfigureWorkers(workers => workers.Enabled = false));
+builder.Services.AddOpenApi(options => options.AddRyoiki());
 
 var app = builder.Build();
 app.MapRyoiki();
+app.MapOpenApi();
 await app.StartAsync();
 
 await using (var scope = app.Services.CreateAsyncScope())
@@ -28,6 +32,11 @@ var invalid = await client.PostAsJsonAsync("/notes", new { title = "" });
 Expect(invalid.StatusCode == HttpStatusCode.BadRequest, "an invalid title is a bad request");
 var valid = await client.PostAsJsonAsync("/shout", new { title = "hello" });
 Expect(await valid.Content.ReadAsStringAsync() == "\"HELLO\"", "a valid title reaches the handler");
+
+var described = JsonDocument.Parse(await client.GetStringAsync("/openapi/v1.json")).RootElement
+    .GetProperty("components").GetProperty("schemas").GetProperty("Title");
+Expect(described.GetProperty("maxLength").GetInt32() == 100 && described.GetProperty("minLength").GetInt32() == 1
+    && described.GetProperty("pattern").GetString() == "^[^<>]*$", "OpenAPI describes the rules of a value");
 
 Console.WriteLine("The packages work.");
 await app.StopAsync();
@@ -53,7 +62,7 @@ public sealed partial class NotesDb(DbContextOptions<NotesDb> options) : ModuleD
 [Id]
 public readonly partial record struct NoteId;
 
-[Value<string>(MaxLength = 100)]
+[Value<string>(MaxLength = 100, Pattern = "^[^<>]*$")]
 public sealed partial record Title;
 
 [Aggregate]
@@ -69,7 +78,7 @@ public closed partial record Note(NoteId Id)
     public sealed partial record Archived(NoteId Id) : Note(Id);
 }
 
-[Feature(Verb.Post, "/notes")]
+[Feature(Verb.Post, "/notes"), Public]
 public static partial class WriteNote
 {
     public sealed partial record Command(Title Title);
@@ -77,7 +86,7 @@ public static partial class WriteNote
     static Decision<Note.Written> Handle(Command command) => Note.Write(NoteId.New(), command.Title);
 }
 
-[Feature(Verb.Post, "/shout")]
+[Feature(Verb.Post, "/shout"), Public]
 public static partial class Shout
 {
     public sealed partial record Command(Title Title);
