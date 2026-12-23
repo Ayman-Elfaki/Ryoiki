@@ -79,6 +79,35 @@ public sealed class GeneratorTests
     }
 
     [Fact]
+    public async Task A_decision_guards_everything_it_loaded()
+    {
+        var compilation = Compiler.Compile(Sources.Everything + """
+
+            [Feature] public static partial class Fill
+            {
+                public sealed record Command(CartId Id, int Least);
+                static Decision<Cart.Open> Handle(Command command, [Load] Cart.Open cart, [Load<Limited>(Max = 5)] IReadOnlyList<Cart.Open> others) =>
+                    cart.Add(others[0].Items[0]);
+            }
+            [Feature] public static partial class Look
+            {
+                public sealed record Query(CartId Id);
+                static int Handle(Query query, [Load] Cart.Open cart) => cart.Items.Count;
+            }
+            """);
+        Assert.Empty(await Compiler.Errors(compilation));
+
+        var handler = Generated(compilation, "Shop.Fill.Handler.g.cs");
+        Assert.Contains(".Guard(loaded_cart!);", handler);
+        Assert.Contains("foreach (var item in loaded_others)", handler);
+        Assert.Contains(".Guard(item);", handler);
+
+        // Neither reads nor batches, which commit one by one, have a commit that a guard could belong to.
+        Assert.DoesNotContain("Guard", Generated(compilation, "Shop.Look.Handler.g.cs"));
+        Assert.DoesNotContain("Guard", Generated(compilation, "Shop.CheckLimits.Handler.g.cs"));
+    }
+
+    [Fact]
     public async Task A_contracts_project_needs_no_module()
     {
         Assert.Empty(await Compiler.Errors("""

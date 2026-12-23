@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using Ryoiki.EntityFrameworkCore;
 using Ryoiki.Testing;
 using Shop.Orders.Contracts;
@@ -95,6 +96,113 @@ public sealed class PersistenceTests(Postgres postgres)
         Assert.True(results[1].TryGetValue(out Error? error));
         Assert.IsType<Error.Conflict>(error);
         Assert.Equal(3L, await shop.Scalar<long>("SELECT count(*) FROM orders.order_lines"));
+    }
+
+    [Fact]
+    public async Task Decisions_that_rest_on_each_others_aggregates_cannot_both_commit()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var (one, two) = (OrderId.New(), OrderId.New());
+        await Save(shop, (store, _) => Task.FromResult<object>((store.Add(Draft("A", "B", one)), store.Add(Draft("A", "B", two)))));
+
+        // Both load both. Each changes another one, so without a guard neither would notice the other.
+        await using var first = shop.Services.CreateAsyncScope();
+        await using var second = shop.Services.CreateAsyncScope();
+        foreach (var (scope, changed) in new[] { (first, one), (second, two) })
+        {
+            var store = scope.ServiceProvider.GetRequiredService<Store>();
+            Order[] loaded = [await Find(store, one), await Find(store, two)];
+            Assert.True(store.Update(((Order.Draft)loaded.Single(order => order.Id == changed)).Expire()).Succeeded);
+            Array.ForEach(loaded, store.Guard);
+        }
+
+        Assert.True((await UnitOfWork(first.ServiceProvider).Commit(TestContext.Current.CancellationToken)).Succeeded);
+        Assert.True((await UnitOfWork(second.ServiceProvider).Commit(TestContext.Current.CancellationToken)).TryGetValue(out Error? error));
+        Assert.IsType<Error.Conflict>(error);
+        Assert.IsType<Order.Cancelled>(await Read(shop, one));
+        Assert.IsType<Order.Draft>(await Read(shop, two));
+        Assert.Equal(2L, await shop.Scalar<long>($"SELECT version FROM orders.orders WHERE id = '{one}'"));
+    }
+
+    [Fact]
+    public async Task Nothing_is_saved_when_a_guarded_aggregate_changed()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var id = OrderId.New();
+        await Save(shop, (store, _) => Task.FromResult<object>(store.Add(Draft("A", "B", id))));
+        await shop.In(async services =>
+        {
+            var store = services.GetRequiredService<Store>();
+            var original = await Find(store, id);
+            await Transition<Order.Draft, Order.Cancelled>(shop, id, order => order.Expire());
+
+            store.Add(Draft("A", "B"));
+            store.Guard(original);
+            Assert.False((await UnitOfWork(services).Commit(TestContext.Current.CancellationToken)).Succeeded);
+        });
+
+        Assert.Equal(1L, await shop.Scalar<long>("SELECT count(*) FROM orders.orders"));
+    }
+
+    [Fact]
+    public async Task Guards_do_not_conflict_with_each_other()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var id = OrderId.New();
+        await Save(shop, (store, _) => Task.FromResult<object>(store.Add(Draft("A", "B", id))));
+        await using var first = shop.Services.CreateAsyncScope();
+        await using var second = shop.Services.CreateAsyncScope();
+        foreach (var scope in new[] { first, second })
+        {
+            var store = scope.ServiceProvider.GetRequiredService<Store>();
+            store.Guard(await Find(store, id));
+        }
+
+        shop.Sql.Clear();
+        foreach (var scope in new[] { first, second })
+        {
+            Assert.True((await UnitOfWork(scope.ServiceProvider).Commit(TestContext.Current.CancellationToken)).Succeeded);
+        }
+
+        Assert.Equal(2, shop.Sql.Commands.Count(sql => sql.Contains("UPDATE orders.orders SET version = ", StringComparison.Ordinal)));
+        Assert.Equal(1L, await shop.Scalar<long>("SELECT version FROM orders.orders"));
+    }
+
+    [Fact]
+    public async Task A_deadlock_is_a_conflict()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        OrderId[] ids = [.. new[] { OrderId.New(), OrderId.New() }.OrderBy(id => id.Value)];
+        await Save(shop, (store, _) => Task.FromResult<object>((store.Add(Draft("A", "B", ids[0])), store.Add(Draft("A", "B", ids[1])))));
+
+        await using var other = new NpgsqlConnection(shop.Connection);
+        await other.OpenAsync(TestContext.Current.CancellationToken);
+        await Run("SET deadlock_timeout = '30s'; BEGIN; " + Touch(ids[1]));
+        await shop.In(async services =>
+        {
+            var store = services.GetRequiredService<Store>();
+            store.Guard(await Find(store, ids[0]));
+            store.Guard(await Find(store, ids[1]));
+            var commit = UnitOfWork(services).Commit(TestContext.Current.CancellationToken);
+            while (await shop.Scalar<long>("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") == 0)
+            {
+                Assert.False(commit.IsCompleted, "The commit should wait for the other transaction.");
+                await Task.Delay(10, TestContext.Current.CancellationToken);
+            }
+
+            // Now each waits for the other. This one is more patient, so PostgreSQL ends the commit.
+            await Run(Touch(ids[0]) + "; ROLLBACK");
+            Assert.True((await commit).TryGetValue(out Error? error));
+            Assert.IsType<Error.Conflict>(error);
+        });
+
+        static string Touch(OrderId id) => $"UPDATE orders.orders SET version = version WHERE id = '{id}'";
+
+        async Task Run(string sql)
+        {
+            await using var command = new NpgsqlCommand(sql, other);
+            await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
     }
 
     [Fact]
@@ -228,6 +336,8 @@ public sealed class PersistenceTests(Postgres postgres)
 
     private static Task<Order> Read(ShopApp shop, OrderId id) =>
         shop.In(async services => (await services.GetRequiredService<Store>().Find(id, TestContext.Current.CancellationToken))!);
+
+    private static async Task<Order> Find(Store store, OrderId id) => (await store.Find(id, TestContext.Current.CancellationToken))!;
 
     private static IUnitOfWork UnitOfWork(IServiceProvider services) => services.GetRequiredKeyedService<IUnitOfWork>("orders");
 

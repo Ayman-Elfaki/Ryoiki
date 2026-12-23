@@ -73,7 +73,7 @@ internal static class HandlerEmitter
                     }
 
                     Policies(code, feature.Policies.Where(policy => policy.Scope != PolicyScope.State));
-                    Body(code, model, module, error => error, feature.Policies.Where(policy => policy.Scope == PolicyScope.State));
+                    Body(code, model, module, commits, error => error, feature.Policies.Where(policy => policy.Scope == PolicyScope.State));
 
                     if (commits)
                     {
@@ -113,7 +113,7 @@ internal static class HandlerEmitter
             code.Line();
             using (code.Block($"private static async {TaskOf}<{Delivery}> Execute(global::System.IServiceProvider services, {model.Message} message, {Token})"))
             {
-                Body(code, model, module, error => $"{Delivery}.From({error})", []);
+                Body(code, model, module, commits: true, error => $"{Delivery}.From({error})", []);
                 code.Line($"return new {Delivery}.Done();");
             }
         }
@@ -145,7 +145,7 @@ internal static class HandlerEmitter
                     code.Line($"    ?? throw new global::System.Text.Json.JsonException(\"The job {model.JobName} was queued without arguments.\");");
                 }
 
-                Body(code, model, module, error => $"{Delivery}.From({error})", []);
+                Body(code, model, module, commits: true, error => $"{Delivery}.From({error})", []);
                 code.Line(module.Database is null
                     ? $"return new {Delivery}.Done();"
                     : $"return {Delivery}.From(await {UnitOfWork(module)}.Commit(cancellationToken));");
@@ -284,7 +284,8 @@ internal static class HandlerEmitter
     }
 
     private static void Body(
-        CodeWriter code, HandlerModel model, ModuleContext module, System.Func<string, string> fail, IEnumerable<PolicyModel> policies)
+        CodeWriter code, HandlerModel model, ModuleContext module, bool commits, System.Func<string, string> fail,
+        IEnumerable<PolicyModel> policies)
     {
         foreach (var argument in model.Arguments.Where(argument => argument.Load is not null))
         {
@@ -313,6 +314,31 @@ internal static class HandlerEmitter
                 code.Line($"    {store}, {UnitOfWork(module)}, outcome,");
                 code.Line($"    {Resolve("global::Microsoft.Extensions.Logging.ILoggerFactory")}, cancellationToken);");
                 break;
+        }
+
+        // A list of decisions has already been committed, one by one.
+        if (commits && model.Outcome != Outcome.Decisions)
+        {
+            Guards(code, model);
+        }
+    }
+
+    /// <summary>What was decided rests on everything that was loaded, so all of it must still be true at the commit.</summary>
+    private static void Guards(CodeWriter code, HandlerModel model)
+    {
+        foreach (var argument in model.Arguments.Where(argument => argument.Load is not null))
+        {
+            var store = Resolve($"global::Ryoiki.IAggregateStore<{argument.Load!.Aggregate}, {argument.Load.IdType}>");
+            if (!argument.Load.IsList)
+            {
+                code.Line($"{store}.Guard(loaded_{argument.Name}!);");
+                continue;
+            }
+
+            using (code.Block($"foreach (var item in loaded_{argument.Name})"))
+            {
+                code.Line($"{store}.Guard(item);");
+            }
         }
     }
 

@@ -49,6 +49,7 @@ partial class CloseCart
                 return error;
             }
             staged.TryGetValue(out global::Shop.Cart.Done? state);
+            global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IAggregateStore<global::Shop.Cart, global::Shop.CartId>>(services).Guard(loaded_cart!);
             var committed = await global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop").Commit(cancellationToken);
             if (committed.TryGetValue(out global::Ryoiki.Error? conflict))
             {

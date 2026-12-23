@@ -30,6 +30,12 @@ public interface IAggregateStore<TAggregate, TId>
 
     /// <summary>Stages a change if this very aggregate was loaded in this unit of work, otherwise a new aggregate.</summary>
     Result<TState> Save<TState>(Decision<TState> decision) where TState : class, TAggregate;
+
+    /// <summary>
+    /// Stages a check that an aggregate loaded in this unit of work is still as it was. If someone changed it in the
+    /// meantime, the commit is a conflict, because what was decided rests on it.
+    /// </summary>
+    void Guard(TAggregate aggregate);
 }
 
 /// <summary>Also knows how long a workflow has been in its state, so late timeouts can be ignored.</summary>

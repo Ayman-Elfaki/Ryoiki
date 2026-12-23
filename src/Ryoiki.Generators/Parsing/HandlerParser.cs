@@ -255,6 +255,11 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(method, "returns domain state that would never be saved. Return the Decision itself, or a response made from the state");
         }
 
+        if (outcome == Outcome.Decisions && _arguments.FirstOrDefault(argument => argument.Load is { IsList: false }) is { } single)
+        {
+            return Fail(method, $"returns a list of decisions, which commit one by one, so '{single.Name}' could change in between. Return one decision, or queue a job for each");
+        }
+
         return new HandlerModel(
             type.Declaration(),
             HandlerKind.Feature,

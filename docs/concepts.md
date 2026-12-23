@@ -108,6 +108,22 @@ A feature or job may return a list of decisions. Each is saved on its own, and o
 and skipped, not retried. That suits recurring jobs, whose next run finds what is left. An event handler can only decide
 about one aggregate.
 
+## Consistency
+
+A decision commits only if everything it rests on is still true. Every aggregate that a feature, event handler or job got
+through `[Load]` is checked again at the commit, whether it changed or was only read. If someone else changed one in the
+meantime, nothing is saved and the result is a `Conflict`. Decisions that only read the same aggregate do not conflict.
+
+Not checked are:
+
+- what you read through `Reads`, or asked another module;
+- aggregates that match a specification only since it was loaded. If something must be unique, add a unique index in
+  `OnRowsConfigured`;
+- lists of decisions. Each commits on its own, so such a handler can load a list but not a single aggregate next to it.
+
+The check locks the aggregate's row until the commit, so handlers that load the same one briefly wait for each other. Load
+what the decision needs, and use `Reads` for anything that may be slightly out of date.
+
 ## Modules
 
 A module may reference another module's contracts assembly, never the module. Contracts hold events, the IDs and values they

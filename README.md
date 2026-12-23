@@ -36,6 +36,7 @@ an EF Core update of only the changed columns, optimistic concurrency, and the o
 - Placing an order twice does not compile: `Placed` has no `Place` method.
 - A placed order without lines cannot exist: `NonEmpty` has no empty value.
 - An event cannot be lost: it travels inside the `Decision` and is saved with the new state.
+- A decision cannot rest on old data: if anything it loaded has changed by the time it is saved, it is a conflict.
 - Forgetting a state or an error in a `switch` is a compile error.
 
 ## Requirements

@@ -17,8 +17,11 @@ Nothing has been published yet. Until 1.0, any version may break.
   after `MaxAttempts`.
 - An event that only a later state of a workflow handles is retried instead of given up at once. So is an event whose
   handlers all expect another version.
+- Everything a handler loads with `[Load]` is checked again at the commit, not only what it changes. A feature can now answer
+  409 where it used to succeed, for example when the order it copies is cancelled in the meantime.
+- A handler that returns a list of decisions can no longer load a single aggregate as well (RYK010).
 - A 409 from `[Load]` no longer names the state of the aggregate. The log does.
-- `IAggregateStore` has a new method `Save`, and `IModulePump` a new method `GetStatus`. Own implementations need them.
+- `IAggregateStore` has new methods `Save` and `Guard`, and `IModulePump` a new method `GetStatus`. Own implementations need them.
 
 ### Added
 
@@ -30,6 +33,8 @@ Nothing has been published yet. Until 1.0, any version may break.
 
 ### Fixed
 
+- Two decisions that each loaded what the other changed could both commit, although either ruled the other out.
+- A deadlock in the database was an unexpected error. It is a conflict now.
 - A policy about a state was only asked about the first aggregate loaded in it, and one with several policy interfaces was
   only asked through the first. Now every one is checked. A policy about a state that is also loaded as a list is rejected
   (RYK010), because it would not see the list, and so is one about a state that is not loaded.
