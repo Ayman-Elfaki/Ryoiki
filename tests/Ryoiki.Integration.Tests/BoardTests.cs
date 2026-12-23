@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Ryoiki.EntityFrameworkCore;
+using Ryoiki.Testing;
 
 namespace Ryoiki.Integration.Tests;
 
@@ -94,6 +95,123 @@ public sealed class BoardTests(Postgres postgres)
         Assert.Equal(["card"], await app.Cards(id));
         Assert.Equal(0L, await app.Scalar<long>("SELECT count(*) FROM boards.jobs"));
     }
+
+    /// <summary>Each word is a card and each part between bars a column. A number is the column as it was, with other cards.</summary>
+    [Theory]
+    [InlineData("a b | c", "1: a | 2: c b")]
+    [InlineData("a b | c", "1: a c b | 2:")]
+    [InlineData("a b | c", "1: c | 2: b a")]
+    [InlineData("a b | c", "2: a | 1: c b")]
+    [InlineData("a b | c", "2: c a b")]
+    [InlineData("a b | c", "1: a b c")]
+    [InlineData("a b | c", "new: b c | 1: a | 2:")]
+    [InlineData("a b | c", "new: b | new: c a")]
+    [InlineData("a b | c", "1: a+ | 2: b+ c")]
+    [InlineData("a b | c", "2: b")]
+    public async Task Cards_can_move_between_columns(string before, string after)
+    {
+        await using var app = await BoardApp.Start(postgres);
+        var id = await app.Open("board", [.. before.Split(" | ").Select(cards => Column.Create([.. cards.Split(' ').Select(Card.Create)]))]);
+        Board.Open expected = null!;
+        var saved = await app.Commit(async (store, _) =>
+        {
+            var board = await Load(store, id);
+            var decision = board.Arrange([.. after.Split(" | ").Select(column => Arranged(board, column))]);
+            expected = decision.ShouldBeAccepted();
+            return store.Update(decision);
+        });
+
+        Assert.True(saved.Succeeded);
+        expected.ShouldHaveSameContentAs(await app.Read(id));
+        Assert.Equal((long)expected.Columns.Sum(column => column.Cards.Count), await app.Scalar<long>("SELECT count(*) FROM boards.board_columns_cards"));
+        Assert.Equal((long)expected.Columns.Count, await app.Scalar<long>("SELECT count(*) FROM boards.board_columns"));
+    }
+
+    private static Column Arranged(Board.Open board, string text)
+    {
+        var (name, words) = text.Split(':') is [var first, var rest] ? (first, rest.Split(' ', StringSplitOptions.RemoveEmptyEntries)) : throw new ArgumentException(text);
+        var cards = words.Select(word => board.Columns.SelectMany(column => column.Cards).Single(card => card.Text == word.TrimEnd('+')) is var card
+            && word.EndsWith('+') ? card.Say(word) : card).ToArray();
+        return name == "new" ? Column.Create(cards) : board.Columns[int.Parse(name) - 1].Holding(cards);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task Cards_and_columns_can_move_between_boards(bool sourceFirst, bool wholeColumn)
+    {
+        await using var app = await BoardApp.Start(postgres);
+        var from = await app.Open("from", Column.Create(Card.Create("a"), Card.Create("b")), Column.Create());
+        var to = await app.Open("to", Column.Create(Card.Create("c")));
+        var saved = await app.Commit(async (store, _) =>
+        {
+            var (source, target) = (await Load(store, from), await Load(store, to));
+            var (first, moved) = (source.Columns[0], source.Columns[0].Cards[1].Say("b+"));
+            Decision<Board.Open>[] decisions = wholeColumn
+                ? [source.Arrange(source.Columns[1]), target.Arrange(target.Columns[0], first)]
+                : [source.Arrange(first.Holding(first.Cards[0]), source.Columns[1]), target.Arrange(target.Columns[0].With(moved))];
+            Assert.All(sourceFirst ? decisions : decisions.Reverse(), decision => Assert.True(store.Update(decision).Succeeded));
+            return true;
+        });
+
+        Assert.True(saved.Succeeded);
+        Assert.Equal(wholeColumn ? [] : ["a"], await app.Cards(from));
+        Assert.Equal(wholeColumn ? ["c", "a", "b"] : ["c", "b+"], await app.Cards(to));
+        Assert.Equal(3L, await app.Scalar<long>("SELECT count(*) FROM boards.board_columns_cards"));
+        Assert.Equal(3L, await app.Scalar<long>("SELECT count(*) FROM boards.board_columns"));
+    }
+
+    /// <summary>A copy that keeps the ID would silently take the card away from where it was.</summary>
+    [Theory]
+    [InlineData("within")]
+    [InlineData("unsaved")]
+    [InlineData("source first")]
+    [InlineData("target first")]
+    public async Task A_card_cannot_be_in_two_places(string kind)
+    {
+        await using var app = await BoardApp.Start(postgres);
+        var from = await app.Open("from", Column.Create(Card.Create("a")), Column.Create());
+        var to = await app.Open("to", Column.Create());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => app.Commit(async (store, _) =>
+        {
+            var (source, target) = (await Load(store, from), await Load(store, to));
+            var card = source.Columns[0].Cards[0];
+            var copy = target.Arrange(target.Columns[0].With(card));
+            Decision<Board.Open>[] decisions = kind switch
+            {
+                "within" => [source.Arrange(source.Columns[0], source.Columns[1].With(card))],
+                "unsaved" => [copy],
+                "source first" => [source.Arrange(source.Columns[0], source.Columns[1]), copy],
+                _ => [copy, source.Arrange(source.Columns[0], source.Columns[1])],
+            };
+            Array.ForEach(decisions, decision => store.Update(decision));
+            return true;
+        }));
+
+        Assert.Equal(["a"], await app.Cards(from));
+        Assert.Empty(await app.Cards(to));
+    }
+
+    [Fact]
+    public async Task A_removed_card_stays_when_the_change_is_discarded()
+    {
+        await using var app = await BoardApp.Start(postgres);
+        var id = await app.Open("board", Column.Create(Card.Create("a")));
+        var saved = await app.Commit(async (store, services) =>
+        {
+            var board = await Load(store, id);
+            store.Update(board.Arrange(board.Columns[0].Holding()));
+            services.GetRequiredKeyedService<IUnitOfWork>("boards").Discard();
+            return store.Add(Board.Start(BoardId.New(), "other"));
+        });
+
+        Assert.True(saved.Succeeded);
+        Assert.Equal(["a"], await app.Cards(id));
+    }
+
+    private static async Task<Board.Open> Load(Store store, BoardId id) => Assert.IsType<Board.Open>(await store.Find(id, Token));
 }
 
 /// <summary>The test module alone, with its workers driven by hand.</summary>

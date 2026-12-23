@@ -122,7 +122,7 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
     {
         var now = clock.GetUtcNow();
         var previous = row.State;
-        TMapper.Apply(row, decision.State);
+        TMapper.Apply(row, decision.State, db.Children);
         row.Version++;
 
         if (row is IWorkflowRow workflow && row.State != previous)

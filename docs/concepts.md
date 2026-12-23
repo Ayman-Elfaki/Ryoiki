@@ -51,6 +51,8 @@ copies the new state onto the row that was loaded, so EF Core updates only colum
 - `Version` changes on every save, also when only a child changed. The loser of a race gets a `Conflict`.
 - Entities live in child tables. Other immutable records are stored as JSON, and so are events and job arguments. JSON must be
   able to restore them exactly, so abstract types, `object` and tuples do not compile (RYK008).
+- An entity can move to another list of the same kind, within its aggregate or to another aggregate in the same commit. It has
+  one parent at a time: if it also stays where it was, the commit throws. Give a copy an ID of its own.
 - JSON that lacks a value is not restored with nulls. What you add to such a record later must be nullable or have a default,
   because older data does not have it. An event can also get a new version instead. Enums are stored by name.
 - Requests are as strict. Only nulls inside a collection that JSON reads as a whole are not found, such as the values of a

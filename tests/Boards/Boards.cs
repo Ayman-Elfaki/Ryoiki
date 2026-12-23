@@ -26,6 +26,8 @@ public readonly partial record struct CardId;
 public sealed partial record Card(CardId Id, string Text)
 {
     public static Card Create(string text) => new(CardId.New(), text);
+
+    public Card Say(string text) => this with { Text = text };
 }
 
 [Entity]
@@ -34,6 +36,8 @@ public sealed partial record Column(ColumnId Id, EntityList<Card> Cards)
     public static Column Create(params ReadOnlySpan<Card> cards) => new(ColumnId.New(), [.. cards]);
 
     public Column With(Card card) => this with { Cards = Cards.With(card) };
+
+    public Column Holding(params ReadOnlySpan<Card> cards) => this with { Cards = [.. cards] };
 }
 
 [Aggregate]
@@ -43,6 +47,8 @@ public closed partial record Board(BoardId Id)
 
     public sealed partial record Open(BoardId Id, string Title, EntityList<Column> Columns) : Board(Id)
     {
+        public Decision<Open> Arrange(params ReadOnlySpan<Column> columns) => this with { Columns = [.. columns] };
+
         /// <summary>Adds a card to the first column.</summary>
         public Decision<Open> Add(string text) => this with { Columns = Columns.With(Columns[0].With(Card.Create(text))) };
     }

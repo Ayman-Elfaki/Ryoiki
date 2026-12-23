@@ -16,13 +16,18 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
     /// <summary>The module's name, also its database schema.</summary>
     protected internal abstract string Module { get; }
 
+    /// <summary>What happened to child entities since the last commit.</summary>
+    internal ChildRows Children => field ??= new ChildRows(this);
+
     protected abstract void ConfigureRows(ModelBuilder builder);
 
     async Task<Result> IUnitOfWork.Commit(CancellationToken cancellationToken)
     {
         try
         {
+            Children.Finish();
             await SaveChangesAsync(cancellationToken);
+            Children.Clear();
             WorkSignal.For(GetType()).Set();
             return Result.Ok;
         }
@@ -45,6 +50,7 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
 
     public void Discard()
     {
+        Children.Clear();
         foreach (var entry in ChangeTracker.Entries().Where(entry => entry.State != EntityState.Unchanged).ToList())
         {
             entry.State = EntityState.Detached;

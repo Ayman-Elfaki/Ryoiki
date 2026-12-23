@@ -59,6 +59,7 @@ Nothing has been published yet. Until 1.0, any version may break.
   attempt is given back now, and the lease is released.
 - A job that a host did not know was dead at once, even if it came from a newer version that was just being rolled out. It is
   retried now.
+- Moving a child entity to another parent threw, for example a card to another column, or to another board that was saved first.
 - A workflow that handled two events with the same simple name did not compile.
 - Lists in a request other than `IReadOnlyList`, such as arrays, `List` and `ImmutableArray`, could contain nulls and empty IDs.
   They are checked item by item now, can be read from a query string, and may be nested.

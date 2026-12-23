@@ -42,7 +42,7 @@ public interface IRowMapper<TAggregate, TId, TRow>
 
     static abstract TAggregate ToDomain(TRow row);
 
-    static abstract void Apply(TRow row, TAggregate aggregate);
+    static abstract void Apply(TRow row, TAggregate aggregate, ChildRows children);
 
     static virtual IReadOnlyList<StateTimeout> Timeouts(string state) => [];
 }
@@ -62,13 +62,18 @@ public static class RowMapping
     public static T Require<T>(T? value, string aggregate, string column) where T : class =>
         value ?? throw new CorruptStateException(aggregate, $"{column} is missing.");
 
-    /// <summary>Makes child rows match the entities: same identity is updated, the rest is added or removed.</summary>
+    /// <summary>
+    /// Makes child rows match the entities: same identity is updated, the rest is added, moved here or removed. A removed row
+    /// lets go of its own children with <paramref name="release"/>, because they may have moved elsewhere.
+    /// </summary>
     public static void Sync<TRow, TEntity>(
         List<TRow> rows,
         IReadOnlyList<TEntity> entities,
+        ChildRows children,
         Func<TRow, Guid> key,
-        Func<TEntity, TRow> create,
-        Action<TRow, TEntity> apply)
+        Func<TEntity, ChildRows, TRow> create,
+        Action<TRow, TEntity, ChildRows> apply,
+        Action<TRow, ChildRows>? release = null)
         where TRow : class, IEntityRow
         where TEntity : class, IEntity
     {
@@ -76,19 +81,29 @@ public static class RowMapping
         for (var position = 0; position < entities.Count; position++)
         {
             var entity = entities[position];
-            if (!existing.Remove(entity.Key, out var row))
+            if (existing.Remove(entity.Key, out var row))
             {
-                rows.Add(row = create(entity));
+                children.Stays(row);
+            }
+            else
+            {
+                rows.Add(row = create(entity, children));
             }
 
             row.Position = position;
-            apply(row, entity);
+            apply(row, entity, children);
         }
 
         foreach (var orphan in existing.Values)
         {
             rows.Remove(orphan);
+            if (!children.HasMoved(orphan))
+            {
+                release?.Invoke(orphan, children);
+            }
         }
+
+        children.Synced(rows);
     }
 
     public static IEnumerable<TEntity> Restore<TRow, TEntity>(List<TRow> rows, Func<TRow, TEntity> toDomain)
