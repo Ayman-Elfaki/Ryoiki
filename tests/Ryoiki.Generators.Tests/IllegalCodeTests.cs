@@ -22,6 +22,9 @@ public sealed class IllegalCodeTests
     [InlineData("RYK001", "static (Decision<Cart.Open>, int) Bad(Cart.Open cart) => (cart, 1);")]
     [InlineData("RYK001", "static (Decision<Cart.Open>, int) Bad(Cart.Open cart) { var both = (cart, 1); return both; }")]
     [InlineData("RYK001", "static Name Bad() => Name.Rehydrate(\"NOT VALID\");")]
+    [InlineData("RYK001", "static object Bad(Decision<Cart.Open>.Accepted accepted) => accepted with { Events = [] };")]
+    [InlineData("RYK001", "static IEnumerable<Name> Bad(string[] texts) => texts.Select(Name.Rehydrate);")]
+    [InlineData("RYK001", "static Func<Cart.Open, IEvent, Decision<Cart.Open>> Bad() => DecisionExtensions.Raise;")]
     [InlineData("RYK002", "static CartId Bad() => default;")]
     [InlineData("RYK002", "static CartId Bad() => default(CartId);")]
     [InlineData("RYK002", "static CartId Bad() => new();")]
@@ -75,6 +78,9 @@ public sealed class IllegalCodeTests
     [InlineData("RYK008", "record Shipped(CartId CartId)", "record Shipped(CartId CartId, object? Extra = null)")]
     [InlineData("RYK008", "record Shipped(CartId CartId)", "record Shipped(CartId CartId, (int Width, int Height) Size = default)")]
     [InlineData("RYK008", "static partial class CheckLimits\n{", "static partial class CheckLimits\n{ public sealed record Args(object What);", "Every = \"01:00:00\"", "")]
+    // Two tables of the same name, or two row classes.
+    [InlineData("RYK008", "public interface IClockFace;", "public interface IClockFace; [Aggregate] public closed partial record Job(CartId Id) { public static Decision<Open> Start(CartId id) => new Open(id); public sealed partial record Open(CartId Id) : Job(Id); }")]
+    [InlineData("RYK008", "public interface IClockFace;", "public interface IClockFace; [Aggregate] public closed partial record CartItem(CartId Id) { public static Decision<Open> Start(CartId id) => new Open(id); public sealed partial record Open(CartId Id) : CartItem(Id); }")]
     public Task Domain(string id, params string[] changes) => Fails(id, Change(changes));
 
     [Theory]
@@ -102,6 +108,16 @@ public sealed class IllegalCodeTests
     [InlineData("RYK010", "[Load(Key = \"From\")]", "[Load(Key = \"Nothing\")]")]
     [InlineData("RYK010", "[Load(Key = \"From\")]", "[Load]")]
     [InlineData("RYK010", "Respond(Cart.Open cart, Cart.Done other) => new(cart.Id, other.At)", "Respond(Cart.Open cart) => new(cart.Id, default)")]
+    // A task, or a result, would itself be sent as the response.
+    [InlineData("RYK010", "static Response Respond(Cart.Open cart) => new(cart.Id);", "static Task<Response> Respond(Cart.Open cart) => Task.FromResult(new Response(cart.Id));")]
+    [InlineData("RYK010", "static Response Respond(Cart.Open cart) => new(cart.Id);", "static ValueTask<Response> Respond(Cart.Open cart) => new(new Response(cart.Id));")]
+    [InlineData("RYK010", "static Response Respond(Cart.Open cart) => new(cart.Id);", "static Result<Response> Respond(Cart.Open cart) => new Response(cart.Id);")]
+    [InlineData("RYK010", "static Response Respond(Cart.Open cart) => new(cart.Id);", "static void Respond(Cart.Open cart) { }")]
+    // Only one of them would ever be called, and an event finds its workflow before anyone knows the state.
+    [InlineData("RYK010", "[On] public static Decision<Waiting> Begin(", "[On] public static Decision<Waiting> Start(Closed closed) => new Waiting(closed.CartId);\n[On] public static Decision<Waiting> Begin(")]
+    [InlineData("RYK010", "[On] public Decision<Over> Arrive(", "[On] public Decision<Over> Again(Shipped shipped) => new Over(Id);\n[On] public Decision<Over> Arrive(")]
+    [InlineData("RYK010", "record Signed(CartId CartId)", "record Signed(CartId CartId, CartId Other)", "[On] public Decision<Packed> Pack(", "[On(Key = \"Other\")] public Decision<Over> Skip(Signed signed) => new Over(Id);\n[On] public Decision<Packed> Pack(", "[On] public Decision<Over> Sign(", "[On(Key = \"CartId\")] public Decision<Over> Sign(")]
+    [InlineData("RYK010", "Every = \"01:00:00\"", "Cron = \"0 0 31 2 *\"")]
     // Decisions of a list commit one by one, and the cart could change in between.
     [InlineData("RYK010", "static Decision<Cart.Open> Handle(Command command, [Load] Cart.Open cart) =>\n        command.Amount is { } amount ? cart.Add(Item.Create(command.Name, amount)) : new DomainError(\"none\", \"None.\");", "static IEnumerable<Decision<Cart.Open>> Handle(Command command, [Load] Cart.Open cart) => [];")]
     // The other feature would commit on its own, in the middle of this one.
@@ -137,16 +153,36 @@ public sealed class IllegalCodeTests
     [Fact]
     public async Task A_module_cannot_reference_another_module()
     {
-        var other = Compiler.Generate(Compiler.Compile("[Module(\"other\")] public static partial class OtherModule;", "Other"));
-        using var stream = new MemoryStream();
-        Assert.True(other.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
-        stream.Position = 0;
-        var reference = MetadataReference.CreateFromStream(stream);
+        var reference = Reference("Other", "[Module(\"other\")] public static partial class OtherModule;");
 
         var errors = await Compiler.Errors(Compiler.Compile("[Module(\"mine\")] public static partial class MyModule;", "Mine", reference));
         Assert.StartsWith("RYK007", Assert.Single(errors));
 
         Assert.Empty(await Compiler.Errors(Compiler.Compile("[assembly: RyoikiHost]", "Host", reference)));
+    }
+
+    [Theory]
+    [InlineData("same", "", "")]
+    [InlineData("two", "[Event(\"x.done\")] public sealed partial record Done(int Number);", "[Event(\"x.done\")] public sealed partial record Ended(int Number);")]
+    [InlineData("two", "[Feature(Verb.Get, \"/x/{id}\"), Public] static partial class Look { public sealed record Query(int Id); static int Handle(Query query) => 1; }", "[Feature(Verb.Get, \"/X/{number}\"), Public] static partial class See { public sealed record Query(int Number); static int Handle(Query query) => 1; }")]
+    public async Task Modules_of_one_host_cannot_share_names(string second, string one, string two)
+    {
+        MetadataReference[] modules =
+        [
+            Reference("One", $"[Module(\"same\")] public static partial class OneModule; {one}"),
+            Reference("Two", $"[Module(\"{second}\")] public static partial class TwoModule; {two}"),
+        ];
+
+        Assert.StartsWith("RYK009", Assert.Single(await Compiler.Errors(Compiler.Compile("[assembly: RyoikiHost]", "Host", modules))));
+        Assert.Empty(await Compiler.Errors(Compiler.Compile("[assembly: RyoikiHost]", "Host", modules[0])));
+    }
+
+    private static MetadataReference Reference(string name, string source)
+    {
+        using var stream = new MemoryStream();
+        Assert.True(Compiler.Generate(Compiler.Compile(source, name)).Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
+        stream.Position = 0;
+        return MetadataReference.CreateFromStream(stream);
     }
 
     [Fact]

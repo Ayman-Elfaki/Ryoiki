@@ -28,9 +28,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return null;
         }
 
-        var verb = attribute.ConstructorArguments is [{ Value: int value }, _] && value is >= 0 and <= 4
-            ? new[] { "GET", "POST", "PUT", "PATCH", "DELETE" }[value]
-            : null;
+        var verb = attribute.ConstructorArguments is [{ Value: int value }, _] ? Verb(value) : null;
         var route = attribute.ConstructorArguments is [_, { Value: string text }] ? text : null;
         if (attribute.ConstructorArguments.Length == 2 && (verb is null || route is null))
         {
@@ -85,6 +83,12 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 : $"needs a static Respond method that creates its response from the {model.Decided.Count} new states, in the order they are returned");
         }
 
+        if (respond is not null && (respond.ReturnsVoid || respond.ReturnType.UnwrapTask().Async
+            || respond.ReturnType.IsRyoiki("Result") || respond.ReturnType.IsRyoiki("Result`1") || respond.ReturnType.IsRyoiki("Decision`1")))
+        {
+            return Fail(respond, "must return the response itself from Respond. The decision is already made by then, so there is nothing to wait for or to reject");
+        }
+
         var validate = type.GetMembers("Validate").OfType<IMethodSymbol>().FirstOrDefault();
         if (validate is not null && !IsValidation(validate))
         {
@@ -115,6 +119,16 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 wire.ToEquatable()),
         };
     }
+
+    public static string? Verb(int value) => value switch
+    {
+        0 => "GET",
+        1 => "POST",
+        2 => "PUT",
+        3 => "PATCH",
+        4 => "DELETE",
+        _ => null,
+    };
 
     /// <summary>Whether a feature only reads. Every other one commits.</summary>
     public static bool Reads(INamedTypeSymbol feature, AttributeData attribute) =>

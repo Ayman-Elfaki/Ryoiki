@@ -29,6 +29,16 @@ internal static class PersistenceEmitter
         return columns.Where(column => column.Name != "Id").ToList();
     }
 
+    /// <summary>The names that an aggregate's data takes up in its module: each table, and each generated row class.</summary>
+    public static IEnumerable<string> Names(AggregateModel model)
+    {
+        var name = model.Type.Name;
+        var tables = new List<(string Name, EntityModel Entity, string ParentId)>();
+        CollectTables(name, model.IdType, Columns(model), tables);
+        return tables.Select(table => (Table: table.Name, Row: table.Name)).Prepend((Table: Plural(name), Row: name))
+            .SelectMany(both => new[] { $"table {SnakeCase(both.Table)}", $"class {model.Type.Namespace}.{both.Row}Row".Replace(" .", " ") });
+    }
+
     public static string Rows(AggregateModel model)
     {
         var name = model.Type.Name;
