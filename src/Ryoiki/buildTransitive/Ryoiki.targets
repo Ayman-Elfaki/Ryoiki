@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup>
+    <!-- In targets, not props, so that a project setting WarningsAsErrors itself does not switch this off. -->
+    <!-- A switch that misses a state, error or union case is a bug, not a style issue. -->
+    <WarningsAsErrors>$(WarningsAsErrors);CS8509;CS8655</WarningsAsErrors>
+  </PropertyGroup>
+</Project>

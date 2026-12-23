@@ -1,0 +1,140 @@
+using Microsoft.CodeAnalysis;
+
+namespace Ryoiki.Generators.Tests;
+
+/// <summary>What the library promises to keep from compiling. Each case changes valid code in one way.</summary>
+public sealed class IllegalCodeTests
+{
+    [Theory]
+    // The language itself.
+    [InlineData("CS1061", "static object Bad(Cart.Done cart) => cart.Close(default);")]
+    [InlineData("CS8509", "static int Bad(Cart cart) => cart switch { Cart.Open => 1 };")]
+    [InlineData("CS8509", "static int Bad(Result<string> result) => result switch { string => 1 };")]
+    [InlineData("CS7036", "[Feature(Verb.Get)] static partial class Bad { static Result Handle() => Result.Ok; }")]
+    // Construction.
+    [InlineData("RYK001", "static object Bad(CartId id) => new Cart.Open(id, [], [], null);")]
+    [InlineData("RYK001", "static object Bad(Cart.Open cart) => cart with { Limit = 3 };")]
+    [InlineData("RYK001", "static object Bad(Item item, Amount amount) => item with { Amount = amount };")]
+    [InlineData("RYK001", "static object Bad(ItemId id, Name name, Amount amount) => new Item(id, name, amount);")]
+    [InlineData("RYK001", "static Decision<Cart.Open> Bad(Cart.Open cart) => cart;")]
+    [InlineData("RYK001", "static Decision<Cart.Open> Bad(Cart.Open cart) => new Decision<Cart.Open>.Accepted(cart, []);")]
+    [InlineData("RYK001", "static Decision<Cart.Open> Bad(Cart.Open cart, Shipped shipped) => cart.Raise(shipped);")]
+    [InlineData("RYK001", "static Name Bad() => Name.Rehydrate(\"NOT VALID\");")]
+    [InlineData("RYK002", "static CartId Bad() => default;")]
+    [InlineData("RYK002", "static CartId Bad() => default(CartId);")]
+    [InlineData("RYK002", "static CartId Bad() => new();")]
+    // A handler that returns a state without its decision would answer with the state and save nothing.
+    [InlineData("RYK010", "[Feature(Verb.Post, \"/x\")] public static partial class Bad { static Cart.Done Handle() => null!; }")]
+    [InlineData("RYK010", "[Feature] public static partial class Bad { static Result<Cart.Done> Handle() => null!; }")]
+    [InlineData("RYK010", "[Feature] public static partial class Bad { static Task<Result<IReadOnlyList<Cart>>> Handle() => null!; }")]
+    [InlineData("RYK010", "[Feature] public static partial class Bad { static Result<Decision<Cart.Done>> Handle() => null!; }")]
+    // Decisions of an event handler would commit apart from the proof that it ran.
+    [InlineData("RYK010", "[On] public static partial class Bad { static IEnumerable<Decision<Cart.Open>> Handle(Closed closed) => []; }")]
+    // Rows.
+    [InlineData("RYK006", "static void Bad(ShopDb db) => db.Set<CartRow>().Local.Clear();")]
+    [InlineData("RYK006", "static void Bad(ShopDb db, CartRow row) => db.Remove(row);")]
+    [InlineData("RYK006", "static void Bad(ShopDb db, CartRow row) => db.RemoveRange(row);")]
+    [InlineData("RYK006", "static void Bad(ShopDb db, object row) => db.Entry(row).State = EntityState.Deleted;")]
+    [InlineData("RYK006", "static void Bad(ShopDb db) => db.ChangeTracker.Clear();")]
+    [InlineData("RYK006", "static void Bad(ShopDb.Reads reads) => reads.Carts.AsTracking();")]
+    [InlineData("RYK006", "static void Bad(CartRow row) => row.Items.Clear();")]
+    [InlineData("RYK006", "static void Bad(CartRow row) => row.State = \"Done\";")]
+    [InlineData("RYK006", "static object Bad() => new CartRow();")]
+    [InlineData("RYK006", "static void Bad(ShopDb db) => db.SaveChanges();")]
+    [InlineData("RYK006", "static void Bad(ShopDb db) => db.Set<CartRow>().ExecuteDelete();")]
+    [InlineData("RYK006", "static void Bad(ShopDb db) => db.Set<CartRow>().ExecuteUpdate(set => set.SetProperty(row => row.State, \"x\"));")]
+    public Task Misuse(string id, string member) => Fails(id, Sources.Everything + $"\nstatic class Misuse {{ {member} }}");
+
+    [Theory]
+    [InlineData("RYK003", "public closed partial record Cart(CartId Id)", "public abstract partial record Cart(CartId Id)")]
+    [InlineData("RYK003", "public closed partial record Cart(CartId Id)\n{", "public closed partial record Cart(CartId Id)\n{ public sealed record Loose(int Number);")]
+    [InlineData("RYK003", ", DateTimeOffset At) : Cart(Id);", ", DateTimeOffset At) : Cart(CartId.New());")]
+    [InlineData("RYK003", "[Entity] public sealed partial record Item(ItemId Id, Name", "[Entity] public sealed partial record Item(Name")]
+    [InlineData("RYK004", "public sealed record Note(string Text);", "public sealed record Note(string Text) { public string Text2 { get; set; } = \"\"; }")]
+    [InlineData("RYK004", "public sealed record Note(string Text);", "public sealed record Note(List<string> Text);")]
+    [InlineData("RYK004", "ImmutableArray<Note> Notes", "ImmutableArray<Note> Notes, int[] More", "[], [], null)", "[], [], [], null)")]
+    [InlineData("RYK005", "public closed partial record Cart(CartId Id)\n{", "public closed partial record Cart(CartId Id)\n{ public sealed partial record Lost(CartId Id) : Cart(Id);")]
+    [InlineData("RYK005", "public closed partial record Cart(CartId Id)\n{", "public closed partial record Cart(CartId Id)\n{ public static Open Leak(CartId id) => new(id, [], [], null);")]
+    [InlineData("RYK005", "public static Decision<Open> Start(", "private static Decision<Open> Start(")]
+    [InlineData("RYK008", "NonEmpty<Item> Items, DateTimeOffset At)", "NonEmpty<Item> Items, DateTimeOffset At, string Limit)", "items, at)", "items, at, \"\")")]
+    [InlineData("RYK008", "NonEmpty<Item> Items, DateTimeOffset At)", "NonEmpty<Item> Items, DateTimeOffset At, int Version)", "items, at)", "items, at, 1)")]
+    public Task Domain(string id, params string[] changes) => Fails(id, Change(changes));
+
+    [Theory]
+    [InlineData("RYK009", "[Module(\"shop\")]", "")]
+    [InlineData("RYK009", "[Module(\"shop\")]", "[Module(\"other\")] public static partial class OtherModule; [Module(\"shop\")]")]
+    [InlineData("RYK009", "public interface IClockFace;", "public interface IClockFace; public sealed partial class More(DbContextOptions<More> options) : ModuleDbContext(options);")]
+    [InlineData("RYK010", "[Feature(Verb.Post, \"/carts/{id}/items\")]", "[Feature(Verb.Get, \"/carts/{id}/items\")]")]
+    [InlineData("RYK010", "\"/carts/{id}/items\"", "\"/carts/{cart}/items\"")]
+    [InlineData("RYK010", "\"/carts/{id}/items\"", "\"/carts/{id/items\"")]
+    [InlineData("RYK010", "\"/carts/{id}/items\"", "\"carts/{id}/items\"")]
+    [InlineData("RYK010", "[Load<Holding>] Cart.Open cart", "[Load<Holding>] Cart.Done cart")]
+    [InlineData("RYK010", "[Load<Holding>] Cart.Open cart", "[Load<Limited>] Cart.Open cart")]
+    [InlineData("RYK010", "static Limited Least() => new(5);", "static Limited Least() => new(5); static Limited More() => new(6);")]
+    [InlineData("RYK010", "[Load<Limited>(Max = 10)]", "[Load<Limited>]")]
+    [InlineData("RYK010", "static Decision<Cart.Open> Handle() =>", "static Decision<Cart.Open> Manage() =>")]
+    [InlineData("RYK010", "record Shipped(CartId CartId)", "record Shipped(CartId CartId, CartId Other)")]
+    [InlineData("RYK010", "After = \"1.00:00:00\"", "After = \"soon\"")]
+    [InlineData("RYK010", "Every = \"01:00:00\"", "Cron = \"often\"")]
+    [InlineData("RYK010", "Require<MayClose>, Timed] public static partial class CloseCart", "Require<ClockFace>] public static partial class CloseCart")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; public static class Elsewhere { [On] public static partial class Announce { static void Handle(Closed closed) { } } }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Job(\"limits\")] public static partial class More { static void Handle() { } }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Event(\"shop.closed\")] public sealed partial record ClosedAgain(CartId CartId);")]
+    [InlineData("RYK011", "cart => cart.Limit > Least", "cart => cart.GetHashCode() > Least")]
+    [InlineData("RYK011", "item => item.Name == Name", "item => item.Name.Value == Name.Value")]
+    [InlineData("RYK011", "item => item.Name == Name", "item => string.IsNullOrEmpty(item.Name.ToString())")]
+    [InlineData("RYK010", "static IEnumerable<Violation> Validate(Command command)", "static IEnumerable<string> Validate(Command command)", "[new Violation(\"notes\", \"Too many.\")]", "[]")]
+    [InlineData("RYK011", "Expression<Func<Cart.Open, bool>> Criteria() => cart => cart.Limit > Least", "Expression<Func<string, bool>> Criteria() => text => text.Length > Least", "[Load<Limited>(Max = 10)] IReadOnlyList<Cart.Open> carts", "")]
+    public Task Application(string id, params string[] changes) => Fails(id, Change(changes));
+
+    [Fact]
+    public async Task A_module_cannot_reference_another_module()
+    {
+        var other = Compiler.Generate(Compiler.Compile("[Module(\"other\")] public static partial class OtherModule;", "Other"));
+        using var stream = new MemoryStream();
+        Assert.True(other.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
+        stream.Position = 0;
+        var reference = MetadataReference.CreateFromStream(stream);
+
+        var errors = await Compiler.Errors(Compiler.Compile("[Module(\"mine\")] public static partial class MyModule;", "Mine", reference));
+        Assert.StartsWith("RYK007", Assert.Single(errors));
+
+        Assert.Empty(await Compiler.Errors(Compiler.Compile("[assembly: RyoikiHost]", "Host", reference)));
+    }
+
+    [Fact]
+    public async Task A_module_that_saves_needs_a_database()
+    {
+        var errors = await Compiler.Errors("""
+            [Id] public readonly partial record struct CartId;
+            [Aggregate] public closed partial record Cart(CartId Id)
+            {
+                public static Decision<Open> Start(CartId id) => new Open(id);
+                public sealed partial record Open(CartId Id) : Cart(Id);
+            }
+            [Module("shop")] public static partial class ShopModule;
+            [Feature] public static partial class StartCart { static Decision<Cart.Open> Handle() => Cart.Start(CartId.New()); }
+            """);
+        Assert.StartsWith("RYK009", Assert.Single(errors));
+    }
+
+    private static string Change(string[] changes)
+    {
+        var source = Sources.Everything.ReplaceLineEndings("\n");
+        foreach (var change in changes.Chunk(2))
+        {
+            Assert.Contains(change[0], source);
+            source = source.Replace(change[0], change[1]);
+        }
+
+        return source;
+    }
+
+    /// <summary>The expected error must be there. Follow-up compiler errors are fine; other rules firing are not.</summary>
+    private static async Task Fails(string id, string source)
+    {
+        var errors = await Compiler.Errors(source);
+        Assert.Contains(errors, error => error.StartsWith(id, StringComparison.Ordinal));
+        Assert.DoesNotContain(errors, error => error.StartsWith("RYK", StringComparison.Ordinal) && !error.StartsWith(id, StringComparison.Ordinal));
+    }
+}

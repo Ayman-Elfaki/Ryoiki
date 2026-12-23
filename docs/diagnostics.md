@@ -1,0 +1,38 @@
+# Diagnostics
+
+All of these are errors. Together with the compiler's own CS8509 (a `switch` misses a case), which the package also turns
+into an error, they enforce what C# alone cannot. Generated code is exempt.
+
+| ID | Rule | Typical fix |
+|---|---|---|
+| RYK001 | States, entities and values are only created or changed by their own type; entities also by an aggregate. A state cannot be wrapped in a `Decision` elsewhere, because its events would be lost | Call a factory, a transition or `Parse` |
+| RYK002 | No `default` or `new()` for an ID | `OrderId.New()`, or make it nullable |
+| RYK003 | An aggregate is a `closed partial record`. Every record nested in it is a sealed state that passes `Id` on, and no state lives elsewhere | Move helper records out of the aggregate |
+| RYK004 | Domain types are immutable all the way down | `init`, `EntityList`, `NonEmpty` or an immutable collection |
+| RYK005 | Every state can be reached from a factory, and methods that are not private return `Decision<State>`, not the bare state | Add the transition, or remove the state |
+| RYK006 | Only generated code writes rows, tracks them or calls `SaveChanges` | Query with `Reads`, change through decisions |
+| RYK007 | A module does not reference another module | Reference its contracts assembly |
+| RYK008 | A property has one type across all states, does not use a reserved column name, and can be stored | Rename it, or refer to another aggregate by ID |
+| RYK009 | One `[Module]` and at most one database class per assembly. Both are required once something needs them | Add the missing class |
+| RYK010 | A feature, handler, job or workflow has a shape that can be wired up | The message says what is missing |
+| RYK011 | A specification uses only what SQL can express | See below |
+
+## RYK010 in detail
+
+Among others, it reports:
+
+- a `Verb.Get` feature that returns a `Decision`, because reads never write;
+- a handler that returns a state instead of a decision, because nothing would be saved;
+- an event handler that returns a list of decisions, because they could not commit together with the event;
+- a route placeholder without a matching message property;
+- a `[Load]` whose specification is about another state, cannot be filled, or loads a list without `Max`;
+- a workflow event without exactly one property of the workflow's ID type;
+- two handlers, jobs, events or endpoints with the same name.
+
+## RYK011 in detail
+
+About the candidate, a specification may use its stored properties, comparisons, `&&`, `||`, `!`, null checks, `Any`, `All`
+and `Count` over child entities, `Contains`, `StartsWith` and `EndsWith` on text, and another specification's
+`IsSatisfiedBy`. Everything that does not involve the candidate is evaluated first and sent as a parameter.
+
+Compare value objects themselves, not their `Value`: `line.Sku == Sku`.

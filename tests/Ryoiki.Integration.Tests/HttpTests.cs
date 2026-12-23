@@ -1,0 +1,192 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Ryoiki.AspNetCore;
+using Ryoiki.Testing;
+using Shop.Auditing;
+using Shop.Orders.Domain;
+
+namespace Ryoiki.Integration.Tests;
+
+public sealed class HttpTests(Postgres postgres)
+{
+    private readonly Guid _customer = Guid.NewGuid();
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task An_order_goes_from_draft_to_paid()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var client = shop.For(_customer);
+
+        var order = await client.Open();
+        Assert.Equal(HttpStatusCode.NoContent, (await client.AddLine(order, "a-1", quantity: 2, price: 12.5m)).StatusCode);
+        var placed = await client.Place(order);
+        Assert.Equal(HttpStatusCode.OK, placed.StatusCode);
+        Assert.Equal(ShopApp.Start, (await placed.Json()).GetProperty("placedAt").GetDateTimeOffset());
+
+        var read = await (await client.GetAsync($"/orders/{order}", Token)).Json();
+        Assert.Equal("Placed", read.GetProperty("state").GetString());
+        var line = Assert.Single(read.GetProperty("lines").EnumerateArray());
+        Assert.Equal(("A-1", 2, 12.5m), (line.GetProperty("sku").GetString(), line.GetProperty("quantity").GetInt32(), line.GetProperty("price").GetDecimal()));
+
+        await shop.Services.RunDueWork(Token);
+        Assert.Equal("AwaitingPayment", await shop.Scalar<string>("SELECT state FROM orders.fulfilments"));
+        Assert.Equal(25m, await shop.Scalar<decimal>("SELECT due FROM orders.fulfilments"));
+        Assert.Equal(1L, await shop.Scalar<long>("SELECT count(*) FROM orders.jobs WHERE name = 'send-receipt' AND done_at IS NOT NULL"));
+
+        Assert.Equal(HttpStatusCode.OK, (await client.Pay(order, 25)).StatusCode);
+        await shop.Services.RunDueWork(Token);
+        Assert.Equal("Completed", await shop.Scalar<string>("SELECT state FROM orders.fulfilments"));
+
+        // The plugin's behavior wrapped the two features that asked for it.
+        Assert.Equal([true, true], shop.Services.GetRequiredService<AuditLog>().Entries.Select(entry => entry.Succeeded));
+    }
+
+    [Fact]
+    public async Task Every_problem_is_reported_at_once()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+
+        var response = await shop.For(_customer).PostAsJsonAsync("/orders/not-an-id/lines", new
+        {
+            lines = new object[] { new { sku = "", quantity = 0, price = -1 }, new { sku = "OK", quantity = "two" } },
+        }, Token);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(
+            ["id", "lines[0].price", "lines[0].quantity", "lines[0].sku", "lines[1].price", "lines[1].quantity"],
+            (await response.Json()).GetProperty("errors").EnumerateObject().Select(error => error.Name).Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("{ not json", "application/json")]
+    [InlineData("[]", "application/json")]
+    [InlineData("{ \"lines\": [] }", "application/json")]
+    [InlineData("{ \"lines\": null }", "application/json")]
+    [InlineData("", "application/json")]
+    public async Task Malformed_bodies_are_bad_requests(string body, string type)
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var response = await shop.For(_customer).PostAsync(
+            $"/orders/{Guid.NewGuid()}/lines", new StringContent(body, Encoding.UTF8, type), Token);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Each_kind_of_failure_has_its_status()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var (owner, stranger, anonymous) = (shop.For(_customer), shop.For(Guid.NewGuid()), shop.For(null));
+        var order = await owner.Open();
+
+        await Fails(anonymous.PostAsJsonAsync("/orders", new { }, Token), HttpStatusCode.Forbidden, "forbidden");
+        await Fails(owner.Place(order), HttpStatusCode.UnprocessableEntity, "order.empty");
+        await Fails(stranger.AddLine(order, "A"), HttpStatusCode.NotFound, "not_found");
+        await Fails(owner.GetAsync($"/orders/{Guid.NewGuid()}", Token), HttpStatusCode.NotFound, "not_found");
+        await Fails(owner.Pay(Guid.NewGuid()), HttpStatusCode.NotFound, "not_found");
+
+        (await owner.AddLine(order, "A")).EnsureSuccessStatusCode();
+        await Fails(stranger.Place(order), HttpStatusCode.Forbidden, "forbidden");
+        await Fails(anonymous.Place(order), HttpStatusCode.Forbidden, "forbidden");
+        await Fails(stranger.GetAsync($"/orders/{order}", Token), HttpStatusCode.NotFound, "not_found");
+        await Fails(stranger.DeleteAsync($"/orders/{order}/lines/A", Token), HttpStatusCode.Forbidden, "forbidden");
+        await Fails(owner.DeleteAsync($"/orders/{order}/lines/B", Token), HttpStatusCode.NotFound, "not_found");
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.DeleteAsync($"/orders/{order}/lines/A", Token)).StatusCode);
+        (await owner.AddLine(order, "A")).EnsureSuccessStatusCode();
+        (await owner.Place(order)).EnsureSuccessStatusCode();
+        await Fails(owner.Place(order), HttpStatusCode.Conflict, "conflict");
+
+        static async Task Fails(Task<HttpResponseMessage> request, HttpStatusCode status, string code)
+        {
+            var response = await request;
+            Assert.Equal((status, code), (response.StatusCode, (await response.Json()).GetProperty("code").GetString()));
+        }
+    }
+
+    [Fact]
+    public async Task Queries_read_the_query_string_and_reuse_specifications()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var client = shop.For(_customer);
+        await client.Open();
+        shop.Clock.Advance(TimeSpan.FromDays(10));
+        await client.Open();
+
+        Assert.Equal(1, await Count(5));
+        Assert.Equal(0, await Count(20));
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/orders/stale?days=x", Token)).StatusCode);
+
+        async Task<int> Count(int days) => (await (await client.GetAsync($"/orders/stale?days={days}", Token)).Json()).GetProperty("count").GetInt32();
+    }
+
+    [Fact]
+    public async Task OpenApi_describes_ids_and_values_as_primitives()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var document = await (await shop.CreateClient().GetAsync("/openapi/v1.json", Token)).Json();
+        var paths = document.GetProperty("paths");
+
+        var remove = paths.GetProperty("/orders/{id}/lines/{sku}").GetProperty("delete");
+        Assert.Equal("orders.RemoveLine", remove.GetProperty("operationId").GetString());
+        Assert.Equal(["id:path:string", "sku:path:string"], remove.GetProperty("parameters").EnumerateArray().Select(parameter =>
+            $"{parameter.GetProperty("name")}:{parameter.GetProperty("in")}:{parameter.GetProperty("schema").GetProperty("type")}"));
+
+        var add = paths.GetProperty("/orders/{id}/lines").GetProperty("post");
+        Assert.Equal(["lines"], Body(add).GetProperty("properties").EnumerateObject().Select(property => property.Name));
+        Assert.Equal(["204", "400", "default"], add.GetProperty("responses").EnumerateObject().Select(response => response.Name));
+        Assert.False(paths.GetProperty("/orders/{id}/place").GetProperty("post").TryGetProperty("requestBody", out _));
+        Assert.Equal(["order", "amount"], Body(paths.GetProperty("/payments").GetProperty("post")).GetProperty("properties").EnumerateObject().Select(property => property.Name));
+
+        Assert.False(Body(paths.GetProperty("/orders").GetProperty("post")).TryGetProperty("required", out var required) && required.GetArrayLength() > 0);
+
+        // Every feature has a Command and a Response, but each keeps its own schema.
+        var schemas = document.GetProperty("components").GetProperty("schemas");
+        Assert.True(schemas.TryGetProperty("OpenOrderResponse", out _));
+        Assert.True(schemas.TryGetProperty("GetOrderResponse", out _));
+        Assert.True(schemas.TryGetProperty("AddLinesLine", out _));
+        Assert.Equal("uuid", schemas.GetProperty("OrderId").GetProperty("format").GetString());
+
+        static JsonElement Body(JsonElement operation) =>
+            operation.GetProperty("requestBody").GetProperty("content").GetProperty("application/json").GetProperty("schema");
+    }
+
+    [Fact]
+    public async Task Values_inside_types_the_generator_does_not_unpack_are_still_validated()
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        FeatureEndpoints.AddServices(builder.Services);
+        await using var app = builder.Build();
+        FeatureEndpoints.Map<List<Sku>, int>(
+            app, "POST", "/skus", "test", "Skus",
+            (RequestReader reader, out List<Sku> skus) =>
+            {
+                skus = reader.Required<List<Sku>>("skus", WireReaders.Json<List<Sku>>);
+                return reader.IsValid;
+            },
+            (_, skus, _) => Task.FromResult<Result<int>>(skus.Count));
+        await app.StartAsync(Token);
+        var client = app.GetTestClient();
+
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/skus", new { skus = new[] { "A", "B" } }, Token)).StatusCode);
+        var invalid = await client.PostAsJsonAsync("/skus", new { skus = new[] { "A", "not valid!" } }, Token);
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Contains("invalid Sku", (await invalid.Json()).GetProperty("errors").GetProperty("skus")[0].GetString());
+    }
+
+    [Fact]
+    public async Task Only_json_bodies_are_read()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var response = await shop.For(_customer).PostAsync(
+            "/orders", new StringContent("{}", Encoding.UTF8, "text/plain"), Token);
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, response.StatusCode);
+    }
+}

@@ -1,0 +1,201 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using Microsoft.CodeAnalysis;
+using Ryoiki.Generators.Models;
+using Ryoiki.Generators.Support;
+
+namespace Ryoiki.Generators.Parsing;
+
+internal static class DomainParser
+{
+    /// <summary>How deep entities may contain entities. Also stops an entity that contains itself.</summary>
+    private const int MaxDepth = 4;
+
+    public static ValueModel? Value(INamedTypeSymbol type, AttributeData attribute)
+    {
+        if (attribute.AttributeClass?.TypeArguments.FirstOrDefault() is not { } primitive)
+        {
+            return null;
+        }
+
+        var isNumber = primitive.SpecialType is >= SpecialType.System_SByte and <= SpecialType.System_Double;
+        var minLength = attribute.NamedArguments.Any(argument => argument.Key == "MinLength")
+            ? attribute.Named<int>("MinLength")
+            : 1;
+        return new ValueModel(
+            type.Declaration(),
+            primitive.FullName(),
+            primitive.SpecialType == SpecialType.System_String,
+            isNumber,
+            isNumber || primitive.Name is "DateOnly" or "DateTimeOffset" or "TimeOnly" or "TimeSpan" or "DateTime",
+            minLength,
+            attribute.Named<int>("MaxLength"),
+            attribute.Named<string>("Pattern"),
+            Bound("Min", "double.NegativeInfinity"),
+            Bound("Max", "double.PositiveInfinity"));
+
+        string Bound(string name, string fallback) => attribute.NamedArguments.Any(argument => argument.Key == name)
+            ? attribute.Named<double>(name).ToString("R", CultureInfo.InvariantCulture) + "d"
+            : fallback;
+    }
+
+    public static EventModel? Event(INamedTypeSymbol type, AttributeData attribute) =>
+        attribute.ConstructorArguments.FirstOrDefault().Value is string name
+            ? new EventModel(type.Declaration(), name, Version(attribute))
+            : null;
+
+    public static int Version(AttributeData attribute) =>
+        attribute.NamedArguments.Any(argument => argument.Key == "Version") ? attribute.Named<int>("Version") : 1;
+
+    /// <summary>The state a specification is about, read from the signature of its <c>Criteria</c> method.</summary>
+    public static ITypeSymbol? Target(INamedTypeSymbol specification) =>
+        specification.GetMembers("Criteria").OfType<IMethodSymbol>().FirstOrDefault(method => method.Parameters.IsEmpty)
+            ?.ReturnType is INamedTypeSymbol { Name: "Expression", TypeArguments: [INamedTypeSymbol { Name: "Func", TypeArguments: [var state, _] }] }
+            ? state
+            : null;
+
+    public static AggregateModel? Aggregate(INamedTypeSymbol type)
+    {
+        if (type.IdType() is not { } id)
+        {
+            return null;
+        }
+
+        var isWorkflow = type.Has("WorkflowAttribute");
+        return new AggregateModel(
+            type.Declaration(),
+            id.FullName(),
+            type.States().Select(state => new StateModel(
+                state.Name, state.FullName(), state.PrimaryParameters().Select(parameter => Property(parameter)).ToEquatable())).ToEquatable(),
+            isWorkflow,
+            (isWorkflow ? WorkflowParser.Handlers(type, id, null) : []).ToEquatable());
+    }
+
+    public static PropertyModel Property(IParameterSymbol parameter, int depth = 0)
+    {
+        var (type, nullable) = parameter.Type.Unwrap();
+        var model = new PropertyModel(parameter.Name, type.FullName(), nullable, type.IsValueType, PropertyKind.Json);
+
+        if (type.Has("IdAttribute"))
+        {
+            return model with { Kind = PropertyKind.Id };
+        }
+
+        if (type.Attribute("ValueAttribute`1") is { AttributeClass.TypeArguments: [var primitive] } value)
+        {
+            return model with
+            {
+                Kind = PropertyKind.Value,
+                Primitive = primitive.FullName(),
+                MaxLength = value.Named<int>("MaxLength"),
+            };
+        }
+
+        if (type.TypeKind == TypeKind.Enum)
+        {
+            return model with { Kind = PropertyKind.Enum };
+        }
+
+        if (IsPrimitive(type))
+        {
+            return model with { Kind = PropertyKind.Primitive };
+        }
+
+        if (depth < MaxDepth
+            && type is INamedTypeSymbol { TypeArguments: [INamedTypeSymbol item] } list && item.Has("EntityAttribute")
+            && item.IdType() is { } itemId && (list.IsRyoiki("EntityList`1") || list.IsRyoiki("NonEmpty`1")))
+        {
+            return model with
+            {
+                Kind = list.Name == "EntityList" ? PropertyKind.Entities : PropertyKind.NonEmptyEntities,
+                Entity = new EntityModel(
+                    item.Name, item.FullName(), itemId.FullName(),
+                    item.PrimaryParameters().Select(child => Property(child, depth + 1)).ToEquatable()),
+            };
+        }
+
+        return model;
+    }
+
+    /// <summary>Types that databases and query strings understand as they are.</summary>
+    public static bool IsPrimitive(ITypeSymbol type) =>
+        type.SpecialType is SpecialType.System_Boolean or SpecialType.System_String or SpecialType.System_DateTime
+            or (>= SpecialType.System_SByte and <= SpecialType.System_Double)
+        || (type is { IsValueType: true, ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } }
+            && type.Name is "Guid" or "DateTimeOffset" or "DateOnly" or "TimeOnly" or "TimeSpan");
+}
+
+internal static class WorkflowParser
+{
+    /// <summary>Reads the <c>[On]</c> methods of a workflow, reporting the ones that cannot work.</summary>
+    public static IEnumerable<WorkflowHandler> Handlers(
+        INamedTypeSymbol workflow, INamedTypeSymbol id, Action<ISymbol, string>? report)
+    {
+        foreach (var type in workflow.States().Prepend(workflow))
+        {
+            foreach (var method in type.GetMembers().OfType<IMethodSymbol>())
+            {
+                if (method.Attribute("OnAttribute") is { } on && Handler(workflow, type, method, on, id, report) is { } handler)
+                {
+                    yield return handler;
+                }
+            }
+        }
+    }
+
+    private static WorkflowHandler? Handler(
+        INamedTypeSymbol workflow, INamedTypeSymbol type, IMethodSymbol method, AttributeData on, INamedTypeSymbol id,
+        Action<ISymbol, string>? report)
+    {
+        var isStart = SymbolEqualityComparer.Default.Equals(type, workflow);
+        if (method.DeclaredAccessibility == Accessibility.Private)
+        {
+            return Fail("must not be private");
+        }
+
+        if (isStart != method.IsStatic)
+        {
+            return Fail(isStart ? "must be static to start the workflow, or move to a state" : "must be an instance method of its state");
+        }
+
+        if (method.ReturnType is not INamedTypeSymbol { TypeArguments: [var next] } decision || !decision.IsRyoiki("Decision`1")
+            || !SymbolEqualityComparer.Default.Equals(next.AggregateOf(), workflow))
+        {
+            return Fail($"must return a Decision about {workflow.Name}");
+        }
+
+        if (on.Named<string>("After") is { } after)
+        {
+            return isStart ? Fail("cannot use After, because there is no state to wait in")
+                : !method.Parameters.IsEmpty ? Fail("must not have parameters when it uses After")
+                : TimeSpan.TryParse(after, CultureInfo.InvariantCulture, out var delay) && delay > TimeSpan.Zero
+                    ? new WorkflowHandler(method.Name, type.Name, type.FullName(), null, "", 0, null, delay.Ticks)
+                    : Fail($"has an invalid duration '{after}'");
+        }
+
+        if (method.Parameters is not [{ Type: INamedTypeSymbol @event }] || @event.Attribute("EventAttribute") is not { } data)
+        {
+            return Fail("must take exactly one [Event]");
+        }
+
+        var key = on.Named<string>("Key");
+        var keys = @event.PublicProperties()
+            .Where(property => SymbolEqualityComparer.Default.Equals(property.Type, id) && (key is null || property.Name == key))
+            .ToList();
+        return keys is [var single]
+            ? new WorkflowHandler(
+                method.Name, isStart ? null : type.Name, isStart ? null : type.FullName(), @event.FullName(),
+                data.ConstructorArguments[0].Value as string ?? "", DomainParser.Version(data), single.Name, 0)
+            : Fail(keys.Count == 0
+                ? $"handles {@event.Name}, which has no {(key is null ? "" : key + " ")}property of type {id.Name} to find the workflow by"
+                : $"handles {@event.Name}, which has several {id.Name} properties; choose one with Key");
+
+        WorkflowHandler? Fail(string problem)
+        {
+            report?.Invoke(method, $"{workflow.Name}.{method.Name} {problem}");
+            return null;
+        }
+    }
+}

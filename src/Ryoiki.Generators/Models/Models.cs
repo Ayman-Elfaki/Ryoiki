@@ -1,0 +1,144 @@
+using Ryoiki.Generators.Support;
+
+namespace Ryoiki.Generators.Models;
+
+// Everything here is compared by value and holds no Roslyn objects, so unchanged input regenerates nothing.
+
+internal sealed record TypeDeclaration(
+    string Namespace, EquatableArray<string> Parents, string Header, string Name, string FullName, bool IsPublic)
+{
+    public string HintName(string suffix) => $"{FullName.Replace("global::", "")}.{suffix}.g.cs";
+
+    /// <summary>The name with its enclosing types, for wire names that people read.</summary>
+    public string LocalName => Namespace.Length == 0
+        ? FullName.Replace("global::", "")
+        : FullName.Substring("global::".Length + Namespace.Length + 1);
+}
+
+internal sealed record IdModel(TypeDeclaration Type);
+
+internal sealed record ValueModel(
+    TypeDeclaration Type, string Primitive, bool IsText, bool IsNumber, bool IsComparable,
+    int MinLength, int MaxLength, string? Pattern, string Min, string Max);
+
+internal sealed record EventModel(TypeDeclaration Type, string Name, int Version);
+
+internal sealed record EntityDeclaration(TypeDeclaration Type);
+
+internal sealed record SpecificationModel(TypeDeclaration Type, string State);
+
+internal enum PropertyKind
+{
+    Id,
+    Value,
+    Primitive,
+    Enum,
+    Entities,
+    NonEmptyEntities,
+    Json,
+}
+
+/// <param name="Type">Fully qualified, without a nullable marker.</param>
+/// <param name="Primitive">The stored type of a value object.</param>
+internal sealed record PropertyModel(
+    string Name, string Type, bool Nullable, bool IsStruct, PropertyKind Kind,
+    string Primitive = "", int MaxLength = 0, EntityModel? Entity = null)
+{
+    public bool IsCollection => Kind is PropertyKind.Entities or PropertyKind.NonEmptyEntities;
+
+    /// <summary>What two states must agree on to share a column.</summary>
+    public string Storage => IsCollection ? Entity!.Type : Type;
+}
+
+internal sealed record EntityModel(string Name, string Type, string IdType, EquatableArray<PropertyModel> Properties);
+
+internal sealed record StateModel(string Name, string Type, EquatableArray<PropertyModel> Properties);
+
+/// <param name="State">The state that handles it; null for a static method, which starts the workflow.</param>
+internal sealed record WorkflowHandler(
+    string Method, string? State, string? StateType, string? Event, string EventName, int EventVersion, string? Key, long AfterTicks);
+
+internal sealed record AggregateModel(
+    TypeDeclaration Type, string IdType, EquatableArray<StateModel> States, bool IsWorkflow,
+    EquatableArray<WorkflowHandler> Handlers);
+
+internal enum ArgumentKind
+{
+    Message,
+    Token,
+    Service,
+    JobScheduler,
+    UnitOfWork,
+    Loaded,
+}
+
+internal sealed record ArgumentModel(string Name, string Type, ArgumentKind Kind, LoadModel? Load = null);
+
+/// <param name="Expression">The ID or the specification to load by, built from <c>message</c>; null when a method builds it.</param>
+internal sealed record LoadModel(
+    string Aggregate, string IdType, string State, bool IsList, int Max, bool ById,
+    string? Expression, string? Builder, EquatableArray<ArgumentModel> BuilderArguments);
+
+internal enum Outcome
+{
+    Nothing,
+    Result,
+    ResultOfValue,
+    Value,
+    Decision,
+    Decisions,
+}
+
+internal enum HandlerKind
+{
+    Feature,
+    Event,
+    Job,
+}
+
+/// <param name="Updates">Whether the returned decision is about an aggregate this handler loaded.</param>
+internal sealed record HandlerModel(
+    TypeDeclaration Type, HandlerKind Kind, string? Message, EquatableArray<ArgumentModel> Arguments,
+    Outcome Outcome, bool IsAsync, string? State, string? Aggregate, string? AggregateId, bool Updates,
+    FeatureModel? Feature = null, string EventName = "", int EventVersion = 0,
+    string JobName = "", string? Cron = null, long EveryTicks = 0, bool ArgsArePublic = false);
+
+internal sealed record FeatureModel(
+    string? Verb, string? Route, string Response, bool HasRespond, bool HasValidate, bool IsPublic,
+    EquatableArray<PolicyModel> Policies, EquatableArray<string> Behaviors, EquatableArray<WireModel> Wire);
+
+internal enum PolicyScope
+{
+    User,
+    Message,
+    State,
+}
+
+internal sealed record PolicyModel(string Type, PolicyScope Scope, string? State, string? Argument);
+
+internal enum WireKind
+{
+    Id,
+    Value,
+    Scalar,
+    List,
+    NonEmpty,
+    Object,
+    Json,
+}
+
+/// <summary>How to read one request property.</summary>
+internal sealed record WireModel(
+    string Name, string Type, bool Nullable, bool IsStruct, WireKind Kind, string Primitive, EquatableArray<WireModel> Children);
+
+internal sealed record ServiceModel(string Type, string Lifetime, EquatableArray<string> Interfaces);
+
+internal sealed record ModuleModel(TypeDeclaration Type, string Name, EquatableArray<string> Behaviors);
+
+/// <summary>What the rest of the assembly offers to a single generated file.</summary>
+internal sealed record ModuleContext(
+    string Name, TypeDeclaration? Database, bool HasEntityFramework, bool HasAspNetCore, EquatableArray<string> Behaviors);
+
+internal sealed record ContributionModel(string Type, bool ConfiguresServices, bool MapsEndpoints);
+
+internal sealed record HostModel(bool HasAspNetCore, EquatableArray<ContributionModel> Contributions);

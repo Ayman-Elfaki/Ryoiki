@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>Attribute-driven DSL and source generators for modular, domain-driven .NET.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+  </PropertyGroup>
+  <!-- The generator and the targets ship inside this package. -->
+  <ItemGroup>
+    <ProjectReference Include="../Ryoiki.Generators/Ryoiki.Generators.csproj" ReferenceOutputAssembly="false" />
+    <None Include="buildTransitive/Ryoiki.targets" Pack="true" PackagePath="buildTransitive/;build/" />
+    <None Include="../Ryoiki.Generators/bin/$(Configuration)/netstandard2.0/Ryoiki.Generators.dll"
+          Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+  </ItemGroup>
+</Project>

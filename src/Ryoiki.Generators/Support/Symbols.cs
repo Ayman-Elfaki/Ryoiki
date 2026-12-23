@@ -1,0 +1,149 @@
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Ryoiki.Generators.Models;
+
+namespace Ryoiki.Generators.Support;
+
+internal static class Symbols
+{
+    private static readonly SymbolDisplayFormat Format = SymbolDisplayFormat.FullyQualifiedFormat
+        .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
+
+    /// <summary>The fully qualified name, without a nullable marker of its own.</summary>
+    public static string FullName(this ITypeSymbol type) =>
+        type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(Format);
+
+    public static bool IsRyoiki(this ISymbol? symbol, string metadataName) =>
+        symbol is not null && symbol.MetadataName == metadataName
+        && symbol.ContainingNamespace is { Name: "Ryoiki", ContainingNamespace.IsGlobalNamespace: true };
+
+    public static AttributeData? Attribute(this ISymbol symbol, string metadataName) =>
+        symbol.GetAttributes().FirstOrDefault(attribute => attribute.AttributeClass.IsRyoiki(metadataName));
+
+    public static bool Has(this ISymbol symbol, string metadataName) => symbol.Attribute(metadataName) is not null;
+
+    public static T? Named<T>(this AttributeData attribute, string name) =>
+        attribute.NamedArguments.FirstOrDefault(argument => argument.Key == name).Value.Value is T value ? value : default;
+
+    /// <summary>Whether the type is a module's own database class.</summary>
+    public static bool IsModuleDatabase(this ITypeSymbol type) =>
+        type is { IsAbstract: false, BaseType: { Name: "ModuleDbContext", ContainingNamespace: var ns } }
+        && ns.ToDisplayString() == "Ryoiki.EntityFrameworkCore";
+
+    public static bool IsAggregate(this ITypeSymbol type) => type.Has("AggregateAttribute") || type.Has("WorkflowAttribute");
+
+    /// <summary>The aggregate that a state belongs to, or the aggregate itself.</summary>
+    public static INamedTypeSymbol? AggregateOf(this ITypeSymbol type) => type switch
+    {
+        INamedTypeSymbol self when self.IsAggregate() => self,
+        { ContainingType: { } parent } when parent.IsAggregate()
+            && SymbolEqualityComparer.Default.Equals(type.BaseType, parent) => parent,
+        _ => null,
+    };
+
+    public static IEnumerable<INamedTypeSymbol> States(this INamedTypeSymbol aggregate) =>
+        aggregate.GetTypeMembers().Where(type =>
+            type.IsRecord && SymbolEqualityComparer.Default.Equals(type.BaseType, aggregate));
+
+    /// <summary>
+    /// The primary constructor's parameters. A compiled assembly does not say which constructor is primary, so there it
+    /// is the longest one whose parameters all have a property of the same name and type. States inherit their Id.
+    /// </summary>
+    public static ImmutableArray<IParameterSymbol> PrimaryParameters(this INamedTypeSymbol type)
+    {
+        var primary = !type.DeclaringSyntaxReferences.IsEmpty
+            ? type.InstanceConstructors.FirstOrDefault(constructor => constructor.DeclaringSyntaxReferences
+                .Any(reference => reference.GetSyntax() is TypeDeclarationSyntax))
+            : type.IsRecord
+                ? type.InstanceConstructors.OrderByDescending(constructor => constructor.Parameters.Length)
+                    .FirstOrDefault(constructor => constructor.Parameters.All(parameter => type.PublicProperties().Concat(type.BaseType?.PublicProperties() ?? []).Any(property =>
+                        property.Name == parameter.Name && SymbolEqualityComparer.Default.Equals(property.Type, parameter.Type))))
+                : null;
+        return primary?.Parameters ?? [];
+    }
+
+    /// <summary>The ID type of an aggregate or entity: the type of its first primary parameter.</summary>
+    public static INamedTypeSymbol? IdType(this INamedTypeSymbol type) =>
+        type.PrimaryParameters().FirstOrDefault() is { Name: "Id", Type: INamedTypeSymbol id } && id.Has("IdAttribute")
+            ? id
+            : null;
+
+    public static IEnumerable<IPropertySymbol> PublicProperties(this ITypeSymbol type) =>
+        type.GetMembers().OfType<IPropertySymbol>().Where(property =>
+            !property.IsStatic && !property.IsIndexer && property.DeclaredAccessibility == Accessibility.Public);
+
+    /// <summary>Unwraps <c>T?</c> for structs and reports whether the type allows null.</summary>
+    public static (ITypeSymbol Type, bool Nullable) Unwrap(this ITypeSymbol type) =>
+        type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
+            ? (nullable.TypeArguments[0], true)
+            : (type, type.NullableAnnotation == NullableAnnotation.Annotated);
+
+    /// <summary>Unwraps <c>Task&lt;T&gt;</c>, <c>ValueTask&lt;T&gt;</c> and their non-generic forms, whose result is null.</summary>
+    public static (ITypeSymbol? Type, bool Async) UnwrapTask(this ITypeSymbol type) => type switch
+    {
+        INamedTypeSymbol { Name: "Task" or "ValueTask", ContainingNamespace: var ns } task
+            when ns.ToDisplayString() == "System.Threading.Tasks" => (task.TypeArguments.FirstOrDefault(), true),
+        { SpecialType: SpecialType.System_Void } => (null, false),
+        _ => (type, false),
+    };
+
+    public static TypeDeclaration Declaration(this INamedTypeSymbol type)
+    {
+        var parents = new Stack<string>();
+        for (var parent = type.ContainingType; parent is not null; parent = parent.ContainingType)
+        {
+            parents.Push(Header(parent));
+        }
+
+        return new TypeDeclaration(
+            type.ContainingNamespace.IsGlobalNamespace ? "" : type.ContainingNamespace.ToDisplayString(),
+            parents.ToEquatable(),
+            Header(type),
+            type.Name,
+            type.FullName(),
+            type.IsPublic());
+    }
+
+    /// <summary>Whether code in other assemblies can see the type.</summary>
+    public static bool IsPublic(this ITypeSymbol type)
+    {
+        for (var current = type; current is not null; current = current.ContainingType)
+        {
+            if (current.DeclaredAccessibility is not (Accessibility.Public or Accessibility.NotApplicable))
+            {
+                return false;
+            }
+        }
+
+        return type is not INamedTypeSymbol { IsGenericType: true } generic || generic.TypeArguments.All(IsPublic);
+    }
+
+    /// <summary>Names a type in source, even one that this generator has yet to produce, such as <c>OrdersDb.Reads</c>.</summary>
+    public static string SourceName(this IParameterSymbol parameter, Compilation compilation)
+    {
+        if (!ContainsError(parameter.Type)
+            || parameter.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() is not ParameterSyntax { Type: { } syntax })
+        {
+            return parameter.Type.FullName();
+        }
+
+#pragma warning disable RS1030 // Parsing is shared with analyzers, but only generators meet unresolved types.
+        var model = compilation.GetSemanticModel(syntax.SyntaxTree);
+#pragma warning restore RS1030
+        return syntax is QualifiedNameSyntax qualified && model.GetSymbolInfo(qualified.Left).Symbol is ITypeSymbol left
+            ? $"{left.FullName()}.{qualified.Right}"
+            : syntax.ToString();
+    }
+
+    public static string Literal(this string? text) => text is null ? "null" : SymbolDisplay.FormatLiteral(text, true);
+
+    private static bool ContainsError(ITypeSymbol type) =>
+        type.TypeKind == TypeKind.Error || (type is INamedTypeSymbol named && named.TypeArguments.Any(ContainsError));
+
+    private static string Header(INamedTypeSymbol type) =>
+        $"partial {(type.IsRecord ? type.IsValueType ? "record struct" : "record" : type.TypeKind == TypeKind.Struct ? "struct" : "class")} {type.Name}";
+}

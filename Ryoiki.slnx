@@ -1,0 +1,34 @@
+<Solution>
+  <Folder Name="/build/">
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Build.targets" />
+    <File Path="Directory.Packages.props" />
+    <File Path="global.json" />
+    <File Path="README.md" />
+  </Folder>
+  <Folder Name="/docs/">
+    <File Path="docs/concepts.md" />
+    <File Path="docs/diagnostics.md" />
+    <File Path="docs/extending.md" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/Ryoiki/Ryoiki.csproj" />
+    <Project Path="src/Ryoiki.Generators/Ryoiki.Generators.csproj" />
+    <Project Path="src/Ryoiki.EntityFrameworkCore/Ryoiki.EntityFrameworkCore.csproj" />
+    <Project Path="src/Ryoiki.AspNetCore/Ryoiki.AspNetCore.csproj" />
+    <Project Path="src/Ryoiki.Testing/Ryoiki.Testing.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Ryoiki.Tests/Ryoiki.Tests.csproj" />
+    <Project Path="tests/Ryoiki.Generators.Tests/Ryoiki.Generators.Tests.csproj" />
+    <Project Path="tests/Ryoiki.Integration.Tests/Ryoiki.Integration.Tests.csproj" />
+  </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/Shop/Shop.Orders.Contracts/Shop.Orders.Contracts.csproj" />
+    <Project Path="samples/Shop/Shop.Orders/Shop.Orders.csproj" />
+    <Project Path="samples/Shop/Shop.Billing.Contracts/Shop.Billing.Contracts.csproj" />
+    <Project Path="samples/Shop/Shop.Billing/Shop.Billing.csproj" />
+    <Project Path="samples/Shop/Shop.Auditing/Shop.Auditing.csproj" />
+    <Project Path="samples/Shop/Shop.Host/Shop.Host.csproj" />
+  </Folder>
+</Solution>

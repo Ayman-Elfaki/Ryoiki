@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <ProjectReference Include="../../src/Ryoiki.Generators/Ryoiki.Generators.csproj" />
+    <ProjectReference Include="../../src/Ryoiki.EntityFrameworkCore/Ryoiki.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../../src/Ryoiki.AspNetCore/Ryoiki.AspNetCore.csproj" />
+    <Using Include="Xunit" />
+    <Compile Remove="Snapshots/**" />
+  </ItemGroup>
+</Project>

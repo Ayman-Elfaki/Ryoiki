@@ -1,0 +1,124 @@
+namespace Ryoiki.Generators.Tests;
+
+internal static class Sources
+{
+    /// <summary>One small module that uses every attribute.</summary>
+    public const string Everything = """
+        namespace Shop;
+
+        [Id] public readonly partial record struct CartId;
+        [Id] public readonly partial record struct ItemId;
+        [Value<string>(MaxLength = 10, Pattern = "^[a-z]+$")] public sealed partial record Name;
+        [Value<int>(Min = 1)] public sealed partial record Amount;
+        [Event("shop.closed")] public sealed partial record Closed(CartId CartId, DateTimeOffset At);
+        [Event("shop.shipped", Version = 2)] public sealed partial record Shipped(CartId CartId);
+        public sealed record Note(string Text);
+
+        [Entity] public sealed partial record Item(ItemId Id, Name Name, Amount Amount)
+        {
+            public static Item Create(Name name, Amount amount) => new(ItemId.New(), name, amount);
+        }
+
+        [Aggregate]
+        public closed partial record Cart(CartId Id)
+        {
+            public static Decision<Open> Start(CartId id) => new Open(id, [], [], null);
+
+            public sealed partial record Open(CartId Id, EntityList<Item> Items, System.Collections.Immutable.ImmutableArray<Note> Notes, int? Limit) : Cart(Id)
+            {
+                public Decision<Open> Add(Item item) => this with { Items = Items.With(item) };
+
+                public Decision<Done> Close(DateTimeOffset at) => NonEmpty.From(Items) is { } items
+                    ? new Done(Id, items, at).Raise(new Closed(Id, at))
+                    : new DomainError("cart.empty", "Nothing to close.");
+            }
+
+            public sealed partial record Done(CartId Id, NonEmpty<Item> Items, DateTimeOffset At) : Cart(Id);
+        }
+
+        [Specification]
+        public sealed partial record Holding(CartId Id, Name Name)
+        {
+            Expression<Func<Cart.Open, bool>> Criteria() => cart => cart.Id == Id && cart.Items.Any(item => item.Name == Name);
+        }
+
+        [Specification]
+        public sealed partial record Limited(int Least)
+        {
+            Expression<Func<Cart.Open, bool>> Criteria() => cart => cart.Limit > Least;
+        }
+
+        [Module("shop")] public static partial class ShopModule;
+        public sealed partial class ShopDb(DbContextOptions<ShopDb> options) : ModuleDbContext(options);
+
+        public sealed class MayClose : IPolicy<CloseCart.Command, Cart.Open>
+        {
+            public ValueTask<bool> Allows(ICurrentUser user, CloseCart.Command message, Cart.Open state, CancellationToken token) => new(true);
+        }
+
+        [Behavior(typeof(TimedBehavior<,>))] public sealed class TimedAttribute : Attribute;
+        public sealed class TimedBehavior<TMessage, TResponse> : IBehavior<TMessage, TResponse> where TResponse : notnull
+        {
+            public Task<Result<TResponse>> Handle(TMessage message, Next<TResponse> next, CancellationToken token) => next();
+        }
+
+        [Feature(Verb.Post, "/carts")] public static partial class StartCart
+        {
+            public sealed record Response(CartId Id);
+            static Decision<Cart.Open> Handle() => Cart.Start(CartId.New());
+            static Response Respond(Cart.Open cart) => new(cart.Id);
+        }
+
+        [Feature(Verb.Post, "/carts/{id}/items")] public static partial class AddItem
+        {
+            public sealed partial record Command(CartId Id, Name Name, Amount? Amount, IReadOnlyList<Note>? Notes);
+            static IEnumerable<Violation> Validate(Command command) =>
+                command.Notes is { Count: > 5 } ? [new Violation("notes", "Too many.")] : [];
+            static Decision<Cart.Open> Handle(Command command, [Load] Cart.Open cart) =>
+                command.Amount is { } amount ? cart.Add(Item.Create(command.Name, amount)) : new DomainError("none", "None.");
+        }
+
+        [Feature(Verb.Post, "/carts/{id}/close"), Require<SignedIn>, Require<MayClose>, Timed] public static partial class CloseCart
+        {
+            public sealed partial record Command(CartId Id, Name Name);
+            static Decision<Cart.Done> Handle(Command command, [Load<Holding>] Cart.Open cart, TimeProvider clock) => cart.Close(clock.GetUtcNow());
+        }
+
+        [Feature(Verb.Get, "/carts/{id}")] public static partial class GetCart
+        {
+            public sealed partial record Query(CartId Id);
+            public sealed record Response(string State);
+            static async Task<Result<Response>> Handle(Query query, ShopDb.Reads reads, CancellationToken token) =>
+                await reads.Carts.Where(row => row.Id == query.Id).Select(row => new Response(row.State)).SingleOrDefaultAsync(token)
+                    is { } found ? found : new Error.NotFound("cart");
+        }
+
+        public interface IClockFace;
+        [Service] internal sealed class ClockFace : IClockFace;
+
+        [On] public static partial class Announce
+        {
+            static Task<Result> Handle(Closed closed, IClockFace face, IJobScheduler jobs) => Task.FromResult(Result.Ok);
+        }
+
+        [Job("limits", Every = "01:00:00")] public static partial class CheckLimits
+        {
+            static Limited Least() => new(5);
+            static IEnumerable<Decision<Cart.Open>> Handle([Load<Limited>(Max = 10)] IReadOnlyList<Cart.Open> carts) => [];
+        }
+
+        [Workflow]
+        public closed partial record Shipping(CartId Id)
+        {
+            [On] public static Decision<Waiting> Begin(Closed closed) => new Waiting(closed.CartId);
+
+            public sealed partial record Waiting(CartId Id) : Shipping(Id)
+            {
+                [On] public Decision<Over> Arrive(Shipped shipped) => new Over(Id);
+                [On(After = "1.00:00:00")] public Decision<Over> GiveUp() => new Over(Id);
+            }
+
+            public sealed partial record Over(CartId Id) : Shipping(Id);
+        }
+        """;
+}

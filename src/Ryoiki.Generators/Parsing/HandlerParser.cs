@@ -1,0 +1,500 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text.RegularExpressions;
+using Microsoft.CodeAnalysis;
+using Ryoiki.Generators.Models;
+using Ryoiki.Generators.Support;
+
+namespace Ryoiki.Generators.Parsing;
+
+/// <summary>
+/// Reads features, event handlers and jobs, which differ only in where their message comes from. The generator ignores
+/// invalid ones; the analyzer runs the same parser with a <c>report</c> callback to explain them.
+/// </summary>
+internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilation, Action<ISymbol, string>? report)
+{
+    private static readonly Regex Placeholder = new(@"\{\*{0,2}(\w+)[^{}]*\}");
+
+    private readonly List<ArgumentModel> _arguments = [];
+    private ITypeSymbol? _message;
+
+    public HandlerModel? Feature(AttributeData attribute)
+    {
+        _message = type.GetTypeMembers().FirstOrDefault(nested => nested.Name is "Command" or "Query");
+        if (Handle() is not { } model)
+        {
+            return null;
+        }
+
+        var verb = attribute.ConstructorArguments is [{ Value: int value }, _] && value is >= 0 and <= 4
+            ? new[] { "GET", "POST", "PUT", "PATCH", "DELETE" }[value]
+            : null;
+        var route = attribute.ConstructorArguments is [_, { Value: string text }] ? text : null;
+        if (attribute.ConstructorArguments.Length == 2 && (verb is null || route is null))
+        {
+            return Fail(type, "needs a known verb and a route");
+        }
+
+        if (verb == "GET" && model.Outcome is Outcome.Decision or Outcome.Decisions)
+        {
+            return Fail(type, "is a Verb.Get feature but returns a Decision; reads never write");
+        }
+
+        var wire = new List<WireModel>();
+        if (_message is INamedTypeSymbol message)
+        {
+            if (message.PrimaryParameters().IsEmpty && message.PublicProperties().Any())
+            {
+                return Fail(message, "must have a positional message, such as record Command(OrderId Id)");
+            }
+
+            wire.AddRange(message.PrimaryParameters().Select(parameter => WireParser.Property(parameter.Name, parameter.Type)));
+            if (verb is "GET" or "DELETE" && wire.FirstOrDefault(IsNested) is { } nested)
+            {
+                return Fail(message, $"cannot read {nested.Name} from a route or query string");
+            }
+        }
+
+        if (route is not null && RouteProblem(route, wire) is { } problem)
+        {
+            return Fail(type, problem);
+        }
+
+        if (Policies() is not { } policies || Behaviors(type) is not { } behaviors)
+        {
+            return null;
+        }
+
+        var respond = type.GetMembers("Respond").OfType<IMethodSymbol>().FirstOrDefault(method =>
+            method is { IsStatic: true, Parameters.Length: 1 });
+        if (model.Outcome == Outcome.Decision && respond is null && type.GetTypeMembers("Response").Any())
+        {
+            return Fail(type, "declares a Response but no static Respond method to create it from the new state");
+        }
+
+        var validate = type.GetMembers("Validate").OfType<IMethodSymbol>().FirstOrDefault();
+        if (validate is not null && !IsValidation(validate))
+        {
+            return Fail(validate, "must declare Validate as static IEnumerable<Violation> Validate(message)");
+        }
+
+        var returned = Returned(out _);
+        var response = model.Outcome switch
+        {
+            Outcome.Decision => respond?.ReturnType,
+            Outcome.ResultOfValue => ((INamedTypeSymbol)returned!).TypeArguments[0],
+            Outcome.Value => returned,
+            _ => null,
+        };
+
+        return model with
+        {
+            Feature = new FeatureModel(
+                verb,
+                route,
+                response?.FullName() ?? "global::Ryoiki.Success",
+                model.Outcome == Outcome.Decision && respond is not null,
+                validate is not null,
+                (_message?.IsPublic() ?? true) && (response?.IsPublic() ?? true) && type.IsPublic(),
+                policies.ToEquatable(),
+                behaviors.ToEquatable(),
+                wire.ToEquatable()),
+        };
+    }
+
+    public HandlerModel? Event()
+    {
+        var candidates = HandleMethod()?.Parameters.Where(parameter => parameter.Type.Has("EventAttribute")).ToList();
+        if (candidates is not [{ Type: INamedTypeSymbol @event }])
+        {
+            return Fail(type, "needs a static Handle method taking exactly one [Event]");
+        }
+
+        _message = @event;
+        var attribute = @event.Attribute("EventAttribute")!;
+        return Background(Handle()) is { } model
+            ? model.Outcome == Outcome.Decisions
+                ? Fail(type, "handles an event, so it can decide about one aggregate only. Queue a job to change several")
+                : model with
+                {
+                    Kind = HandlerKind.Event,
+                    EventName = attribute.ConstructorArguments[0].Value as string ?? "",
+                    EventVersion = DomainParser.Version(attribute),
+                }
+            : null;
+    }
+
+    public HandlerModel? Job(AttributeData attribute)
+    {
+        _message = type.GetTypeMembers("Args").FirstOrDefault();
+        var cron = attribute.Named<string>("Cron");
+        var every = attribute.Named<string>("Every");
+        var interval = TimeSpan.Zero;
+        if (cron is not null && every is not null)
+        {
+            return Fail(type, "sets both Cron and Every");
+        }
+
+        if (cron is not null && cron.Split([' '], StringSplitOptions.RemoveEmptyEntries).Length != 5)
+        {
+            return Fail(type, $"has an invalid cron expression '{cron}'; it needs five fields");
+        }
+
+        if (every is not null && (!TimeSpan.TryParse(every, CultureInfo.InvariantCulture, out interval) || interval <= TimeSpan.Zero))
+        {
+            return Fail(type, $"has an invalid interval '{every}'");
+        }
+
+        if (_message is not null && (cron ?? every) is not null)
+        {
+            return Fail(type, "is recurring, so nothing could supply its Args");
+        }
+
+        return Background(Handle()) is { } model
+            ? model with
+            {
+                Kind = HandlerKind.Job,
+                JobName = attribute.ConstructorArguments.FirstOrDefault().Value as string ?? type.Name,
+                Cron = cron,
+                EveryTicks = interval.Ticks,
+                ArgsArePublic = _message?.IsPublic() ?? false,
+            }
+            : null;
+    }
+
+    /// <summary>The behaviors that a type's own attributes stand for.</summary>
+    public static IEnumerable<string>? Behaviors(INamedTypeSymbol type, Action<ISymbol, string>? report)
+    {
+        var behaviors = new List<string>();
+        foreach (var attribute in type.GetAttributes())
+        {
+            if (attribute.AttributeClass?.Attribute("BehaviorAttribute") is not { } marker)
+            {
+                continue;
+            }
+
+            if (marker.ConstructorArguments.FirstOrDefault().Value is not INamedTypeSymbol { Arity: 2 } behavior)
+            {
+                report?.Invoke(type, $"{type.Name} uses [{attribute.AttributeClass.Name}], whose behavior must be an open generic such as typeof(AuditBehavior<,>)");
+                return null;
+            }
+
+            var name = behavior.OriginalDefinition.FullName();
+            behaviors.Add(name.Substring(0, name.LastIndexOf('<')));
+        }
+
+        return behaviors;
+    }
+
+    private IEnumerable<string>? Behaviors(INamedTypeSymbol symbol) => Behaviors(symbol, report);
+
+    private HandlerModel? Background(HandlerModel? model) => model?.Outcome is Outcome.Value or Outcome.ResultOfValue
+        ? Fail(type, "runs in the background, so Handle must return Result, a Decision, Decisions, or nothing")
+        : model;
+
+    private IMethodSymbol? HandleMethod() =>
+        type.GetMembers("Handle").OfType<IMethodSymbol>().Where(method => method.IsStatic).ToList() is [var single] ? single : null;
+
+    private ITypeSymbol? Returned(out bool isAsync)
+    {
+        (var returned, isAsync) = HandleMethod()!.ReturnType.UnwrapTask();
+        return returned;
+    }
+
+    private HandlerModel? Handle()
+    {
+        if (HandleMethod() is not { } method)
+        {
+            return Fail(type, "needs exactly one static Handle method");
+        }
+
+        foreach (var parameter in method.Parameters)
+        {
+            if (Argument(parameter, allowLoad: true) is not { } argument)
+            {
+                return null;
+            }
+
+            _arguments.Add(argument);
+        }
+
+        var returned = Returned(out var isAsync);
+        var (outcome, decided) = returned switch
+        {
+            null => (Outcome.Nothing, null),
+            INamedTypeSymbol { TypeArguments: [var state] } decision when decision.IsRyoiki("Decision`1") => (Outcome.Decision, state),
+            INamedTypeSymbol
+            {
+                Name: "IEnumerable" or "IReadOnlyList" or "IReadOnlyCollection" or "List",
+                TypeArguments: [INamedTypeSymbol { TypeArguments: [var state] } decision],
+            } when decision.IsRyoiki("Decision`1") => (Outcome.Decisions, state),
+            _ when returned.IsRyoiki("Result") => (Outcome.Result, null),
+            _ when returned.IsRyoiki("Result`1") => (Outcome.ResultOfValue, null),
+            _ => (Outcome.Value, (ITypeSymbol?)null),
+        };
+
+        var aggregate = decided?.AggregateOf();
+        if (decided is not null && aggregate?.IdType() is null)
+        {
+            return Fail(method, $"returns a Decision about {decided.Name}, which is not an aggregate or one of its states");
+        }
+
+        if (outcome is Outcome.Value or Outcome.ResultOfValue && HoldsState(returned!))
+        {
+            return Fail(method, "returns domain state that would never be saved. Return the Decision itself, or a response made from the state");
+        }
+
+        return new HandlerModel(
+            type.Declaration(),
+            HandlerKind.Feature,
+            _message?.FullName(),
+            _arguments.ToEquatable(),
+            outcome,
+            isAsync,
+            decided?.FullName(),
+            aggregate?.FullName(),
+            aggregate?.IdType()?.FullName(),
+            _arguments.Any(argument => argument.Load is { } load && load.Aggregate == aggregate?.FullName()));
+    }
+
+    private static bool HoldsState(ITypeSymbol type) =>
+        type.AggregateOf() is not null
+        || type.IsRyoiki("Decision`1")
+        || (type is INamedTypeSymbol named && named.TypeArguments.Any(HoldsState))
+        || (type is IArrayTypeSymbol array && HoldsState(array.ElementType));
+
+    private ArgumentModel? Argument(IParameterSymbol parameter, bool allowLoad)
+    {
+        var load = parameter.GetAttributes().FirstOrDefault(attribute =>
+            attribute.AttributeClass.IsRyoiki("LoadAttribute") || attribute.AttributeClass.IsRyoiki("LoadAttribute`1"));
+        if (load is not null)
+        {
+            return !allowLoad ? FailArgument(parameter, "cannot use [Load] here")
+                : Load(parameter, load) is { } model
+                    ? new ArgumentModel(parameter.Name, parameter.Type.FullName(), ArgumentKind.Loaded, model)
+                    : null;
+        }
+
+        var kind = parameter.Type switch
+        {
+            _ when SymbolEqualityComparer.Default.Equals(parameter.Type, _message) => ArgumentKind.Message,
+            { Name: "CancellationToken" } => ArgumentKind.Token,
+            var service when service.IsRyoiki("IJobScheduler") => ArgumentKind.JobScheduler,
+            var service when service.IsRyoiki("IUnitOfWork") => ArgumentKind.UnitOfWork,
+            _ => ArgumentKind.Service,
+        };
+        return new ArgumentModel(parameter.Name, parameter.SourceName(compilation), kind);
+    }
+
+    private LoadModel? Load(IParameterSymbol parameter, AttributeData attribute)
+    {
+        var isList = parameter.Type is INamedTypeSymbol { Name: "IReadOnlyList", TypeArguments.Length: 1 };
+        var state = isList ? ((INamedTypeSymbol)parameter.Type).TypeArguments[0] : parameter.Type;
+        if (state.AggregateOf() is not { } aggregate || aggregate.IdType() is not { } id)
+        {
+            return FailLoad(parameter, "must be an aggregate, one of its states, or an IReadOnlyList of them");
+        }
+
+        var max = attribute.Named<int>("Max");
+        var properties = _message?.PublicProperties().ToList() ?? [];
+        if (attribute.AttributeClass!.TypeArguments.FirstOrDefault() is not INamedTypeSymbol specification)
+        {
+            if (isList)
+            {
+                return FailLoad(parameter, "loads a list, which needs a specification: [Load<TSpecification>(Max = ...)]");
+            }
+
+            var ids = properties.Where(property => SymbolEqualityComparer.Default.Equals(property.Type, id)).ToList();
+            return ids is [var single]
+                ? Model(byId: true, $"message.{single.Name}", null, [])
+                : FailLoad(parameter, $"needs exactly one {id.Name} property on the message to load by, but there are {ids.Count}");
+        }
+
+        if (isList != max > 0)
+        {
+            return FailLoad(parameter, isList ? "loads a list, so it must set Max" : "loads one item, so Max does not apply");
+        }
+
+        if (!SymbolEqualityComparer.Default.Equals(DomainParser.Target(specification), state))
+        {
+            return FailLoad(parameter, $"is a {state.Name}, but {specification.Name} is about {DomainParser.Target(specification)?.Name ?? "nothing"}");
+        }
+
+        var builders = type.GetMembers().OfType<IMethodSymbol>()
+            .Where(method => method.IsStatic && SymbolEqualityComparer.Default.Equals(method.ReturnType, specification)).ToList();
+        if (builders.Count > 1)
+        {
+            return FailLoad(parameter, $"has several methods that build {specification.Name}; keep one");
+        }
+
+        if (builders is [var builder])
+        {
+            var arguments = builder.Parameters.Select(argument => Argument(argument, allowLoad: false)).ToList();
+            return arguments.Any(argument => argument is null) ? null : Model(false, null, builder.Name, arguments!);
+        }
+
+        var values = new List<string>();
+        foreach (var needed in specification.PrimaryParameters())
+        {
+            if (properties.FirstOrDefault(property => property.Name == needed.Name
+                && SymbolEqualityComparer.IncludeNullability.Equals(property.Type, needed.Type)) is not { } match)
+            {
+                return FailLoad(parameter, $"cannot fill {specification.Name}.{needed.Name} from the message; add a static method that returns {specification.Name}");
+            }
+
+            values.Add($"message.{match.Name}");
+        }
+
+        return Model(false, $"new {specification.FullName()}({string.Join(", ", values)})", null, []);
+
+        LoadModel Model(bool byId, string? expression, string? builder, IEnumerable<ArgumentModel> arguments) => new(
+            aggregate.FullName(), id.FullName(), state.FullName(), isList, max, byId, expression, builder, arguments.ToEquatable());
+    }
+
+    private List<PolicyModel>? Policies()
+    {
+        var policies = new List<PolicyModel>();
+        foreach (var attribute in type.GetAttributes().Where(attribute => attribute.AttributeClass.IsRyoiki("RequireAttribute`1")))
+        {
+            if (attribute.AttributeClass!.TypeArguments[0] is INamedTypeSymbol policy && Policy(policy) is { } model)
+            {
+                policies.Add(model);
+            }
+            else
+            {
+                Fail(type, $"requires {attribute.AttributeClass.TypeArguments[0].Name}, which must implement IPolicy, IPolicy<{_message?.Name ?? "TMessage"}> or IPolicy<{_message?.Name ?? "TMessage"}, TState> for a loaded state");
+                return null;
+            }
+        }
+
+        return policies;
+    }
+
+    private PolicyModel? Policy(INamedTypeSymbol policy)
+    {
+        foreach (var contract in policy.AllInterfaces)
+        {
+            if (contract.IsRyoiki("IPolicy"))
+            {
+                return new PolicyModel(policy.FullName(), PolicyScope.User, null, null);
+            }
+
+            if (_message is null || !contract.TypeArguments.Any()
+                || !SymbolEqualityComparer.Default.Equals(contract.TypeArguments[0], _message))
+            {
+                continue;
+            }
+
+            if (contract.IsRyoiki("IPolicy`1"))
+            {
+                return new PolicyModel(policy.FullName(), PolicyScope.Message, null, null);
+            }
+
+            if (contract.IsRyoiki("IPolicy`2") && _arguments.FirstOrDefault(argument =>
+                argument.Load is { IsList: false } load && load.State == contract.TypeArguments[1].FullName()) is { } loaded)
+            {
+                return new PolicyModel(policy.FullName(), PolicyScope.State, loaded.Load!.State, loaded.Name);
+            }
+        }
+
+        return null;
+    }
+
+    private bool IsValidation(IMethodSymbol method) =>
+        method is { IsStatic: true, Parameters: [var message] }
+        && SymbolEqualityComparer.Default.Equals(message.Type, _message)
+        && method.ReturnType.AllInterfaces.Append(method.ReturnType).Any(sequence =>
+            sequence is INamedTypeSymbol { Name: "IEnumerable", TypeArguments: [var item] } && item.IsRyoiki("Violation"));
+
+    private static string? RouteProblem(string route, List<WireModel> wire)
+    {
+        if (!route.StartsWith("/", StringComparison.Ordinal))
+        {
+            return $"has the route '{route}', which must start with '/'";
+        }
+
+        var rest = Placeholder.Replace(route, "");
+        if (rest.IndexOfAny(['{', '}']) >= 0)
+        {
+            return $"has a malformed route '{route}'";
+        }
+
+        var missing = Placeholder.Matches(route).Cast<Match>().Select(match => match.Groups[1].Value)
+            .FirstOrDefault(name => !wire.Any(property => string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase)));
+        return missing is null ? null : $"has {{{missing}}} in its route, but its message has no such property";
+    }
+
+    private static bool IsNested(WireModel wire) =>
+        wire.Kind is WireKind.Object or WireKind.Json
+        || (wire.Kind is WireKind.List or WireKind.NonEmpty && wire.Children.Any(IsNested));
+
+    private HandlerModel? Fail(ISymbol symbol, string problem)
+    {
+        report?.Invoke(symbol, $"{type.Name} {problem}");
+        return null;
+    }
+
+    private ArgumentModel? FailArgument(ISymbol parameter, string problem)
+    {
+        report?.Invoke(parameter, $"{type.Name}: '{parameter.Name}' {problem}");
+        return null;
+    }
+
+    private LoadModel? FailLoad(ISymbol parameter, string problem)
+    {
+        report?.Invoke(parameter, $"{type.Name}: '{parameter.Name}' {problem}");
+        return null;
+    }
+}
+
+internal static class WireParser
+{
+    private const int MaxDepth = 8;
+
+    public static WireModel Property(string name, ITypeSymbol declared, int depth = 0)
+    {
+        var (type, nullable) = declared.Unwrap();
+        var model = new WireModel(name, type.FullName(), nullable, type.IsValueType, WireKind.Json, "", default);
+
+        if (type.Has("IdAttribute"))
+        {
+            return model with { Kind = WireKind.Id };
+        }
+
+        if (type.Attribute("ValueAttribute`1") is { AttributeClass.TypeArguments: [var primitive] })
+        {
+            return model with { Kind = WireKind.Value, Primitive = primitive.FullName() };
+        }
+
+        if (type.TypeKind == TypeKind.Enum || DomainParser.IsPrimitive(type))
+        {
+            return model with { Kind = WireKind.Scalar };
+        }
+
+        if (depth >= MaxDepth || type is not INamedTypeSymbol named)
+        {
+            return model;
+        }
+
+        if (named is { TypeArguments: [var item] }
+            && (named.Name is "IReadOnlyList" or "IReadOnlyCollection" or "IEnumerable" || named.IsRyoiki("NonEmpty`1")))
+        {
+            return model with
+            {
+                Kind = named.Name == "NonEmpty" ? WireKind.NonEmpty : WireKind.List,
+                Children = new[] { Property("", item, depth + 1) }.ToEquatable(),
+            };
+        }
+
+        var parameters = named is { IsRecord: true, IsAbstract: false, IsValueType: false } ? named.PrimaryParameters() : [];
+        return parameters.IsEmpty
+            ? model
+            : model with
+            {
+                Kind = WireKind.Object,
+                Children = parameters.Select(parameter => Property(parameter.Name, parameter.Type, depth + 1)).ToEquatable(),
+            };
+    }
+}

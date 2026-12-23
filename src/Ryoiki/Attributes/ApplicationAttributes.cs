@@ -1,0 +1,121 @@
+using System.Diagnostics.CodeAnalysis;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Ryoiki;
+
+/// <summary>A module: one assembly, one database schema. Goes on a <c>static partial class</c>.</summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class ModuleAttribute(string name) : Attribute
+{
+    public string Name { get; } = name;
+}
+
+/// <summary>The HTTP verb of a feature.</summary>
+public enum Verb
+{
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+}
+
+/// <summary>
+/// One use case. Goes on a <c>static partial class</c> holding a <c>Command</c> or <c>Query</c>, an optional
+/// <c>Response</c>, and a static <c>Handle</c> method.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class FeatureAttribute : Attribute
+{
+    /// <summary>A feature callable only from code.</summary>
+    public FeatureAttribute()
+    {
+    }
+
+    /// <summary>A feature exposed as an HTTP endpoint.</summary>
+    public FeatureAttribute(Verb verb, [StringSyntax("Route")] string route) => (Verb, Route) = (verb, route);
+
+    public Verb? Verb { get; }
+
+    public string? Route { get; }
+}
+
+/// <summary>Loads an aggregate state by the ID found on the handler's message.</summary>
+[AttributeUsage(AttributeTargets.Parameter)]
+public sealed class LoadAttribute : Attribute;
+
+/// <summary>
+/// Loads by specification. If the declaring class has a static method returning <typeparamref name="TSpecification"/>
+/// it is used; otherwise the specification's parameters are filled from message properties of the same name and type.
+/// </summary>
+[AttributeUsage(AttributeTargets.Parameter)]
+public sealed class LoadAttribute<TSpecification> : Attribute
+{
+    /// <summary>The most items to load. Required when the parameter is a list, meaningless otherwise.</summary>
+    public int Max { get; set; }
+}
+
+/// <summary>Only callers allowed by <typeparamref name="TPolicy"/> may run the feature.</summary>
+[AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
+public sealed class RequireAttribute<TPolicy> : Attribute;
+
+/// <summary>
+/// On a static class: a pure domain service. On an instance class: an application service, registered as itself and
+/// as every interface it implements.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class ServiceAttribute(ServiceLifetime lifetime = ServiceLifetime.Scoped) : Attribute
+{
+    public ServiceLifetime Lifetime { get; } = lifetime;
+}
+
+/// <summary>
+/// Reacts to an event. On a static class, its <c>Handle</c> method runs when the event arrives. In a workflow, a static
+/// method starts an instance and an instance method moves it on.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
+public sealed class OnAttribute : Attribute
+{
+    /// <summary>In a workflow state: run this long after entering the state, as a <see cref="TimeSpan"/> literal.</summary>
+    public string? After { get; set; }
+
+    /// <summary>In a workflow: the event property that identifies the instance, when more than one could.</summary>
+    public string? Key { get; set; }
+}
+
+/// <summary>Background work. Recurring when <see cref="Cron"/> or <see cref="Every"/> is set, otherwise queued with its <c>Args</c>.</summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class JobAttribute(string name) : Attribute
+{
+    public string Name { get; } = name;
+
+    /// <summary>A five-field cron expression, in UTC.</summary>
+    public string? Cron { get; set; }
+
+    /// <summary>A fixed interval as a <see cref="TimeSpan"/> literal.</summary>
+    public string? Every { get; set; }
+}
+
+/// <summary>
+/// Turns your own attribute into a pipeline step: every feature (or module) carrying it is wrapped by
+/// <paramref name="behavior"/>, an open generic implementing <see cref="IBehavior{TMessage,TResponse}"/>.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class BehaviorAttribute(Type behavior) : Attribute
+{
+    public Type Behavior { get; } = behavior;
+}
+
+/// <summary>
+/// Announces a static class with <c>ConfigureServices(IServiceCollection)</c> and/or
+/// <c>MapEndpoints(IEndpointRouteBuilder)</c> to the host. Emitted for modules; other generators may emit it too.
+/// </summary>
+[AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+public sealed class ModuleContributionAttribute(Type contribution) : Attribute
+{
+    public Type Contribution { get; } = contribution;
+}
+
+/// <summary>Marks the host assembly, which gets <c>AddRyoiki()</c> and <c>MapRyoiki()</c>.</summary>
+[AttributeUsage(AttributeTargets.Assembly)]
+public sealed class RyoikiHostAttribute : Attribute;

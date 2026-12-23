@@ -1,0 +1,175 @@
+using System.Collections.Concurrent;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.OpenApi;
+using Microsoft.OpenApi;
+
+namespace Ryoiki.AspNetCore;
+
+public static class OpenApiExtensions
+{
+    /// <summary>
+    /// Describes IDs and value objects as the primitives they are on the wire, and names each feature's messages after it.
+    /// </summary>
+    public static OpenApiOptions AddRyoiki(this OpenApiOptions options)
+    {
+        var names = new ConcurrentDictionary<string, Type>();
+        options.CreateSchemaReferenceId = info => SchemaName(info, names);
+        return options.AddSchemaTransformer((schema, context, _) =>
+        {
+            var type = Nullable.GetUnderlyingType(context.JsonTypeInfo.Type) ?? context.JsonTypeInfo.Type;
+            if (Primitive(type) is { } primitive)
+            {
+                (schema.Type, schema.Format) = Describe(primitive);
+            }
+
+            return Task.CompletedTask;
+        });
+    }
+
+    /// <summary>By default all nested types called Command would share one schema.</summary>
+    private static string? SchemaName(JsonTypeInfo info, ConcurrentDictionary<string, Type> names)
+    {
+        if (OpenApiOptions.CreateDefaultSchemaReferenceId(info) is not { } name)
+        {
+            return null;
+        }
+
+        for (var outer = info.Type.IsGenericType ? null : info.Type.DeclaringType; outer is not null; outer = outer.DeclaringType)
+        {
+            name = outer.Name + name;
+        }
+
+        return names.GetOrAdd(name, info.Type) == info.Type ? name : $"{info.Type.Namespace?.Replace(".", "")}{name}";
+    }
+
+    private static Type? Primitive(Type type)
+    {
+        foreach (var contract in type.GetInterfaces().Where(contract => contract.IsGenericType))
+        {
+            var definition = contract.GetGenericTypeDefinition();
+            if (definition == typeof(IId<>))
+            {
+                return typeof(Guid);
+            }
+
+            if (definition == typeof(IValue<,>))
+            {
+                return contract.GetGenericArguments()[1];
+            }
+        }
+
+        return null;
+    }
+
+    private static (JsonSchemaType Type, string? Format) Describe(Type primitive) => Type.GetTypeCode(primitive) switch
+    {
+        TypeCode.Boolean => (JsonSchemaType.Boolean, null),
+        >= TypeCode.SByte and <= TypeCode.UInt32 => (JsonSchemaType.Integer, "int32"),
+        TypeCode.Int64 or TypeCode.UInt64 => (JsonSchemaType.Integer, "int64"),
+        TypeCode.Single or TypeCode.Double or TypeCode.Decimal => (JsonSchemaType.Number, "double"),
+        _ when primitive == typeof(Guid) => (JsonSchemaType.String, "uuid"),
+        _ when primitive == typeof(DateTimeOffset) => (JsonSchemaType.String, "date-time"),
+        _ when primitive == typeof(DateOnly) => (JsonSchemaType.String, "date"),
+        _ => (JsonSchemaType.String, null),
+    };
+}
+
+internal static class FeatureDescriptions
+{
+    /// <summary>
+    /// Endpoints built from a request delegate are invisible to OpenAPI until they carry a method. This one has no
+    /// parameters; the transformer adds those of the message.
+    /// </summary>
+    public static void Describe<TMessage, TResponse>(IEndpointConventionBuilder endpoint, bool hasBody)
+        where TMessage : notnull
+    {
+        endpoint.WithMetadata(((Delegate)Shape).Method);
+        var parameters = typeof(TMessage).GetConstructors()
+            .Select(constructor => constructor.GetParameters()).OrderByDescending(all => all.Length).FirstOrDefault() ?? [];
+
+        if (hasBody && parameters.Length > 0)
+        {
+            endpoint.WithMetadata(new AcceptsMetadata(["application/json"], typeof(TMessage)));
+        }
+
+        endpoint.WithMetadata(typeof(TResponse) == typeof(Success)
+            ? new ProducesResponseTypeMetadata(StatusCodes.Status204NoContent, typeof(void))
+            : new ProducesResponseTypeMetadata(StatusCodes.Status200OK, typeof(TResponse), ["application/json"]));
+        endpoint.WithMetadata(new ProducesResponseTypeMetadata(
+            StatusCodes.Status400BadRequest, typeof(HttpValidationProblemDetails), ["application/problem+json"]));
+
+        endpoint.AddOpenApiOperationTransformer(async (operation, context, token) =>
+        {
+            var route = context.Description.RelativePath ?? "";
+            List<string> inRoute = [], optional = [];
+            operation.Parameters ??= [];
+            foreach (var parameter in parameters)
+            {
+                var name = JsonNamingPolicy.CamelCase.ConvertName(parameter.Name!);
+                var isRoute = Regex.IsMatch(route, $@"\{{\*{{0,2}}{name}\b", RegexOptions.IgnoreCase);
+                (isRoute ? inRoute : IsNullable(parameter) ? optional : []).Add(name);
+
+                if (isRoute || !hasBody)
+                {
+                    operation.Parameters.Add(new OpenApiParameter
+                    {
+                        Name = name,
+                        In = isRoute ? ParameterLocation.Path : ParameterLocation.Query,
+                        Required = isRoute || !IsNullable(parameter),
+                        Schema = await context.GetOrCreateSchemaAsync(parameter.ParameterType, null, token),
+                    });
+                }
+            }
+
+            operation.RequestBody = hasBody && parameters.Length > inRoute.Count
+                ? await Body(typeof(TMessage), inRoute, optional, context, token)
+                : null;
+            operation.Responses ??= [];
+            operation.Responses["default"] = new OpenApiResponse
+            {
+                Description = "Any other problem. Its code says which.",
+                Content = new Dictionary<string, IOpenApiMediaType>
+                {
+                    ["application/problem+json"] = new OpenApiMediaType
+                    {
+                        Schema = await context.GetOrCreateSchemaAsync(typeof(ProblemDetails), null, token),
+                    },
+                },
+            };
+        });
+    }
+
+    /// <summary>The message without what the route already says.</summary>
+    private static async Task<OpenApiRequestBody> Body(
+        Type message, List<string> inRoute, List<string> optional, OpenApiOperationTransformerContext context, CancellationToken token)
+    {
+        var schema = await context.GetOrCreateSchemaAsync(message, null, token);
+        foreach (var name in inRoute)
+        {
+            schema.Properties?.Remove(name);
+        }
+
+        schema.Required?.ExceptWith([.. inRoute, .. optional]);
+
+        return new OpenApiRequestBody
+        {
+            Required = schema.Required is { Count: > 0 },
+            Content = new Dictionary<string, IOpenApiMediaType> { ["application/json"] = new OpenApiMediaType { Schema = schema } },
+        };
+    }
+
+    private static bool IsNullable(ParameterInfo parameter) =>
+        Nullable.GetUnderlyingType(parameter.ParameterType) is not null
+        || new NullabilityInfoContext().Create(parameter).WriteState == NullabilityState.Nullable;
+
+    private static void Shape()
+    {
+    }
+}

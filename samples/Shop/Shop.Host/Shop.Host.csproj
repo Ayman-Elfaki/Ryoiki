@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <UseRyoiki>true</UseRyoiki>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Shop.Orders/Shop.Orders.csproj" />
+    <ProjectReference Include="../Shop.Billing/Shop.Billing.csproj" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

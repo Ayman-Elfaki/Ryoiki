@@ -1,0 +1,67 @@
+using System.ComponentModel;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+
+namespace Ryoiki.EntityFrameworkCore;
+
+internal sealed record DatabaseConfiguration(Action<IServiceProvider, DbContextOptionsBuilder, string> Configure);
+
+public static class RyoikiBuilderExtensions
+{
+    /// <summary>Chooses the database for every module. The callback also receives the module's schema.</summary>
+    public static RyoikiBuilder UseDatabase(this RyoikiBuilder builder, Action<DbContextOptionsBuilder, string> configure)
+    {
+        builder.Services.AddSingleton(new DatabaseConfiguration((_, options, schema) => configure(options, schema)));
+        return builder;
+    }
+
+    /// <inheritdoc cref="UseDatabase(RyoikiBuilder, Action{DbContextOptionsBuilder, string})"/>
+    public static RyoikiBuilder UseDatabase(
+        this RyoikiBuilder builder, Action<IServiceProvider, DbContextOptionsBuilder, string> configure)
+    {
+        builder.Services.AddSingleton(new DatabaseConfiguration(configure));
+        return builder;
+    }
+
+    /// <summary>Tunes the outbox and job workers.</summary>
+    public static RyoikiBuilder ConfigureWorkers(this RyoikiBuilder builder, Action<WorkerOptions> configure)
+    {
+        var options = new WorkerOptions();
+        configure(options);
+        builder.Services.Replace(ServiceDescriptor.Singleton(options));
+        return builder;
+    }
+}
+
+/// <summary>Called by generated modules.</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public static class ModuleRegistration
+{
+    public static void AddModuleDatabase<TDb>(this IServiceCollection services, string module) where TDb : ModuleDbContext
+    {
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddSingleton(new WorkerOptions());
+        services.TryAddSingleton<IEventTransport, InProcessTransport>();
+        services.AddDbContext<TDb>((provider, options) =>
+            (provider.GetService<DatabaseConfiguration>() ?? throw new InvalidOperationException(
+                "No database is configured. Call UseDatabase(...) inside AddRyoiki(...)."))
+            .Configure(provider, options, module));
+
+        services.AddKeyedScoped<IUnitOfWork>(module, (provider, _) => provider.GetRequiredService<TDb>());
+        services.AddKeyedScoped<IJobScheduler, JobScheduler<TDb>>(module);
+
+        AddPump<TDb, OutboxDispatcher<TDb>>(services);
+        AddPump<TDb, JobRunner<TDb>>(services);
+    }
+
+    private static void AddPump<TDb, TPump>(IServiceCollection services)
+        where TDb : ModuleDbContext
+        where TPump : class, IModulePump
+    {
+        services.AddSingleton<TPump>();
+        services.AddSingleton<IModulePump>(provider => provider.GetRequiredService<TPump>());
+        services.AddHostedService<PumpWorker<TDb, TPump>>();
+    }
+}

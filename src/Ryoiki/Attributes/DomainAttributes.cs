@@ -1,0 +1,57 @@
+namespace Ryoiki;
+
+/// <summary>A strongly typed identity backed by a version 7 GUID. Goes on a <c>readonly partial record struct</c>.</summary>
+[AttributeUsage(AttributeTargets.Struct)]
+public sealed class IdAttribute : Attribute;
+
+/// <summary>A validated single-value type. Goes on a <c>sealed partial record</c> without a primary constructor.</summary>
+/// <typeparam name="T">The primitive that is stored and sent over the wire.</typeparam>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class ValueAttribute<T> : Attribute
+{
+    /// <summary>Minimum text length after trimming. Text is never blank unless this is set to 0.</summary>
+    public int MinLength { get; set; } = 1;
+
+    /// <summary>Maximum text length. Also becomes the column length.</summary>
+    public int MaxLength { get; set; }
+
+    /// <summary>A regular expression the text must match.</summary>
+    public string? Pattern { get; set; }
+
+    /// <summary>Smallest allowed number.</summary>
+    public double Min { get; set; } = double.NegativeInfinity;
+
+    /// <summary>Largest allowed number.</summary>
+    public double Max { get; set; } = double.PositiveInfinity;
+}
+
+/// <summary>A child of an aggregate with its own identity. Its first property must be an <c>[Id]</c> named <c>Id</c>.</summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class EntityAttribute : Attribute;
+
+/// <summary>
+/// A consistency boundary. Goes on a <c>closed partial record</c>; each lifecycle state is a sealed record nested in it
+/// and deriving from it. Static methods returning <see cref="Decision{T}"/> are factories, instance ones are transitions.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class AggregateAttribute : Attribute;
+
+/// <summary>A long-running, event-driven process: an aggregate whose transitions are triggered by <see cref="OnAttribute"/>.</summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class WorkflowAttribute : Attribute;
+
+/// <summary>Something that happened. The name is the stable wire name and must never change once published.</summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class EventAttribute(string name) : Attribute
+{
+    public string Name { get; } = name;
+
+    public int Version { get; set; } = 1;
+}
+
+/// <summary>
+/// A named rule about one state, usable in SQL and in memory. The type declares
+/// <c>Expression&lt;Func&lt;TState, bool&gt;&gt; Criteria()</c>.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class SpecificationAttribute : Attribute;

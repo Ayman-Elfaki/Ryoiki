@@ -1,0 +1,162 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Ryoiki.Generators.Models;
+using Ryoiki.Generators.Parsing;
+using Ryoiki.Generators.Support;
+
+namespace Ryoiki.Generators.Analyzers;
+
+/// <summary>RYK007, RYK009 and RYK010: modules and handlers. Handlers are checked by the generator's own parser.</summary>
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
+{
+    private static readonly string[] ModuleContent =
+        ["AggregateAttribute", "WorkflowAttribute", "FeatureAttribute", "JobAttribute", "OnAttribute"];
+
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
+        [Rules.ModuleBoundary, Rules.ModuleShape, Rules.Handler];
+
+    public override void Initialize(AnalysisContext context)
+    {
+        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
+        context.EnableConcurrentExecution();
+        context.RegisterCompilationStartAction(start =>
+        {
+            var found = new Found();
+            start.RegisterSymbolAction(symbol => Analyze(symbol, found), SymbolKind.NamedType);
+            start.RegisterCompilationEndAction(end => Finish(end, found));
+        });
+    }
+
+    private static void Analyze(SymbolAnalysisContext context, Found found)
+    {
+        var type = (INamedTypeSymbol)context.Symbol;
+        if (type.Has("ModuleAttribute"))
+        {
+            found.Modules.Add(type);
+            HandlerParser.Behaviors(type, Report);
+        }
+
+        if (type.IsModuleDatabase())
+        {
+            found.Databases.Add(type);
+        }
+
+        if (type.IsModuleDatabase() || ModuleContent.Any(type.Has))
+        {
+            found.Content.Add(type);
+        }
+
+        var parser = new HandlerParser(type, context.Compilation, Report);
+        var handler =
+            type.Attribute("FeatureAttribute") is { } feature ? parser.Feature(feature)
+            : type.Has("OnAttribute") ? parser.Event()
+            : type.Attribute("JobAttribute") is { } job ? parser.Job(job)
+            : null;
+        if (handler is { Outcome: Outcome.Decision or Outcome.Decisions } || handler?.Arguments.Any(argument => argument.Load is not null) == true)
+        {
+            found.Stored.Add(type);
+        }
+
+        // These names identify work in the database, so two of the same would silently pass for one.
+        if (handler?.Kind == HandlerKind.Event || type.Has("WorkflowAttribute"))
+        {
+            found.Names.Add(($"event handler named {type.Name}", type));
+        }
+        else if (handler?.Kind == HandlerKind.Job)
+        {
+            found.Names.Add(($"job named {handler.JobName}", type));
+        }
+        else if (handler?.Feature?.Route is not null)
+        {
+            found.Names.Add(($"endpoint named {type.Name}", type));
+        }
+
+        if (type.Attribute("EventAttribute") is { } @event)
+        {
+            found.Names.Add(($"event named {@event.ConstructorArguments[0].Value} in version {DomainParser.Version(@event)}", type));
+        }
+
+        if (type.Has("WorkflowAttribute"))
+        {
+            found.Stored.Add(type);
+            if (type.IdType() is { } id)
+            {
+                _ = WorkflowParser.Handlers(type, id, Report).Count();
+            }
+        }
+
+        void Report(ISymbol symbol, string message) => context.ReportDiagnostic(
+            Diagnostic.Create(Rules.Handler, symbol.Locations.FirstOrDefault(), message));
+    }
+
+    private static void Finish(CompilationAnalysisContext context, Found found)
+    {
+        var modules = InOrder(found.Modules);
+        foreach (var extra in modules.Skip(1))
+        {
+            Report(Rules.ModuleShape, extra, $"This assembly already contains the module {modules[0].Name}. Give {extra.Name} its own assembly");
+        }
+
+        foreach (var extra in InOrder(found.Databases).Skip(1))
+        {
+            Report(Rules.ModuleShape, extra, "A module has one database class. Remove this one");
+        }
+
+        foreach (var same in found.Names.GroupBy(entry => entry.Name).Where(same => same.Count() > 1))
+        {
+            foreach (var extra in InOrder(same.Select(entry => entry.Type)).Skip(1))
+            {
+                Report(Rules.Handler, extra, $"This module already has another {same.Key}. Names identify work and endpoints, so they must be unique");
+            }
+        }
+
+        if (modules.Count == 0 && InOrder(found.Content).FirstOrDefault() is { } orphan)
+        {
+            Report(Rules.ModuleShape, orphan, $"{orphan.Name} needs a module. Add [Module(\"name\")] public static partial class to this assembly");
+        }
+
+        if (modules.Count > 0 && found.Databases.IsEmpty && InOrder(found.Stored).FirstOrDefault() is { } stored)
+        {
+            Report(Rules.ModuleShape, stored, $"{stored.Name} loads or saves aggregates, but {modules[0].Name} has no class deriving from ModuleDbContext");
+        }
+
+        if (modules.Count == 0 || context.Compilation.Assembly.Has("RyoikiHostAttribute"))
+        {
+            return;
+        }
+
+        foreach (var assembly in context.Compilation.SourceModule.ReferencedAssemblySymbols)
+        {
+            if (assembly.GetAttributes().Any(attribute => attribute.AttributeClass.IsRyoiki("ModuleContributionAttribute")
+                && attribute.ConstructorArguments[0].Value is INamedTypeSymbol contribution && contribution.Has("ModuleAttribute")))
+            {
+                Report(Rules.ModuleBoundary, modules[0], $"{modules[0].Name} references the module {assembly.Name}. Reference its contracts instead");
+            }
+        }
+
+        void Report(DiagnosticDescriptor rule, ISymbol symbol, string message) =>
+            context.ReportDiagnostic(Diagnostic.Create(rule, symbol.Locations.FirstOrDefault(), message));
+    }
+
+    private static List<INamedTypeSymbol> InOrder(IEnumerable<INamedTypeSymbol> types) =>
+        types.OrderBy(type => type.FullName(), StringComparer.Ordinal).ToList();
+
+    private sealed class Found
+    {
+        public ConcurrentBag<INamedTypeSymbol> Modules { get; } = [];
+
+        public ConcurrentBag<INamedTypeSymbol> Databases { get; } = [];
+
+        public ConcurrentBag<INamedTypeSymbol> Content { get; } = [];
+
+        public ConcurrentBag<INamedTypeSymbol> Stored { get; } = [];
+
+        public ConcurrentBag<(string Name, INamedTypeSymbol Type)> Names { get; } = [];
+    }
+}

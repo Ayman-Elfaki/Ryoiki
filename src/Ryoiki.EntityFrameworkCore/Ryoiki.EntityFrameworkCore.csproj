@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <Description>EF Core persistence for Ryoiki: generated rows, specifications in SQL, outbox, inbox and jobs.</Description>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- PrivateAssets=none lets the generator inside Ryoiki reach projects that only reference this package. -->
+    <ProjectReference Include="../Ryoiki/Ryoiki.csproj" PrivateAssets="none" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
+    <PackageReference Include="Cronos" />
+  </ItemGroup>
+</Project>

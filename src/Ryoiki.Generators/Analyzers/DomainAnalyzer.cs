@@ -1,0 +1,295 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Ryoiki.Generators.Emitting;
+using Ryoiki.Generators.Models;
+using Ryoiki.Generators.Parsing;
+using Ryoiki.Generators.Support;
+
+namespace Ryoiki.Generators.Analyzers;
+
+/// <summary>RYK003, RYK004, RYK005 and RYK008: the shape of aggregates, workflows and entities.</summary>
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class DomainAnalyzer : DiagnosticAnalyzer
+{
+    private static readonly string[] RoleAttributes =
+        ["EntityAttribute", "ValueAttribute`1", "IdAttribute", "EventAttribute", "SpecificationAttribute"];
+
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
+        [Rules.Shape, Rules.Mutable, Rules.Transitions, Rules.Storage];
+
+    public override void Initialize(AnalysisContext context)
+    {
+        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
+        context.EnableConcurrentExecution();
+        context.RegisterSymbolAction(Analyze, SymbolKind.NamedType);
+    }
+
+    private static void Analyze(SymbolAnalysisContext context)
+    {
+        var type = (INamedTypeSymbol)context.Symbol;
+        if (type.IsAggregate())
+        {
+            Aggregate(context, type);
+        }
+        else if (type.Has("EntityAttribute"))
+        {
+            if (type.IdType() is null || !type.IsRecord || !type.IsSealed)
+            {
+                Report(context, Rules.Shape, type, $"The entity {type.Name} must be a sealed record whose first parameter is an [Id] named Id");
+            }
+
+            Immutable(context, type);
+        }
+        else if (type.Has("EventAttribute") || type.Has("ValueAttribute`1"))
+        {
+            Immutable(context, type);
+        }
+
+        if (type.BaseType is { } parent && parent.IsAggregate() && !SymbolEqualityComparer.Default.Equals(type.ContainingType, parent))
+        {
+            Report(context, Rules.Shape, type, $"{type.Name} is a state of {parent.Name}, so it must be nested in it");
+        }
+    }
+
+    private static void Aggregate(SymbolAnalysisContext context, INamedTypeSymbol type)
+    {
+        if (!type.IsRecord || !HasModifier(type, "closed"))
+        {
+            Report(context, Rules.Shape, type, $"{type.Name} must be a closed partial record, so its states are a complete, known set");
+        }
+
+        if (type.IdType() is null)
+        {
+            Report(context, Rules.Shape, type, $"The first parameter of {type.Name} must be an [Id] named Id");
+        }
+
+        var states = type.States().ToList();
+        if (states.Count == 0)
+        {
+            Report(context, Rules.Shape, type, $"{type.Name} has no states. Nest at least one sealed record deriving from it");
+        }
+
+        foreach (var nested in type.GetTypeMembers().Where(nested => nested.IsRecord && !RoleAttributes.Any(nested.Has)))
+        {
+            if (!SymbolEqualityComparer.Default.Equals(nested.BaseType, type))
+            {
+                Report(context, Rules.Shape, nested, $"{type.Name}.{nested.Name} is nested in an aggregate, so it must derive from {type.Name}(Id)");
+            }
+            else if (!nested.IsSealed)
+            {
+                Report(context, Rules.Shape, nested, $"The state {type.Name}.{nested.Name} must be sealed");
+            }
+            else if (nested.IdType() is null || !PassesId(nested))
+            {
+                Report(context, Rules.Shape, nested, $"The state {type.Name}.{nested.Name} must take Id first and pass it on unchanged: {type.Name}(Id)");
+            }
+
+            Immutable(context, nested);
+        }
+
+        Transitions(context, type, states);
+        Storage(context, type, states);
+    }
+
+    private static void Transitions(SymbolAnalysisContext context, INamedTypeSymbol aggregate, List<INamedTypeSymbol> states)
+    {
+        var next = new Dictionary<INamedTypeSymbol, List<INamedTypeSymbol>>(SymbolEqualityComparer.Default);
+        foreach (var type in states.Prepend(aggregate))
+        {
+            next[type] = [];
+            foreach (var method in type.GetMembers().OfType<IMethodSymbol>().Where(method =>
+                method is { MethodKind: MethodKind.Ordinary, IsImplicitlyDeclared: false, DeclaredAccessibility: not Accessibility.Private }))
+            {
+                var (returned, _) = method.ReturnType.UnwrapTask();
+                if (returned?.AggregateOf() is not null)
+                {
+                    Report(context, Rules.Transitions, method, $"{type.Name}.{method.Name} returns a bare state. Return Decision<{returned.Name}> so its events are kept, or make it private");
+                }
+                else if (returned is INamedTypeSymbol { TypeArguments: [INamedTypeSymbol state] } decision && decision.IsRyoiki("Decision`1"))
+                {
+                    if (!SymbolEqualityComparer.Default.Equals(state.AggregateOf(), aggregate))
+                    {
+                        Report(context, Rules.Transitions, method, $"{type.Name}.{method.Name} decides about {state.Name}, which does not belong to {aggregate.Name}");
+                    }
+
+                    // Static methods create, wherever they are declared. A decision about the aggregate may be any state.
+                    next[method.IsStatic ? aggregate : type].AddRange(
+                        SymbolEqualityComparer.Default.Equals(state, aggregate) ? states : [state]);
+                }
+            }
+        }
+
+        var reached = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        var pending = new Stack<INamedTypeSymbol>([aggregate]);
+        while (pending.Count > 0)
+        {
+            foreach (var state in next.TryGetValue(pending.Pop(), out var targets) ? targets : [])
+            {
+                if (reached.Add(state))
+                {
+                    pending.Push(state);
+                }
+            }
+        }
+
+        if (reached.Count == 0 && states.Count > 0)
+        {
+            Report(context, Rules.Transitions, aggregate, $"{aggregate.Name} cannot be created. Add a static method returning a Decision about its first state");
+            return;
+        }
+
+        foreach (var state in states.Where(state => !reached.Contains(state)))
+        {
+            Report(context, Rules.Transitions, state, $"Nothing leads to {aggregate.Name}.{state.Name}. Add a transition or remove the state");
+        }
+    }
+
+    private static void Storage(SymbolAnalysisContext context, INamedTypeSymbol aggregate, List<INamedTypeSymbol> states)
+    {
+        var columns = new Dictionary<string, PropertyModel>();
+        foreach (var parameter in states.SelectMany(state => state.PrimaryParameters()).Where(parameter => parameter.Name != "Id"))
+        {
+            if (parameter.Type is INamedTypeSymbol { TypeArguments: [INamedTypeSymbol item] } && item.Has("EntityAttribute") && item.IdType() is null)
+            {
+                continue; // RYK003 already reports the entity.
+            }
+
+            var property = DomainParser.Property(parameter);
+            if (columns.TryGetValue(property.Name, out var column) && column.Storage != property.Storage)
+            {
+                Report(context, Rules.Storage, parameter, $"{parameter.ContainingType.Name}.{property.Name} has a different type than the same property in another state of {aggregate.Name}. Use one type, or another name");
+            }
+
+            columns[property.Name] = property;
+            Stored(context, parameter, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+        }
+    }
+
+    private static void Stored(SymbolAnalysisContext context, IParameterSymbol parameter, HashSet<ITypeSymbol> visited)
+    {
+        var (type, _) = parameter.Type.Unwrap();
+        if (PersistenceEmitter.Reserved.Contains(parameter.Name))
+        {
+            Report(context, Rules.Storage, parameter, $"{parameter.ContainingType.Name}.{parameter.Name} collides with a column every row has. Choose another name");
+        }
+        else if (type.AggregateOf() is { } other)
+        {
+            Report(context, Rules.Storage, parameter, $"{parameter.ContainingType.Name}.{parameter.Name} holds another aggregate. Refer to {other.Name} by its ID");
+        }
+        else if (type.Has("EntityAttribute"))
+        {
+            Report(context, Rules.Storage, parameter, $"{parameter.ContainingType.Name}.{parameter.Name} is a single entity. Keep entities in an EntityList or NonEmpty, or make {type.Name} a plain record");
+        }
+        else if (type is INamedTypeSymbol { TypeArguments: [INamedTypeSymbol item] } list && item.Has("EntityAttribute"))
+        {
+            if (!list.IsRyoiki("EntityList`1") && !list.IsRyoiki("NonEmpty`1"))
+            {
+                Report(context, Rules.Storage, parameter, $"{parameter.ContainingType.Name}.{parameter.Name} must be an EntityList<{item.Name}> or NonEmpty<{item.Name}>");
+            }
+            else if (!visited.Add(item))
+            {
+                Report(context, Rules.Storage, parameter, $"{item.Name} contains itself, which cannot be stored");
+            }
+            else
+            {
+                foreach (var child in item.PrimaryParameters().Where(child => child.Name != "Id"))
+                {
+                    Stored(context, child, visited);
+                }
+
+                visited.Remove(item);
+            }
+        }
+    }
+
+    private static void Immutable(SymbolAnalysisContext context, INamedTypeSymbol type) =>
+        Immutable(type, type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default),
+            (symbol, message) => Report(context, Rules.Mutable, symbol, message));
+
+    private static void Immutable(INamedTypeSymbol type, ISymbol origin, HashSet<ITypeSymbol> visited, Action<ISymbol, string> report)
+    {
+        if (!visited.Add(type))
+        {
+            return;
+        }
+
+        foreach (var member in type.GetMembers().Where(member => member is { IsStatic: false, IsImplicitlyDeclared: false }))
+        {
+            var place = SymbolEqualityComparer.Default.Equals(type, origin) ? member : origin;
+            if (member is IFieldSymbol { IsReadOnly: false, IsConst: false, AssociatedSymbol: null })
+            {
+                report(place, $"{type.Name}.{member.Name} is a mutable field");
+            }
+
+            if (member is not IPropertySymbol property)
+            {
+                continue;
+            }
+
+            if (property.SetMethod is { IsInitOnly: false })
+            {
+                report(place, $"{type.Name}.{property.Name} has a setter. Use init, or a transition that returns a new instance");
+            }
+
+            var (propertyType, _) = property.Type.Unwrap();
+            if (IsMutableCollection(propertyType))
+            {
+                report(place, $"{type.Name}.{property.Name} is a mutable {propertyType.Name}. Use EntityList, NonEmpty or an immutable collection");
+            }
+            else
+            {
+                Contents(propertyType, place, visited, report);
+            }
+        }
+    }
+
+    /// <summary>Looks into records of this project, and into what generic types such as collections hold.</summary>
+    private static void Contents(ITypeSymbol type, ISymbol place, HashSet<ITypeSymbol> visited, Action<ISymbol, string> report)
+    {
+        if (type is not INamedTypeSymbol named)
+        {
+            return;
+        }
+
+        if (named.IsRecord && named.DeclaringSyntaxReferences.Any())
+        {
+            Immutable(named, place, visited, report);
+        }
+
+        foreach (var argument in named.TypeArguments)
+        {
+            if (IsMutableCollection(argument))
+            {
+                report(place, $"{type.Name} holds a mutable {argument.Name}. Use an immutable collection");
+            }
+            else
+            {
+                Contents(argument, place, visited, report);
+            }
+        }
+    }
+
+    private static bool IsMutableCollection(ITypeSymbol type) =>
+        type is IArrayTypeSymbol
+        || (type.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic"
+            && !type.Name.StartsWith("IReadOnly", StringComparison.Ordinal) && type.Name is not ("IEnumerable" or "KeyValuePair"))
+        || type.ContainingNamespace?.ToDisplayString() is "System.Collections.Concurrent" or "System.Collections.ObjectModel";
+
+    private static bool PassesId(INamedTypeSymbol state) => state.DeclaringSyntaxReferences
+        .Select(reference => reference.GetSyntax()).OfType<RecordDeclarationSyntax>()
+        .SelectMany(record => record.BaseList?.Types ?? default)
+        .OfType<PrimaryConstructorBaseTypeSyntax>()
+        .Any(parent => parent.ArgumentList.Arguments is [{ Expression: IdentifierNameSyntax { Identifier.ValueText: "Id" } }, ..]);
+
+    private static bool HasModifier(INamedTypeSymbol type, string modifier) => type.DeclaringSyntaxReferences
+        .Select(reference => reference.GetSyntax()).OfType<TypeDeclarationSyntax>()
+        .Any(declaration => declaration.Modifiers.Any(token => token.ValueText == modifier));
+
+    private static void Report(SymbolAnalysisContext context, DiagnosticDescriptor rule, ISymbol symbol, string message) =>
+        context.ReportDiagnostic(Diagnostic.Create(rule, symbol.Locations.FirstOrDefault(), message));
+}

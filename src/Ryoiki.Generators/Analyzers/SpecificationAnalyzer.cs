@@ -1,0 +1,102 @@
+using System.Collections.Immutable;
+using System.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
+using Ryoiki.Generators.Parsing;
+using Ryoiki.Generators.Support;
+
+namespace Ryoiki.Generators.Analyzers;
+
+/// <summary>RYK011: finds the parts of a specification that have no SQL equivalent, before the query fails at run time.</summary>
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class SpecificationAnalyzer : DiagnosticAnalyzer
+{
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = [Rules.Translation];
+
+    public override void Initialize(AnalysisContext context)
+    {
+        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.None);
+        context.EnableConcurrentExecution();
+        context.RegisterSymbolAction(Shape, SymbolKind.NamedType);
+        context.RegisterOperationAction(Lambda, OperationKind.AnonymousFunction);
+    }
+
+    private static void Shape(SymbolAnalysisContext context)
+    {
+        var type = (INamedTypeSymbol)context.Symbol;
+        if (type.Has("SpecificationAttribute") && DomainParser.Target(type)?.AggregateOf() is null)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(
+                Rules.Translation, type.Locations.FirstOrDefault(),
+                $"{type.Name} must declare Expression<Func<TState, bool>> Criteria() about an aggregate or one of its states"));
+        }
+    }
+
+    private static void Lambda(OperationAnalysisContext context)
+    {
+        if (context.ContainingSymbol is not IMethodSymbol { Name: "Criteria", ContainingType: { } specification }
+            || !specification.Has("SpecificationAttribute"))
+        {
+            return;
+        }
+
+        // Every lambda is visited on its own, so nested ones are skipped here.
+        foreach (var operation in ((IAnonymousFunctionOperation)context.Operation).Body.Descendants())
+        {
+            if (Owner(operation) == context.Operation && Problem(operation) is { } problem)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.Translation, operation.Syntax.GetLocation(), problem));
+            }
+        }
+    }
+
+    /// <summary>Only what depends on the candidate must become SQL. Everything else is evaluated first and sent as a value.</summary>
+    private static string? Problem(IOperation operation) => !DependsOnCandidate(operation) ? null : operation switch
+    {
+        IPropertyReferenceOperation { Instance.Type: { } owner } reference => IsColumn(owner, reference.Property)
+            ? null
+            : reference.Property.Name == "Value" && (owner.Has("ValueAttribute`1") || owner.Has("IdAttribute"))
+                ? $"Compare the {owner.Name} itself instead of its Value"
+                : $"{owner.Name}.{reference.Property.Name} is not stored, so it cannot be used in a query",
+        IInvocationOperation call => IsTranslatable(call)
+            ? null
+            : $"{call.TargetMethod.Name} has no SQL equivalent here. Use comparisons, boolean logic, and Any, All or Count over child entities",
+        IFieldReferenceOperation field => $"{field.Field.Name} is not stored, so it cannot be used in a query",
+        IObjectCreationOperation or IDynamicInvocationOperation or IArrayElementReferenceOperation or IAwaitOperation =>
+            "This cannot be expressed in SQL",
+        _ => null,
+    };
+
+    private static bool IsColumn(ITypeSymbol owner, IPropertySymbol property) =>
+        (owner is INamedTypeSymbol named && (owner.AggregateOf() is not null || owner.Has("EntityAttribute"))
+            && named.PrimaryParameters().Any(parameter => parameter.Name == property.Name))
+        || (property.Name == "Count" && (owner.IsRyoiki("EntityList`1") || owner.IsRyoiki("NonEmpty`1")))
+        || (owner.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T && property.Name is "Value" or "HasValue")
+        || (owner.SpecialType == SpecialType.System_String && property.Name == "Length");
+
+    private static bool IsTranslatable(IInvocationOperation call) =>
+        call.TargetMethod switch
+        {
+            { Name: "Any" or "All" or "Count", ContainingType: { Name: "Enumerable" } } => true,
+            { Name: "Contains" or "StartsWith" or "EndsWith", ContainingType.SpecialType: SpecialType.System_String, Parameters.Length: 1 } => true,
+            { Name: "IsSatisfiedBy" } => call.Instance is { Type: { } type } instance && type.Has("SpecificationAttribute")
+                && !DependsOnCandidate(instance),
+            _ => false,
+        };
+
+    private static bool DependsOnCandidate(IOperation operation) =>
+        operation.DescendantsAndSelf().Any(node =>
+            node is IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.LambdaMethod } });
+
+    private static IOperation? Owner(IOperation operation)
+    {
+        var current = operation.Parent;
+        while (current is not null and not IAnonymousFunctionOperation)
+        {
+            current = current.Parent;
+        }
+
+        return current;
+    }
+}

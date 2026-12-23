@@ -1,0 +1,379 @@
+using System.Collections.Generic;
+using System.Linq;
+using Ryoiki.Generators.Models;
+using Ryoiki.Generators.Support;
+
+namespace Ryoiki.Generators.Emitting;
+
+/// <summary>Emits the plumbing around <c>Handle</c>: load, authorize, call, stage, commit.</summary>
+internal static class HandlerEmitter
+{
+    private const string Di = "global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions";
+    private const string KeyedDi = "global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions";
+    private const string Success = "global::Ryoiki.Success";
+    private const string Delivery = "global::Ryoiki.Delivery";
+    private const string TaskOf = "global::System.Threading.Tasks.Task";
+    private const string Token = "global::System.Threading.CancellationToken cancellationToken";
+
+    public static string Emit(HandlerModel model, ModuleContext module) => model.Kind switch
+    {
+        HandlerKind.Feature => Feature(model, model.Feature!, module),
+        HandlerKind.Event => Event(model, module),
+        _ => Job(model, module),
+    };
+
+    private static string Feature(HandlerModel model, FeatureModel feature, ModuleContext module)
+    {
+        var message = model.Message ?? Success;
+        var access = feature.IsPublic ? "public" : "internal";
+        var commits = module.Database is not null && feature.Verb != "GET" && !message.EndsWith(".Query");
+        var code = new CodeWriter();
+        using (code.Type(model.Type))
+        {
+            code.Line("/// <summary>Runs the feature with its whole pipeline. Inject it to call the feature from code.</summary>");
+            using (code.Block($"{access} sealed class Handler(global::System.IServiceProvider services)"))
+            {
+                code.Line("private readonly global::System.IServiceProvider services = services;").Line();
+                var parameter = model.Message is null ? $"{Success} message = default" : $"{message} message";
+                using (code.Block($"public async {TaskOf}<global::Ryoiki.Result<{feature.Response}>> Handle({parameter}, {Token} = default)"))
+                {
+                    code.Line($"global::Ryoiki.Next<{feature.Response}> run = () => Execute(message, cancellationToken);");
+                    var behaviors = module.Behaviors.Concat(feature.Behaviors).ToList();
+                    for (var i = behaviors.Count - 1; i >= 0; i--)
+                    {
+                        code.Line($"var next{i} = run;");
+                        code.Line($"run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<{behaviors[i]}<{message}, {feature.Response}>>(services).Handle(message, next{i}, cancellationToken);");
+                    }
+
+                    code.Line("var result = await global::Ryoiki.FeatureRuntime.Run(run);");
+                    if (commits)
+                    {
+                        using (code.Block("if (!result.Succeeded)"))
+                        {
+                            code.Line($"{UnitOfWork(module)}.Discard();");
+                        }
+                    }
+
+                    code.Line("return result;");
+                }
+
+                code.Line();
+                using (code.Block($"private async {TaskOf}<global::Ryoiki.Result<{feature.Response}>> Execute({message} message, {Token})"))
+                {
+                    if (feature.HasValidate)
+                    {
+                        code.Line($"global::System.Collections.Generic.List<global::Ryoiki.Violation> violations = [.. {model.Type.FullName}.Validate(message)];");
+                        using (code.Block("if (violations.Count > 0)"))
+                        {
+                            code.Line("return new global::Ryoiki.Error.Validation(violations);");
+                        }
+
+                        code.Line();
+                    }
+
+                    Policies(code, feature.Policies.Where(policy => policy.Scope != PolicyScope.State));
+                    Body(code, model, module, error => error, feature.Policies.Where(policy => policy.Scope == PolicyScope.State));
+
+                    if (commits)
+                    {
+                        code.Line($"var committed = await {UnitOfWork(module)}.Commit(cancellationToken);");
+                        ReturnIfFailed(code, "committed", "conflict", error => error);
+                    }
+
+                    code.Line(model.Outcome switch
+                    {
+                        Outcome.Decision when feature.HasRespond => $"return {model.Type.FullName}.Respond(state!);",
+                        Outcome.Value or Outcome.ResultOfValue => "return outcome;",
+                        _ => $"return default({Success});",
+                    });
+                }
+            }
+
+            if (feature.Route is not null && module.HasAspNetCore)
+            {
+                Endpoint(code, model, feature, module, message);
+            }
+        }
+
+        return code.ToString();
+    }
+
+    private static string Event(HandlerModel model, ModuleContext module)
+    {
+        var code = new CodeWriter();
+        using (code.Type(model.Type))
+        {
+            using (code.Block($"internal static {TaskOf}<{Delivery}> Deliver(global::System.IServiceProvider services, global::Ryoiki.EventEnvelope envelope, string handler, {Token})"))
+            {
+                code.Line($"var message = envelope.Read<{model.Message}>();");
+                code.Line(Once(module, "Execute(services, message, cancellationToken)"));
+            }
+
+            code.Line();
+            using (code.Block($"private static async {TaskOf}<{Delivery}> Execute(global::System.IServiceProvider services, {model.Message} message, {Token})"))
+            {
+                Body(code, model, module, error => $"{Delivery}.From({error})", []);
+                code.Line($"return new {Delivery}.Done();");
+            }
+        }
+
+        return code.ToString();
+    }
+
+    private static string Job(HandlerModel model, ModuleContext module)
+    {
+        var code = new CodeWriter();
+        using (code.Type(model.Type))
+        {
+            if (model.Message is not null)
+            {
+                code.Line("/// <summary>Queues this job in the current unit of work. It runs once the change is committed and the time has come.</summary>");
+                using (code.Block($"{(model.ArgsArePublic ? "public" : "internal")} static void Enqueue(global::Ryoiki.IJobScheduler scheduler, {model.Message} args, global::System.DateTimeOffset due)"))
+                {
+                    code.Line($"scheduler.Enqueue({model.JobName.Literal()}, args, due);");
+                }
+
+                code.Line();
+            }
+
+            using (code.Block($"internal static async {TaskOf}<{Delivery}> Run(global::System.IServiceProvider services, string? args, {Token})"))
+            {
+                if (model.Message is not null)
+                {
+                    code.Line($"var message = global::System.Text.Json.JsonSerializer.Deserialize<{model.Message}>(args ?? \"null\")");
+                    code.Line($"    ?? throw new global::System.Text.Json.JsonException(\"The job {model.JobName} was queued without arguments.\");");
+                }
+
+                Body(code, model, module, error => $"{Delivery}.From({error})", []);
+                code.Line(module.Database is null
+                    ? $"return new {Delivery}.Done();"
+                    : $"return {Delivery}.From(await {UnitOfWork(module)}.Commit(cancellationToken));");
+            }
+        }
+
+        return code.ToString();
+    }
+
+    public static string Workflow(AggregateModel model, ModuleContext module)
+    {
+        var (workflow, id) = (model.Type.FullName, model.IdType);
+        var store = $"{Resolve($"global::Ryoiki.IWorkflowStore<{workflow}, {id}>")}";
+        var code = new CodeWriter();
+        using (code.Type(model.Type))
+        using (code.Block("internal static class Runtime"))
+        {
+            var first = true;
+            foreach (var group in EventGroups(model))
+            {
+                Separate();
+                var start = group.FirstOrDefault(handler => handler.State is null);
+                var advances = group.Where(handler => handler.State is not null).ToList();
+                using (code.Block($"internal static {TaskOf}<{Delivery}> {EventMethod(group.Key.Event)}(global::System.IServiceProvider services, global::Ryoiki.EventEnvelope envelope, string handler, {Token})"))
+                {
+                    code.Line($"var message = envelope.Read<{group.Key.Event}>();");
+                    code.Line($"global::System.Func<{workflow}, global::Ryoiki.Decision<{workflow}>?> advance = current => current switch");
+                    code.Line("{");
+                    foreach (var handler in advances)
+                    {
+                        code.Line($"    {handler.StateType} state => state.{handler.Method}(message).As<{workflow}>(),");
+                    }
+
+                    if (advances.Count < model.States.Count)
+                    {
+                        code.Line("    _ => null,");
+                    }
+
+                    code.Line("};");
+                    var begin = start is null ? "null" : $"() => {workflow}.{start.Method}(message).As<{workflow}>()";
+                    code.Line(Once(module,
+                        $"global::Ryoiki.WorkflowRuntime.Deliver<{workflow}, {id}>({store}, message.{group.First().Key}, {group.Key.EventName.Literal()}, {begin}, advance, cancellationToken)"));
+                }
+            }
+
+            foreach (var handler in model.Handlers.Where(handler => handler.AfterTicks > 0))
+            {
+                Separate();
+                using (code.Block($"internal static async {TaskOf}<{Delivery}> {TimeoutMethod(handler)}(global::System.IServiceProvider services, string? args, {Token})"))
+                {
+                    code.Line("var timeout = global::System.Text.Json.JsonSerializer.Deserialize<global::Ryoiki.TimeoutArgs>(args ?? \"null\")!;");
+                    code.Line($"var delivery = await global::Ryoiki.WorkflowRuntime.Expire<{workflow}, {id}, {handler.StateType}>({store}, timeout, static state => state.{handler.Method}().As<{workflow}>(), cancellationToken);");
+                    code.Line($"return delivery is {Delivery}.Done ? {Delivery}.From(await {UnitOfWork(module)}.Commit(cancellationToken)) : delivery;");
+                }
+            }
+
+            void Separate()
+            {
+                if (!first)
+                {
+                    code.Line();
+                }
+
+                first = false;
+            }
+        }
+
+        return code.ToString();
+    }
+
+    public static IEnumerable<IGrouping<(string Event, string EventName, int EventVersion), WorkflowHandler>> EventGroups(AggregateModel model) =>
+        model.Handlers.Where(handler => handler.Event is not null)
+            .GroupBy(handler => (handler.Event!, handler.EventName, handler.EventVersion));
+
+    public static string EventMethod(string @event) => "On" + @event.Substring(@event.LastIndexOf('.') + 1);
+
+    public static string TimeoutMethod(WorkflowHandler handler) => $"{handler.State}{handler.Method}";
+
+    private static void Endpoint(CodeWriter code, HandlerModel model, FeatureModel feature, ModuleContext module, string message)
+    {
+        code.Line();
+        using (code.Block("internal static void MapEndpoint(global::Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints)"))
+        {
+            code.Line($"global::Ryoiki.AspNetCore.FeatureEndpoints.Map<{message}, {feature.Response}>(");
+            code.Line($"    endpoints, {feature.Verb.Literal()}, {feature.Route.Literal()}, {module.Name.Literal()}, {model.Type.Name.Literal()}, ReadRequest,");
+            code.Line($"    static (services, message, cancellationToken) => {Resolve("Handler")}.Handle(message, cancellationToken));");
+        }
+
+        code.Line();
+        using (code.Block($"private static bool ReadRequest(global::Ryoiki.AspNetCore.RequestReader reader, out {message} message)"))
+        {
+            for (var i = 0; i < feature.Wire.Count; i++)
+            {
+                code.Line($"var value{i} = {Read(feature.Wire[i])};");
+            }
+
+            var values = string.Join(", ", feature.Wire.Select((_, i) => $"value{i}"));
+            code.Line(model.Message is null ? "message = default;" : $"message = reader.IsValid ? new {message}({values}) : null!;");
+            code.Line("return reader.IsValid;");
+        }
+    }
+
+    private static string Read(WireModel wire)
+    {
+        var method = !wire.Nullable ? "Required" : wire.IsStruct ? "OptionalStruct" : "Optional";
+        return $"reader.{method}<{ReadType(wire)}>({CamelCase(wire.Name).Literal()}, {Reader(wire)})";
+    }
+
+    private static string ReadType(WireModel wire) => wire.Kind == WireKind.List
+        ? $"global::System.Collections.Generic.IReadOnlyList<{wire.Children[0].Type}>"
+        : wire.Type;
+
+    private static string Reader(WireModel wire)
+    {
+        const string Readers = "global::Ryoiki.AspNetCore.WireReaders";
+        return wire.Kind switch
+        {
+            WireKind.Id => $"{Readers}.Id<{wire.Type}>",
+            WireKind.Value => $"{Readers}.Value<{wire.Type}, {wire.Primitive}>",
+            WireKind.Scalar => $"{Readers}.Scalar<{wire.Type}>",
+            WireKind.List => $"{Readers}.List<{ReadType(wire.Children[0])}>({Reader(wire.Children[0])})",
+            WireKind.NonEmpty => $"{Readers}.NonEmpty<{ReadType(wire.Children[0])}>({Reader(wire.Children[0])})",
+            WireKind.Object => Object(),
+            _ => $"{Readers}.Json<{wire.Type}>",
+        };
+
+        string Object()
+        {
+            var values = string.Concat(wire.Children.Select((child, i) => $"var value{i} = {Read(child)}; "));
+            var arguments = string.Join(", ", wire.Children.Select((_, i) => $"value{i}"));
+            return $"{Readers}.Object<{wire.Type}>(static reader => {{ {values}return reader.IsValid ? new {wire.Type}({arguments}) : null; }})";
+        }
+    }
+
+    private static void Body(
+        CodeWriter code, HandlerModel model, ModuleContext module, System.Func<string, string> fail, IEnumerable<PolicyModel> policies)
+    {
+        foreach (var argument in model.Arguments.Where(argument => argument.Load is not null))
+        {
+            Load(code, argument, argument.Load!, module, fail);
+        }
+
+        Policies(code, policies);
+
+        var call = $"{(model.IsAsync ? "await " : "")}{model.Type.FullName}.Handle({string.Join(", ", model.Arguments.Select(argument => Value(argument, module)))})";
+        code.Line(model.Outcome == Outcome.Nothing ? $"{call};" : $"var outcome = {call};");
+
+        var store = $"{Resolve($"global::Ryoiki.IAggregateStore<{model.Aggregate}, {model.AggregateId}>")}";
+        switch (model.Outcome)
+        {
+            case Outcome.Result:
+            case Outcome.ResultOfValue:
+                ReturnIfFailed(code, "outcome", "error", fail);
+                break;
+            case Outcome.Decision:
+                code.Line($"var staged = {store}.{(model.Updates ? "Update" : "Add")}(outcome);");
+                ReturnIfFailed(code, "staged", "error", fail);
+                code.Line($"staged.TryGetValue(out {model.State}? state);");
+                break;
+            case Outcome.Decisions:
+                code.Line("await global::Ryoiki.FeatureRuntime.CommitEach(");
+                code.Line($"    {store}, {UnitOfWork(module)}, outcome, {(model.Updates ? "true" : "false")},");
+                code.Line($"    {Resolve("global::Microsoft.Extensions.Logging.ILoggerFactory")}, cancellationToken);");
+                break;
+        }
+    }
+
+    private static void Load(
+        CodeWriter code, ArgumentModel argument, LoadModel load, ModuleContext module, System.Func<string, string> fail)
+    {
+        var store = $"{Resolve($"global::Ryoiki.IAggregateStore<{load.Aggregate}, {load.IdType}>")}";
+        var by = load.Expression
+            ?? $"{load.Builder}({string.Join(", ", load.BuilderArguments.Select(value => Value(value, module)))})";
+        if (load.IsList)
+        {
+            code.Line($"var loaded_{argument.Name} = await {store}.List<{load.State}>({by}, {load.Max}, cancellationToken);").Line();
+            return;
+        }
+
+        code.Line($"var found_{argument.Name} = await {store}.{(load.ById ? "Load" : "Find")}<{load.State}>({by}, cancellationToken);");
+        ReturnIfFailed(code, $"found_{argument.Name}", $"missing_{argument.Name}", fail);
+        code.Line($"found_{argument.Name}.TryGetValue(out {load.State}? loaded_{argument.Name});").Line();
+    }
+
+    private static void Policies(CodeWriter code, IEnumerable<PolicyModel> policies)
+    {
+        foreach (var policy in policies)
+        {
+            var arguments = policy.Scope switch
+            {
+                PolicyScope.User => "",
+                PolicyScope.Message => "message, ",
+                _ => $"message, loaded_{policy.Argument}!, ",
+            };
+            using (code.Block($"if (!await {Resolve(policy.Type)}.Allows({Resolve("global::Ryoiki.ICurrentUser")}, {arguments}cancellationToken))"))
+            {
+                code.Line("return new global::Ryoiki.Error.Forbidden();");
+            }
+
+            code.Line();
+        }
+    }
+
+    private static void ReturnIfFailed(CodeWriter code, string result, string error, System.Func<string, string> fail)
+    {
+        using (code.Block($"if ({result}.TryGetValue(out global::Ryoiki.Error? {error}))"))
+        {
+            code.Line($"return {fail(error)};");
+        }
+    }
+
+    private static string Value(ArgumentModel argument, ModuleContext module) => argument.Kind switch
+    {
+        ArgumentKind.Message => "message",
+        ArgumentKind.Token => "cancellationToken",
+        ArgumentKind.Loaded => $"loaded_{argument.Name}{(argument.Load!.IsList ? "" : "!")}",
+        ArgumentKind.JobScheduler => $"{KeyedDi}.GetRequiredKeyedService<global::Ryoiki.IJobScheduler>(services, {module.Name.Literal()})",
+        ArgumentKind.UnitOfWork => UnitOfWork(module),
+        _ => Resolve(argument.Type),
+    };
+
+    private static string Once(ModuleContext module, string run) => module.Database is null
+        ? $"return {run};"
+        : $"return global::Ryoiki.EntityFrameworkCore.Inbox.Once({Resolve(module.Database.FullName)}, envelope, handler, {Resolve("global::System.TimeProvider")}, () => {run}, cancellationToken);";
+
+    private static string UnitOfWork(ModuleContext module) =>
+        $"{KeyedDi}.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, {module.Name.Literal()})";
+
+    private static string Resolve(string type) => $"{Di}.GetRequiredService<{type}>(services)";
+
+    private static string CamelCase(string name) => name.Length == 0 ? name : char.ToLowerInvariant(name[0]) + name.Substring(1);
+}

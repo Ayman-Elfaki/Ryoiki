@@ -1,0 +1,145 @@
+# Concepts
+
+## Results and decisions
+
+`Result<T>` is either a `T` or an `Error`. `Error` is a closed set (`Validation`, `NotFound`, `Conflict`, `Forbidden`,
+`Unexpected`) plus `DomainError`, which carries your own code and message.
+
+`Decision<T>` is what aggregates return: a new state with the events it raised, or an error. `Then` chains transitions and
+keeps all their events:
+
+```csharp
+draft.Add(line).Then(next => next.Place(now))
+```
+
+## IDs and values
+
+An `[Id]` is a struct around a version 7 GUID. `OrderId.New()` creates one. Reading the value of a `default` ID throws, and
+analyzers, JSON and endpoints all refuse empty ones.
+
+A `[Value<T>]` can only be obtained from `Parse`, which returns a `Result`. Two hooks refine it:
+
+```csharp
+[Value<string>(MaxLength = 32, Pattern = "^[A-Z0-9-]+$")]
+public sealed partial record Sku
+{
+    static partial void Normalize(ref string value) => value = value.ToUpperInvariant();
+}
+```
+
+`Check(T value, ref string? problem)` adds a rule. Stored values are read without validation, so making a rule stricter
+never locks you out of existing rows.
+
+## Aggregates
+
+Each lifecycle state is its own type with exactly the data and transitions it has. All of them are immutable, and only the
+aggregate can create them.
+
+Equality compares identity within one state type. A `Draft` and a `Placed` with the same ID are not equal; use
+`SameIdentityAs` for that, and `ShouldHaveSameContentAs` from `Ryoiki.Testing` to compare content in tests.
+
+## Persistence
+
+The generator writes a mutable row class per aggregate, internal to the module, and the mapping in both directions. Saving
+copies the new state onto the row that was loaded, so EF Core updates only columns that changed.
+
+- `State` holds the name of the current state. Renaming a state type needs a data migration.
+- Columns a state does not have are set to null when the aggregate enters it. Data you still need must be part of the new state.
+- `Version` changes on every save, also when only a child changed. The loser of a race gets a `Conflict`.
+- Entities live in child tables. Other immutable records are stored as JSON.
+- `OrdersDb.Reads` exposes the rows, untracked, for queries.
+- Override `OnRowsConfigured` in your database class to add indexes and the like.
+
+## Specifications and `[Load]`
+
+A specification is written once, about a domain state. It becomes a SQL `WHERE` clause when loading and a compiled check in
+`IsSatisfiedBy`. Combine them with `&`, `|` and `!`.
+
+| Parameter | Loads | If there is none |
+|---|---|---|
+| `[Load] Order.Draft order` | By the ID in the message | 404, or 409 if it is in another state |
+| `[Load<DraftOwnedBy>] Order.Draft order` | The one match | 404 |
+| `[Load<StaleDraft>(Max = 100)] IReadOnlyList<Order.Draft> drafts` | Up to `Max`, ordered by ID | An empty list |
+
+A specification's parameters are filled from message properties of the same name and type. If the feature has a static
+method that returns the specification, that is used instead, and it can ask for services.
+
+> A specification filled from the message only knows what the caller sent. To check **who** is asking, write the method and
+> use `ICurrentUser`, or add a policy.
+
+## Features
+
+`Handle` takes the message, loaded aggregates, services and a `CancellationToken`, in any order. It returns a `Decision`, a
+`Result`, a plain value, or nothing. Any of them may be a `Task`.
+
+1. The request is read into the message, collecting every problem into one 400 response.
+2. `Validate(message)`, if present, returns more `Violation`s for rules across fields.
+3. Policies about the user or the message run, then aggregates load, then policies about a loaded state run.
+4. `Handle` runs. A returned decision is saved: updated if the aggregate was loaded, otherwise added.
+5. Everything commits once.
+6. `Respond(state)`, if present, creates the response. Without one the endpoint answers 204.
+
+Every feature also gets an injectable `Handler` class, to call it from code with the same pipeline.
+
+| Error | Status |
+|---|---|
+| `Validation` | 400 |
+| `Forbidden` | 403 |
+| `NotFound` | 404 |
+| `Conflict` | 409 |
+| `DomainError` | 422 |
+| `Unexpected` | 500, with details only in the log |
+
+An anonymous caller also gets 403, not 401. Add ASP.NET Core's own authorization in front if you need a login challenge.
+
+A feature or job may return a list of decisions. Each is saved on its own, and one that is rejected or conflicts is logged
+and skipped, not retried. That suits recurring jobs, whose next run finds what is left. An event handler can only decide
+about one aggregate.
+
+## Modules
+
+A module may reference another module's contracts assembly, never the module. Contracts hold events, the IDs and values they
+use, and interfaces for direct questions, such as `IOrderLookup` in the sample.
+
+## Events
+
+Events are saved with the state that raised them and delivered afterwards, **at least once**. Each handler records what it
+has processed in the same transaction as its changes:
+
+- What a handler writes to its module's database happens once.
+- What it does elsewhere, such as sending an email, can happen twice. Make it idempotent, or queue a job for it.
+
+A failed event is retried with growing delays and is kept as dead after 8 attempts, with the reason in the `failure` column.
+Clear `dead_at` and `attempts` to try again. Successful rows are kept as well; delete old ones when it suits you.
+
+The class name of a handler is its identity. Renaming it while events are in flight can run it twice.
+
+## Jobs
+
+`Cron` (five fields, UTC) and `Every` make a job recurring. Each occurrence is queued once across all hosts. The next
+occurrence is always queued ahead, so if every host is down that one runs late; later ones are skipped. A job without either is queued through its generated `Enqueue` method and runs
+only if the surrounding change commits.
+
+Like events, jobs run **at least once**: a worker that dies between a job's commit and reporting it leaves the job to be run
+again. Make jobs idempotent. The usual pattern of loading what still needs work does that by itself.
+
+A job must finish within its lease (`WorkerOptions.LeaseDuration`, one minute by default). After that another worker may
+start it again.
+
+## Workflows
+
+A workflow is an aggregate whose transitions are triggered by `[On]`:
+
+- On a static method, the event starts an instance.
+- On a state's method, the event moves it on. The instance is found by the event property of the workflow's ID type; set
+  `Key` if there are several.
+- `[On(After = "3.00:00:00")]` runs that long after entering the state, unless it has moved on by then.
+
+An event that arrives before its workflow exists is retried. One that the current state does not handle is kept as dead.
+A workflow only changes itself. It affects others by raising events.
+
+## What is not covered
+
+Analyzers can be suppressed, and reflection or a hand-written `JsonSerializer.Deserialize<Order.Draft>` goes around every
+rule. Ryoiki prevents mistakes, not sabotage. It has no support for event sourcing, multi-tenancy, message brokers or
+Native AOT.

@@ -1,0 +1,335 @@
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
+using Ryoiki.Generators.Models;
+using Ryoiki.Generators.Support;
+
+namespace Ryoiki.Generators.Emitting;
+
+/// <summary>Emits the row classes, their EF Core configuration and the mapping to and from the domain.</summary>
+internal static class PersistenceEmitter
+{
+    private const string Ef = "global::Ryoiki.EntityFrameworkCore";
+
+    /// <summary>Column names that every row already has.</summary>
+    public static readonly ImmutableHashSet<string> Reserved = ["State", "Version", "StateVersion", "Position", "ParentId"];
+
+    /// <summary>The columns of all states together. A column is nullable unless every state has it and none allows null.</summary>
+    public static List<PropertyModel> Columns(AggregateModel model)
+    {
+        var columns = new List<PropertyModel>();
+        foreach (var group in model.States.SelectMany(state => state.Properties).GroupBy(property => property.Name))
+        {
+            columns.Add(group.First() with
+            {
+                Nullable = group.Count() < model.States.Count || group.Any(property => property.Nullable),
+            });
+        }
+
+        return columns.Where(column => column.Name != "Id").ToList();
+    }
+
+    public static string Rows(AggregateModel model)
+    {
+        var name = model.Type.Name;
+        var columns = Columns(model);
+        var tables = new List<(string Name, EntityModel Entity, string ParentId)>();
+        CollectTables(name, model.IdType, columns, tables);
+
+        var code = new CodeWriter();
+        code.Line("using System.Linq;").Line("using Microsoft.EntityFrameworkCore;").Line();
+        if (model.Type.Namespace.Length > 0)
+        {
+            code.Line($"namespace {model.Type.Namespace};").Line();
+        }
+
+        code.Line($"/// <summary>How a <see cref=\"{model.Type.FullName}\"/> is stored. Read it in queries; only generated code writes it.</summary>");
+        using (code.Block($"internal sealed class {name}Row : {Ef}.{(model.IsWorkflow ? "IWorkflowRow" : "IAggregateRow")}"))
+        {
+            code.Line($"public {model.IdType} Id {{ get; set; }}").Line();
+            code.Line("public string State { get; set; } = \"\";").Line();
+            code.Line("public long Version { get; set; }");
+            if (model.IsWorkflow)
+            {
+                code.Line().Line("public long StateVersion { get; set; }");
+            }
+
+            Properties(code, name, columns);
+        }
+
+        foreach (var (table, entity, parentId) in tables)
+        {
+            code.Line();
+            using (code.Block($"internal sealed class {table}Row : {Ef}.IEntityRow"))
+            {
+                code.Line($"public {entity.IdType} Id {{ get; set; }}").Line();
+                code.Line($"public {parentId} ParentId {{ get; set; }}").Line();
+                code.Line("public int Position { get; set; }");
+                Properties(code, table, Children(entity));
+            }
+        }
+
+        code.Line();
+        using (code.Block($"internal static class {name}RowQueries"))
+        {
+            code.Line($"/// <summary>Filters rows by a rule about <see cref=\"{model.Type.FullName}\"/>.</summary>");
+            using (code.Block(
+                $"internal static global::System.Linq.IQueryable<{name}Row> Where<TState>(this global::System.Linq.IQueryable<{name}Row> rows, global::Ryoiki.ISpecification<TState> specification) where TState : {model.Type.FullName}"))
+            {
+                code.Line($"return rows.Where({Ef}.SpecificationTranslator.Translate<{name}Row, TState>(specification));");
+            }
+        }
+
+        code.Line();
+        Mapper(code, model, columns, tables);
+        return code.ToString();
+    }
+
+    public static string Database(TypeDeclaration database, string module, IEnumerable<AggregateModel> aggregates)
+    {
+        var ordered = aggregates.OrderBy(aggregate => aggregate.Type.FullName, System.StringComparer.Ordinal).ToList();
+        var code = new CodeWriter();
+        code.Line("using Microsoft.EntityFrameworkCore;").Line();
+        using (code.Type(database))
+        {
+            code.Line($"protected override string Module => {module.Literal()};").Line();
+            using (code.Block("protected override void ConfigureRows(global::Microsoft.EntityFrameworkCore.ModelBuilder builder)"))
+            {
+                foreach (var aggregate in ordered)
+                {
+                    code.Line($"{MapperName(aggregate)}.Configure(builder);");
+                }
+            }
+
+            code.Line().Line("/// <summary>The module's stored data, for queries. Nothing read here is tracked or can be saved.</summary>");
+            using (code.Block($"public sealed class Reads({database.Name} database)"))
+            {
+                code.Line($"private readonly {database.Name} _database = database;");
+                foreach (var aggregate in ordered)
+                {
+                    var row = MapperName(aggregate).Replace("RowMapper", "Row");
+                    code.Line().Line($"internal global::System.Linq.IQueryable<{row}> {Plural(aggregate.Type.Name)} => _database.Set<{row}>().AsNoTracking();");
+                }
+            }
+        }
+
+        return code.ToString();
+    }
+
+    public static string MapperName(AggregateModel model) =>
+        model.Type.Namespace.Length > 0 ? $"global::{model.Type.Namespace}.{model.Type.Name}RowMapper" : $"global::{model.Type.Name}RowMapper";
+
+    public static string TimeoutJob(AggregateModel model, WorkflowHandler handler) =>
+        $"{model.Type.Name}.{handler.State}.{handler.Method}";
+
+    private static IEnumerable<PropertyModel> Children(EntityModel entity) =>
+        entity.Properties.Where(property => property.Name != "Id");
+
+    private static void CollectTables(
+        string owner, string ownerId, IEnumerable<PropertyModel> properties,
+        List<(string Name, EntityModel Entity, string ParentId)> tables)
+    {
+        foreach (var property in properties.Where(property => property.IsCollection))
+        {
+            var table = owner + property.Name;
+            tables.Add((table, property.Entity!, ownerId));
+            CollectTables(table, property.Entity!.IdType, Children(property.Entity), tables);
+        }
+    }
+
+    private static void Properties(CodeWriter code, string owner, IEnumerable<PropertyModel> columns)
+    {
+        foreach (var column in columns)
+        {
+            code.Line().Line(
+                column.IsCollection ? $"public global::System.Collections.Generic.List<{owner}{column.Name}Row> {column.Name} {{ get; set; }} = [];"
+                : column.Nullable ? $"public {column.Type}? {column.Name} {{ get; set; }}"
+                : column.IsStruct ? $"public {column.Type} {column.Name} {{ get; set; }}"
+                : $"public {column.Type} {column.Name} {{ get; set; }} = null!;");
+        }
+    }
+
+    private static void Mapper(
+        CodeWriter code, AggregateModel model, List<PropertyModel> columns,
+        List<(string Name, EntityModel Entity, string ParentId)> tables)
+    {
+        var (name, aggregate, id) = (model.Type.Name, model.Type.FullName, model.IdType);
+        var row = $"{name}Row";
+        using var mapper = code.Block($"internal sealed class {name}RowMapper : {Ef}.IRowMapper<{aggregate}, {id}, {row}>");
+
+        code.Line($"public static global::System.Linq.Expressions.Expression<global::System.Func<{row}, {id}>> Id => row => row.Id;").Line();
+        code.Line($"public static global::System.Linq.Expressions.Expression<global::System.Func<{row}, bool>> HasId({id} id) => row => row.Id == id;").Line();
+        code.Line($"public static {row} Create({id} id) => new() {{ Id = id }};").Line();
+
+        var includes = Includes(columns, "row").ToList();
+        code.Line($"public static global::System.Linq.IQueryable<{row}> Include(global::System.Linq.IQueryable<{row}> rows) =>");
+        code.Line($"    rows{string.Concat(includes)}{(includes.Count > 1 ? ".AsSplitQuery()" : "")};").Line();
+
+        using (code.Block($"public static {aggregate} ToDomain({row} row) => row.State switch", "};"))
+        {
+            foreach (var state in model.States)
+            {
+                code.Line($"{state.Name.Literal()} => new {state.Type}(");
+                var arguments = state.Properties.Select(property => property.Name == "Id"
+                    ? "row.Id"
+                    : Restore(name, name, property, columns.First(column => column.Name == property.Name).Nullable));
+                code.Line($"    {string.Join(",\n    ", arguments)}),");
+            }
+
+            code.Line($"_ => throw new global::Ryoiki.CorruptStateException({name.Literal()}, $\"'{{row.State}}' is not a known state.\"),");
+        }
+
+        code.Line();
+        using (code.Block($"public static void Apply({row} row, {aggregate} aggregate)"))
+        using (code.Block("switch (aggregate)"))
+        {
+            foreach (var state in model.States)
+            {
+                code.Line($"case {state.Type} state:");
+                code.Line($"    row.State = {state.Name.Literal()};");
+                foreach (var column in columns)
+                {
+                    var has = state.Properties.Any(property => property.Name == column.Name);
+                    code.Line("    " + (column.IsCollection
+                        ? $"Sync{name}{column.Name}(row.{column.Name}, {(has ? $"state.{column.Name}" : "[]")});"
+                        : $"row.{column.Name} = {(has ? $"state.{column.Name}" : "null")};"));
+                }
+
+                code.Line("    break;");
+            }
+        }
+
+        foreach (var (table, entity, _) in tables)
+        {
+            var children = Children(entity).ToList();
+            code.Line().Line($"private static {entity.Type} Restore{table}({table}Row row) => new(");
+            var arguments = entity.Properties.Select(property => property.Name == "Id"
+                ? "row.Id"
+                : Restore(table, name, property, property.Nullable));
+            code.Line($"    {string.Join(",\n    ", arguments)});").Line();
+
+            using (code.Block($"private static void Sync{table}(global::System.Collections.Generic.List<{table}Row> rows, global::System.Collections.Generic.IReadOnlyList<{entity.Type}> entities) => {Ef}.RowMapping.Sync(rows, entities, static row => row.Id.Value, static entity => new {table}Row {{ Id = entity.Id }}, static (row, entity) =>", "});"))
+            {
+                foreach (var child in children)
+                {
+                    code.Line(child.IsCollection
+                        ? $"Sync{table}{child.Name}(row.{child.Name}, entity.{child.Name});"
+                        : $"row.{child.Name} = entity.{child.Name};");
+                }
+            }
+        }
+
+        if (model.Handlers.Any(handler => handler.AfterTicks > 0))
+        {
+            code.Line();
+            using (code.Block($"public static global::System.Collections.Generic.IReadOnlyList<{Ef}.StateTimeout> Timeouts(string state) => state switch", "};"))
+            {
+                foreach (var state in model.Handlers.Where(handler => handler.AfterTicks > 0).GroupBy(handler => handler.State))
+                {
+                    var timeouts = state.Select(handler =>
+                        $"new {Ef}.StateTimeout({TimeoutJob(model, handler).Literal()}, global::System.TimeSpan.FromTicks({handler.AfterTicks}L))");
+                    code.Line($"{state.Key.Literal()} => [{string.Join(", ", timeouts)}],");
+                }
+
+                code.Line("_ => [],");
+            }
+        }
+
+        code.Line();
+        using (code.Block("public static void Configure(global::Microsoft.EntityFrameworkCore.ModelBuilder builder)"))
+        {
+            Table(code, name, Plural(name), id, columns, isRoot: true, id);
+            foreach (var (table, entity, parentId) in tables)
+            {
+                Table(code, table, table, entity.IdType, Children(entity), isRoot: false, parentId);
+            }
+        }
+    }
+
+    private static void Table(
+        CodeWriter code, string name, string table, string id, IEnumerable<PropertyModel> columns, bool isRoot, string parentId)
+    {
+        using var entity = code.Block($"builder.Entity<{name}Row>(row =>", "});");
+        code.Line($"row.ToTable({SnakeCase(table).Literal()});");
+        code.Line("row.HasKey(r => r.Id);");
+        code.Line($"row.Property(r => r.Id).HasConversion<{Ef}.IdConverter<{id}>>().ValueGeneratedNever();");
+        if (isRoot)
+        {
+            code.Line("row.Property(r => r.Version).IsConcurrencyToken();");
+        }
+        else
+        {
+            code.Line($"row.Property(r => r.ParentId).HasConversion<{Ef}.IdConverter<{parentId}>>();");
+        }
+
+        foreach (var column in columns)
+        {
+            var property = $"row.Property(r => r.{column.Name})";
+            var line = column.Kind switch
+            {
+                PropertyKind.Id => $"{property}.HasConversion<{Ef}.IdConverter<{column.Type}>>();",
+                PropertyKind.Value => $"{property}.HasConversion<{Ef}.ValueObjectConverter<{column.Type}, {column.Primitive}>>(){(column.MaxLength > 0 ? $".HasMaxLength({column.MaxLength})" : "")};",
+                PropertyKind.Enum => $"{property}.HasConversion<string>();",
+                PropertyKind.Json => $"{property}.HasConversion((global::Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter)new {Ef}.JsonColumnConverter<{column.Type}>(), new {Ef}.JsonColumnComparer<{column.Type}>());",
+                PropertyKind.Entities or PropertyKind.NonEmptyEntities =>
+                    $"row.HasMany(r => r.{column.Name}).WithOne().HasForeignKey(r => r.ParentId).IsRequired();",
+                _ => null,
+            };
+            if (line is not null)
+            {
+                code.Line(line);
+            }
+        }
+    }
+
+    private static IEnumerable<string> Includes(IEnumerable<PropertyModel> columns, string parameter)
+    {
+        foreach (var column in columns.Where(column => column.IsCollection))
+        {
+            var include = $".Include({parameter} => {parameter}.{column.Name})";
+            var nested = ThenIncludes(column.Entity!, include).ToList();
+            foreach (var path in nested.Count > 0 ? nested : [include])
+            {
+                yield return path;
+            }
+        }
+    }
+
+    private static IEnumerable<string> ThenIncludes(EntityModel entity, string prefix)
+    {
+        foreach (var child in Children(entity).Where(child => child.IsCollection))
+        {
+            var path = $"{prefix}.ThenInclude(row => row.{child.Name})";
+            var nested = ThenIncludes(child.Entity!, path).ToList();
+            foreach (var deeper in nested.Count > 0 ? nested : [path])
+            {
+                yield return deeper;
+            }
+        }
+    }
+
+    private static string Restore(string owner, string aggregate, PropertyModel property, bool columnIsNullable)
+    {
+        var column = $"row.{property.Name}";
+        var restored = $"{Ef}.RowMapping.Restore({column}, Restore{owner}{property.Name})";
+        return property.Kind switch
+        {
+            PropertyKind.Entities => $"global::Ryoiki.EntityList.Create<{property.Entity!.Type}>([.. {restored}])",
+            PropertyKind.NonEmptyEntities => Require($"global::Ryoiki.NonEmpty.From({restored})"),
+            _ when columnIsNullable && !property.Nullable => Require(column),
+            _ => column,
+        };
+
+        string Require(string value) => $"{Ef}.RowMapping.Require({value}, {aggregate.Literal()}, {property.Name.Literal()})";
+    }
+
+    private static string Plural(string name) =>
+        name.EndsWith("y") && name.Length > 1 && "aeiou".IndexOf(name[name.Length - 2]) < 0 ? name.Substring(0, name.Length - 1) + "ies"
+        : name.EndsWith("s") || name.EndsWith("x") || name.EndsWith("ch") || name.EndsWith("sh") ? name + "es"
+        : name + "s";
+
+    private static string SnakeCase(string name) => string.Concat(name.Select((c, i) =>
+        char.IsUpper(c) && i > 0 && (!char.IsUpper(name[i - 1]) || (i + 1 < name.Length && char.IsLower(name[i + 1])))
+            ? "_" + char.ToLowerInvariant(c)
+            : char.ToLowerInvariant(c).ToString()));
+}

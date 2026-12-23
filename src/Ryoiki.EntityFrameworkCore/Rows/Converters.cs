@@ -1,0 +1,45 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+
+namespace Ryoiki.EntityFrameworkCore;
+
+// Expression trees cannot call static abstract members, hence the small static helpers.
+
+public sealed class IdConverter<TId>() : ValueConverter<TId, Guid>(id => id.Value, value => Restore(value))
+    where TId : struct, IId<TId>
+{
+    private static TId Restore(Guid value) => TId.From(value);
+}
+
+public sealed class ValueObjectConverter<TValue, TPrimitive>()
+    : ValueConverter<TValue, TPrimitive>(value => value.Value, value => Restore(value))
+    where TValue : class, IValue<TValue, TPrimitive>
+    where TPrimitive : notnull
+{
+    private static TValue Restore(TPrimitive value) => TValue.Rehydrate(value);
+}
+
+/// <summary>Stores immutable values without an identity as one JSON column.</summary>
+public sealed class JsonColumnConverter<T>() : ValueConverter<T, string>(value => Write(value), json => Read(json))
+{
+    internal static string Write(T value) => JsonSerializer.Serialize(value);
+
+    private static T Read(string json) =>
+        JsonSerializer.Deserialize<T>(json) ?? throw new CorruptStateException(typeof(T).Name, "the JSON is null.");
+}
+
+public sealed class JsonColumnComparer<T>() : ValueComparer<T>(
+    (left, right) => Same(left, right), value => Hash(value), value => value)
+{
+    private static bool Same(T? left, T? right) =>
+        left is null || right is null
+            ? left is null && right is null
+            : JsonColumnConverter<T>.Write(left) == JsonColumnConverter<T>.Write(right);
+
+    private static int Hash(T value) => JsonColumnConverter<T>.Write(value).GetHashCode(StringComparison.Ordinal);
+}
+
+/// <summary>Stores instants in UTC, which some databases insist on.</summary>
+public sealed class UtcConverter() : ValueConverter<DateTimeOffset, DateTimeOffset>(
+    value => value.ToUniversalTime(), value => value);

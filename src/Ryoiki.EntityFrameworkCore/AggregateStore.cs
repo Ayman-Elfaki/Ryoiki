@@ -1,0 +1,109 @@
+using System.ComponentModel;
+using Microsoft.EntityFrameworkCore;
+
+namespace Ryoiki.EntityFrameworkCore;
+
+/// <summary>Keeps aggregates in rows. Registered by generated code.</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimeProvider clock) : IAggregateStore<TAggregate, TId>
+    where TDb : ModuleDbContext
+    where TAggregate : class, IAggregate<TId>
+    where TId : struct, IId<TId>
+    where TRow : class, IAggregateRow
+    where TMapper : IRowMapper<TAggregate, TId, TRow>
+{
+    private IQueryable<TRow> Rows => TMapper.Include(db.Set<TRow>()).AsTracking();
+
+    public async Task<TAggregate?> Find(TId id, CancellationToken cancellationToken) =>
+        await FindRow(id, cancellationToken) is { } row ? TMapper.ToDomain(row) : null;
+
+    public async Task<Result<TState>> Load<TState>(TId id, CancellationToken cancellationToken)
+        where TState : class, TAggregate =>
+        await Find(id, cancellationToken) switch
+        {
+            null => new Error.NotFound(typeof(TAggregate).Name),
+            TState state => state,
+            var other => new Error.Conflict(
+                $"{typeof(TAggregate).Name} is {other.GetType().Name} but must be {typeof(TState).Name}."),
+        };
+
+    public async Task<Result<TState>> Find<TState>(
+        ISpecification<TState> specification, CancellationToken cancellationToken) where TState : class, TAggregate =>
+        await List(specification, 2, cancellationToken) switch
+        {
+            [] => new Error.NotFound(typeof(TAggregate).Name),
+            [var single] => single,
+            _ => new Error.Unexpected($"{specification.GetType().Name} matched more than one {typeof(TAggregate).Name}."),
+        };
+
+    public async Task<IReadOnlyList<TState>> List<TState>(
+        ISpecification<TState> specification, int max, CancellationToken cancellationToken) where TState : class, TAggregate
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(max);
+        var rows = await Rows
+            .Where(SpecificationTranslator.Translate<TRow, TState>(specification))
+            .OrderBy(TMapper.Id)
+            .Take(max)
+            .ToListAsync(cancellationToken);
+        return [.. rows.Select(row => (TState)TMapper.ToDomain(row))];
+    }
+
+    public Result<TState> Add<TState>(Decision<TState> decision) where TState : class, TAggregate => decision switch
+    {
+        Decision<TState>.Accepted accepted => Stage(accepted, db.Set<TRow>().Add(TMapper.Create(accepted.State.Id)).Entity),
+        Decision<TState>.Rejected rejected => rejected.Error,
+    };
+
+    public Result<TState> Update<TState>(Decision<TState> decision) where TState : class, TAggregate => decision switch
+    {
+        Decision<TState>.Accepted accepted => Stage(
+            accepted,
+            db.Set<TRow>().Local.FindEntry(accepted.State.Id)?.Entity ?? throw new InvalidOperationException(
+                $"{typeof(TAggregate).Name} {accepted.State.Id} was not loaded in this unit of work. Use Add for a new one.")),
+        Decision<TState>.Rejected rejected => rejected.Error,
+    };
+
+    protected Task<TRow?> FindRow(TId id, CancellationToken cancellationToken) =>
+        Rows.SingleOrDefaultAsync(TMapper.HasId(id), cancellationToken);
+
+    private TState Stage<TState>(Decision<TState>.Accepted decision, TRow row) where TState : class, TAggregate
+    {
+        var now = clock.GetUtcNow();
+        var previous = row.State;
+        TMapper.Apply(row, decision.State);
+        row.Version++;
+
+        if (row is IWorkflowRow workflow && row.State != previous)
+        {
+            workflow.StateVersion = row.Version;
+            foreach (var timeout in TMapper.Timeouts(row.State))
+            {
+                db.Schedule(timeout.Job, new TimeoutArgs(decision.State.Id.Value, row.Version), now + timeout.After, now);
+            }
+        }
+
+        foreach (var @event in decision.Events)
+        {
+            db.Publish(@event, now);
+        }
+
+        return decision.State;
+    }
+}
+
+/// <summary>Keeps workflows in rows. Registered by generated code.</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class WorkflowStore<TDb, TWorkflow, TId, TRow, TMapper>(TDb db, TimeProvider clock)
+    : AggregateStore<TDb, TWorkflow, TId, TRow, TMapper>(db, clock), IWorkflowStore<TWorkflow, TId>
+    where TDb : ModuleDbContext
+    where TWorkflow : class, IAggregate<TId>
+    where TId : struct, IId<TId>
+    where TRow : class, IWorkflowRow
+    where TMapper : IRowMapper<TWorkflow, TId, TRow>
+{
+    public async Task<TState?> FindUnmoved<TState>(TId id, long stateVersion, CancellationToken cancellationToken)
+        where TState : class, TWorkflow =>
+        await FindRow(id, cancellationToken) is { } row && row.StateVersion == stateVersion
+            ? TMapper.ToDomain(row) as TState
+            : null;
+}

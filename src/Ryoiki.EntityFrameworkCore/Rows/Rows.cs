@@ -1,0 +1,97 @@
+using System.ComponentModel;
+using System.Linq.Expressions;
+
+namespace Ryoiki.EntityFrameworkCore;
+
+/// <summary>A generated, mutable image of stored data. Only generated code writes to it (RYK006).</summary>
+public interface IRow;
+
+/// <summary>The root row of an aggregate.</summary>
+public interface IAggregateRow : IRow
+{
+    string State { get; }
+
+    /// <summary>The concurrency token. Changes on every save, even when only children changed.</summary>
+    long Version { get; set; }
+}
+
+/// <summary>The root row of a workflow.</summary>
+public interface IWorkflowRow : IAggregateRow
+{
+    /// <summary>The version at which the current state was entered.</summary>
+    long StateVersion { get; set; }
+}
+
+/// <summary>The row of a child entity. Position keeps the order of the list it came from.</summary>
+public interface IEntityRow : IRow
+{
+    int Position { get; set; }
+}
+
+/// <summary>Moves data between an aggregate and its row. Implemented by generated code.</summary>
+public interface IRowMapper<TAggregate, TId, TRow>
+    where TRow : class, IAggregateRow
+{
+    static abstract IQueryable<TRow> Include(IQueryable<TRow> rows);
+
+    static abstract Expression<Func<TRow, bool>> HasId(TId id);
+
+    static abstract Expression<Func<TRow, TId>> Id { get; }
+
+    static abstract TRow Create(TId id);
+
+    static abstract TAggregate ToDomain(TRow row);
+
+    static abstract void Apply(TRow row, TAggregate aggregate);
+
+    static virtual IReadOnlyList<StateTimeout> Timeouts(string state) => [];
+}
+
+/// <summary>A job to schedule when a workflow enters a state.</summary>
+public sealed record StateTimeout(string Job, TimeSpan After);
+
+/// <summary>Support for generated mappers.</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public static class RowMapping
+{
+    /// <summary>Reads a column that the stored state requires.</summary>
+    public static T Require<T>(T? value, string aggregate, string column) where T : struct =>
+        value ?? throw new CorruptStateException(aggregate, $"{column} is missing.");
+
+    /// <inheritdoc cref="Require{T}(T?, string, string)"/>
+    public static T Require<T>(T? value, string aggregate, string column) where T : class =>
+        value ?? throw new CorruptStateException(aggregate, $"{column} is missing.");
+
+    /// <summary>Makes child rows match the entities: same identity is updated, the rest is added or removed.</summary>
+    public static void Sync<TRow, TEntity>(
+        List<TRow> rows,
+        IReadOnlyList<TEntity> entities,
+        Func<TRow, Guid> key,
+        Func<TEntity, TRow> create,
+        Action<TRow, TEntity> apply)
+        where TRow : class, IEntityRow
+        where TEntity : class, IEntity
+    {
+        var existing = rows.ToDictionary(key);
+        for (var position = 0; position < entities.Count; position++)
+        {
+            var entity = entities[position];
+            if (!existing.Remove(entity.Key, out var row))
+            {
+                rows.Add(row = create(entity));
+            }
+
+            row.Position = position;
+            apply(row, entity);
+        }
+
+        foreach (var orphan in existing.Values)
+        {
+            rows.Remove(orphan);
+        }
+    }
+
+    public static IEnumerable<TEntity> Restore<TRow, TEntity>(List<TRow> rows, Func<TRow, TEntity> toDomain)
+        where TRow : IEntityRow =>
+        rows.OrderBy(row => row.Position).Select(toDomain);
+}
