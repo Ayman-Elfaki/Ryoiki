@@ -6,7 +6,7 @@ namespace Ryoiki;
 public sealed record EventEnvelope(Guid Id, string Name, int Version, string Payload, DateTimeOffset At)
 {
     public T Read<T>() where T : IEvent =>
-        JsonSerializer.Deserialize<T>(Payload) ?? throw new JsonException($"Event {Name} has no payload.");
+        JsonSerializer.Deserialize<T>(Payload, StoredJson.Options) ?? throw new JsonException($"Event {Name} has no payload.");
 }
 
 /// <summary>How a delivery ended.</summary>

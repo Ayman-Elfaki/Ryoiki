@@ -51,6 +51,12 @@ copies the new state onto the row that was loaded, so EF Core updates only colum
 - `Version` changes on every save, also when only a child changed. The loser of a race gets a `Conflict`.
 - Entities live in child tables. Other immutable records are stored as JSON, and so are events and job arguments. JSON must be
   able to restore them exactly, so abstract types, `object` and tuples do not compile (RYK008).
+- JSON that lacks a value is not restored with nulls. What you add to such a record later must be nullable or have a default,
+  because older data does not have it. An event can also get a new version instead. Enums are stored by name.
+- Requests are as strict. Only nulls inside a collection that JSON reads as a whole are not found, such as the values of a
+  dictionary in a request, or the items of a stored list.
+- Use `DateTimeOffset` for instants. It is stored in UTC, also inside a `[Value]`. A `DateTime` is handed to the database as it
+  is, and PostgreSQL refuses one that is not in UTC, unless you choose the column type `timestamp`.
 - `OrdersDb.Reads` exposes the rows, untracked, for queries.
 - Override `OnRowsConfigured` in your database class to add indexes, choose column names and the like.
 
