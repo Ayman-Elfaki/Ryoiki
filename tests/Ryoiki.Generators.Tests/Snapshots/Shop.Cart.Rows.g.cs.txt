@@ -71,20 +71,20 @@ internal sealed class CartRowMapper : global::Ryoiki.EntityFrameworkCore.IRowMap
         _ => throw new global::Ryoiki.CorruptStateException("Cart", $"'{row.State}' is not a known state."),
     };
 
-    public static void Apply(CartRow row, global::Shop.Cart aggregate)
+    public static void Apply(CartRow row, global::Shop.Cart aggregate, global::Ryoiki.EntityFrameworkCore.ChildRows children)
     {
         switch (aggregate)
         {
             case global::Shop.Cart.Open state:
                 row.State = "Open";
-                SyncCartItems(row.Items, state.Items);
+                SyncCartItems(row.Items, state.Items, children);
                 row.Notes = state.Notes;
                 row.Limit = state.Limit;
                 row.At = null;
                 break;
             case global::Shop.Cart.Done state:
                 row.State = "Done";
-                SyncCartItems(row.Items, state.Items);
+                SyncCartItems(row.Items, state.Items, children);
                 row.Notes = null;
                 row.Limit = null;
                 row.At = state.At;
@@ -97,7 +97,7 @@ internal sealed class CartRowMapper : global::Ryoiki.EntityFrameworkCore.IRowMap
         row.Name,
         row.Amount);
 
-    private static void SyncCartItems(global::System.Collections.Generic.List<CartItemsRow> rows, global::System.Collections.Generic.IReadOnlyList<global::Shop.Item> entities) => global::Ryoiki.EntityFrameworkCore.RowMapping.Sync(rows, entities, static row => row.Id.Value, static entity => new CartItemsRow { Id = entity.Id }, static (row, entity) =>
+    private static void SyncCartItems(global::System.Collections.Generic.List<CartItemsRow> rows, global::System.Collections.Generic.IReadOnlyList<global::Shop.Item> entities, global::Ryoiki.EntityFrameworkCore.ChildRows children) => global::Ryoiki.EntityFrameworkCore.RowMapping.Sync(rows, entities, children, static row => row.Id.Value, static (entity, children) => children.Move<CartItemsRow, global::Shop.ItemId>(entity.Id) ?? new CartItemsRow { Id = entity.Id }, static (row, entity, children) =>
     {
         row.Name = entity.Name;
         row.Amount = entity.Amount;

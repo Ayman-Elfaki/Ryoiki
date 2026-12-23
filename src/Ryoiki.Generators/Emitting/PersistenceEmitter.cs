@@ -190,7 +190,7 @@ internal static class PersistenceEmitter
         }
 
         code.Line();
-        using (code.Block($"public static void Apply({row} row, {aggregate} aggregate)"))
+        using (code.Block($"public static void Apply({row} row, {aggregate} aggregate, {Ef}.ChildRows children)"))
         using (code.Block("switch (aggregate)"))
         {
             foreach (var state in model.States)
@@ -201,7 +201,7 @@ internal static class PersistenceEmitter
                 {
                     var has = state.Properties.Any(property => property.Name == column.Name);
                     code.Line("    " + (column.IsCollection
-                        ? $"Sync{name}{column.Name}(row.{column.Name}, {(has ? $"state.{column.Name}" : "[]")});"
+                        ? $"Sync{name}{column.Name}(row.{column.Name}, {(has ? $"state.{column.Name}" : "[]")}, children);"
                         : $"row.{column.Name} = {(has ? $"state.{column.Name}" : "null")};"));
                 }
 
@@ -218,12 +218,14 @@ internal static class PersistenceEmitter
                 : Restore(table, name, property, property.Nullable));
             code.Line($"    {string.Join(",\n    ", arguments)});").Line();
 
-            using (code.Block($"private static void Sync{table}(global::System.Collections.Generic.List<{table}Row> rows, global::System.Collections.Generic.IReadOnlyList<{entity.Type}> entities) => {Ef}.RowMapping.Sync(rows, entities, static row => row.Id.Value, static entity => new {table}Row {{ Id = entity.Id }}, static (row, entity) =>", "});"))
+            var nested = string.Concat(children.Where(child => child.IsCollection).Select(child => $" Sync{table}{child.Name}(row.{child.Name}, [], children);"));
+            var release = nested.Length == 0 ? "" : $", static (row, children) => {{{nested} }}";
+            using (code.Block($"private static void Sync{table}(global::System.Collections.Generic.List<{table}Row> rows, global::System.Collections.Generic.IReadOnlyList<{entity.Type}> entities, {Ef}.ChildRows children) => {Ef}.RowMapping.Sync(rows, entities, children, static row => row.Id.Value, static (entity, children) => children.Move<{table}Row, {entity.IdType}>(entity.Id) ?? new {table}Row {{ Id = entity.Id }}, static (row, entity, children) =>", $"}}{release});"))
             {
                 foreach (var child in children)
                 {
                     code.Line(child.IsCollection
-                        ? $"Sync{table}{child.Name}(row.{child.Name}, entity.{child.Name});"
+                        ? $"Sync{table}{child.Name}(row.{child.Name}, entity.{child.Name}, children);"
                         : $"row.{child.Name} = entity.{child.Name};");
                 }
             }
