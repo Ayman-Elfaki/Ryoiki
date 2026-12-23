@@ -30,6 +30,9 @@ Nothing has been published yet. Until 1.0, any version may break.
 
 ### Fixed
 
+- A policy about a state was only asked about the first aggregate loaded in it, and one with several policy interfaces was
+  only asked through the first. Now every one is checked. A policy about a state that is also loaded as a list is rejected
+  (RYK010), because it would not see the list, and so is one about a state that is not loaded.
 - One job with an invalid cron expression stopped all jobs and workflow timeouts of its module.
 - A batch of events or jobs shared one lease, so the last ones could run twice.
 - Events of one decision could arrive in a different order than they were raised.
