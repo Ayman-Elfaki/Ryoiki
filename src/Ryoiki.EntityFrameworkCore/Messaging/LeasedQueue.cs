@@ -74,17 +74,17 @@ public abstract class LeasedQueue<TDb, TRow>(
         foreach (var row in rows)
         {
             // A settled row never has this many attempts, so the last one ended together with its worker.
-            if (row.Attempts >= options.MaxAttempts)
+            var neverEnded = row.Attempts >= options.MaxAttempts;
+            if (!neverEnded && !await Start(db, row, cancellationToken))
             {
-                await Settle(db, row, new Delivery.Dead($"Gave up after {row.Attempts} attempts. The last one never ended."));
-                settled++;
+                continue;
             }
-            else if (await Start(db, row, cancellationToken))
-            {
-                var delivery = await Telemetry.Background(db.Module, row.Name, row.TraceParent, () => TryRun(row, cancellationToken));
-                await Settle(db, row, delivery);
-                settled++;
-            }
+
+            var delivery = await Telemetry.Background(db.Module, row.Name, row.TraceParent, () => neverEnded
+                ? Task.FromResult(GiveUp(row, "The last one never ended."))
+                : TryRun(row, cancellationToken));
+            await Settle(db, row, delivery);
+            settled++;
         }
 
         await Clean(db, cancellationToken);
@@ -136,16 +136,21 @@ public abstract class LeasedQueue<TDb, TRow>(
 
     private async Task<Delivery> TryRun(TRow row, CancellationToken cancellationToken)
     {
+        Delivery delivery;
         try
         {
-            return await Run(row, cancellationToken);
+            delivery = await Run(row, cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             logger.LogError(exception, "{Queue} {Id} failed on attempt {Attempt}.", typeof(TRow).Name, row.Id, row.Attempts);
-            return new Delivery.Retry($"{exception.GetType().Name}: {exception.Message}");
+            delivery = new Delivery.Retry($"{exception.GetType().Name}: {exception.Message}");
         }
+
+        return delivery is Delivery.Retry last && row.Attempts >= options.MaxAttempts ? GiveUp(row, last.Reason) : delivery;
     }
+
+    private static Delivery GiveUp(TRow row, string reason) => new Delivery.Dead($"Gave up after {row.Attempts} attempts. {reason}");
 
     private async Task<List<TRow>> Claim(TDb db, CancellationToken cancellationToken)
     {
@@ -177,11 +182,6 @@ public abstract class LeasedQueue<TDb, TRow>(
     private async Task Settle(TDb db, TRow row, Delivery delivery)
     {
         DateTimeOffset? now = Clock.GetUtcNow();
-        if (delivery is Delivery.Retry exhausted && row.Attempts >= options.MaxAttempts)
-        {
-            delivery = new Delivery.Dead($"Gave up after {row.Attempts} attempts. {exhausted.Reason}");
-        }
-
         var (done, dead, failure, due) = delivery switch
         {
             Delivery.Done => (now, null, null, row.DueAt),

@@ -336,6 +336,29 @@ public sealed class MessagingTests(Postgres postgres)
                 .Select(activity => activity.OperationName).Order(StringComparer.Ordinal));
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Work_that_is_given_up_is_measured_as_dead(int attemptsThatNeverEnded)
+    {
+        ConcurrentQueue<Activity> activities = [];
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == Telemetry.Name,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activities.Enqueue,
+        };
+        ActivitySource.AddActivityListener(listener);
+        await using var shop = new ShopApp(await postgres.CreateDatabase(), workers: options => options.MaxAttempts = 1);
+        await shop.For(_customer).OpenAndPlace();
+        var trace = ActivityTraceId.CreateRandom();
+        await shop.Execute($"UPDATE orders.outbox SET event_version = 7, attempts = {attemptsThatNeverEnded}, trace_parent = '00-{trace}-{ActivitySpanId.CreateRandom()}-01'");
+
+        await shop.Services.RunDueWork(Token);
+        Assert.Equal(1L, await shop.Scalar<long>("SELECT count(*) FROM orders.outbox WHERE dead_at IS NOT NULL"));
+        Assert.Equal("dead", Assert.Single(activities, activity => activity.TraceId == trace).GetTagItem("ryoiki.outcome"));
+    }
+
     [Fact]
     public async Task An_event_in_a_version_that_nobody_handles_any_more_is_kept()
     {

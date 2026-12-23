@@ -121,7 +121,8 @@ Clear `dead_at` and `attempts` to try again.
 
 Successful rows are kept as well, unless you set `WorkerOptions.KeepDone`. Events and jobs that finished longer ago are then
 deleted, and so is the record of what each handler has processed. Choose a time well above the longest retry, a few days for
-example. Dead rows always stay.
+example. Dead rows always stay, but the record of which handlers had already processed a dead event does not. If you try such
+an event again after that time, those handlers run a second time.
 
 When you give an event a new version, keep a handler for the old one until its events are gone. An event whose handlers all
 expect another version is retried and then kept as dead. One that nobody handles in any version is simply done.
