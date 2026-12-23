@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace Ryoiki.Generators.Tests;
 
@@ -53,6 +54,31 @@ public sealed class GeneratorTests
     }
 
     [Fact]
+    public async Task A_policy_covers_every_aggregate_it_is_about()
+    {
+        var compilation = Compiler.Compile(Sources.Everything + """
+
+            public sealed class MaySwap : IPolicy, IPolicy<Swap.Command, Cart.Open>
+            {
+                public ValueTask<bool> Allows(ICurrentUser user, CancellationToken token) => new(true);
+                public ValueTask<bool> Allows(ICurrentUser user, Swap.Command message, Cart.Open state, CancellationToken token) => new(true);
+            }
+            [Feature, Require<MaySwap>] public static partial class Swap
+            {
+                public sealed record Command(CartId Id, Name Name, int Least);
+                static Decision<Cart.Open> Handle(Command command, [Load<Holding>] Cart.Open first, [Load<Limited>] Cart.Open second) =>
+                    first.Add(second.Items[0]);
+            }
+            """);
+        Assert.Empty(await Compiler.Errors(compilation));
+
+        var handler = Generated(compilation, "Shop.Swap.Handler.g.cs");
+        Assert.Contains("ICurrentUser>(services), cancellationToken))", handler);
+        Assert.Contains("message, loaded_first!, cancellationToken))", handler);
+        Assert.Contains("message, loaded_second!, cancellationToken))", handler);
+    }
+
+    [Fact]
     public async Task A_contracts_project_needs_no_module()
     {
         Assert.Empty(await Compiler.Errors("""
@@ -62,6 +88,10 @@ public sealed class GeneratorTests
             [Event("thing.made")] public sealed partial record ThingMade(ThingId ThingId, Label Label);
             """));
     }
+
+    private static string Generated(CSharpCompilation compilation, string name) =>
+        Compiler.Driver().RunGenerators(compilation, TestContext.Current.CancellationToken).GetRunResult().Results.Single().GeneratedSources
+            .Single(source => source.HintName == name).SourceText.ToString();
 
     private static bool IsReused(IncrementalStepRunReason reason) =>
         reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged;

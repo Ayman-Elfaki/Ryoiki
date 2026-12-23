@@ -366,49 +366,52 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         var policies = new List<PolicyModel>();
         foreach (var attribute in type.GetAttributes().Where(attribute => attribute.AttributeClass.IsRyoiki("RequireAttribute`1")))
         {
-            if (attribute.AttributeClass!.TypeArguments[0] is INamedTypeSymbol policy && Policy(policy) is { } model)
+            var policy = attribute.AttributeClass!.TypeArguments[0];
+            var contracts = policy.AllInterfaces.Where(IsAboutThis).ToList();
+            foreach (var argument in _arguments.Where(argument => argument.Load is { IsList: true }))
             {
-                policies.Add(model);
+                if (contracts.Any(contract => IsAbout(contract, argument.Load!)))
+                {
+                    Fail(type, $"requires {policy.Name}, which would not see the list '{argument.Name}'. Put the rule in its specification, or load it in another feature");
+                    return null;
+                }
             }
-            else
+
+            var models = contracts.SelectMany(contract => Policy(policy, contract)).ToList();
+            if (models.Count == 0)
             {
-                Fail(type, $"requires {attribute.AttributeClass.TypeArguments[0].Name}, which must implement IPolicy, IPolicy<{_message?.Name ?? "TMessage"}> or IPolicy<{_message?.Name ?? "TMessage"}, TState> for a loaded state");
+                Fail(type, $"requires {policy.Name}, which must implement IPolicy, IPolicy<{_message?.Name ?? "TMessage"}> or IPolicy<{_message?.Name ?? "TMessage"}, TState> for a loaded state");
                 return null;
             }
+
+            if (contracts.FirstOrDefault(contract => !Policy(policy, contract).Any()) is { } unasked)
+            {
+                Fail(type, $"requires {policy.Name}, which also decides about a {unasked.TypeArguments[1].Name}, but no parameter is loaded as exactly that. Load it, or use another policy");
+                return null;
+            }
+
+            policies.AddRange(models);
         }
 
         return policies;
     }
 
-    private PolicyModel? Policy(INamedTypeSymbol policy)
+    private bool IsAboutThis(INamedTypeSymbol contract) =>
+        contract.IsRyoiki("IPolicy")
+        || ((contract.IsRyoiki("IPolicy`1") || contract.IsRyoiki("IPolicy`2"))
+            && SymbolEqualityComparer.Default.Equals(contract.TypeArguments[0], _message));
+
+    private static bool IsAbout(INamedTypeSymbol contract, LoadModel load) =>
+        contract.IsRyoiki("IPolicy`2") && contract.TypeArguments[1].FullName() == load.State;
+
+    /// <summary>One check per contract, and for a contract about a state one per aggregate loaded in it, so none is skipped.</summary>
+    private IEnumerable<PolicyModel> Policy(ITypeSymbol policy, INamedTypeSymbol contract) => contract.Arity switch
     {
-        foreach (var contract in policy.AllInterfaces)
-        {
-            if (contract.IsRyoiki("IPolicy"))
-            {
-                return new PolicyModel(policy.FullName(), PolicyScope.User, null, null);
-            }
-
-            if (_message is null || !contract.TypeArguments.Any()
-                || !SymbolEqualityComparer.Default.Equals(contract.TypeArguments[0], _message))
-            {
-                continue;
-            }
-
-            if (contract.IsRyoiki("IPolicy`1"))
-            {
-                return new PolicyModel(policy.FullName(), PolicyScope.Message, null, null);
-            }
-
-            if (contract.IsRyoiki("IPolicy`2") && _arguments.FirstOrDefault(argument =>
-                argument.Load is { IsList: false } load && load.State == contract.TypeArguments[1].FullName()) is { } loaded)
-            {
-                return new PolicyModel(policy.FullName(), PolicyScope.State, loaded.Load!.State, loaded.Name);
-            }
-        }
-
-        return null;
-    }
+        0 => [new PolicyModel(policy.FullName(), PolicyScope.User, null, null)],
+        1 => [new PolicyModel(policy.FullName(), PolicyScope.Message, null, null)],
+        _ => _arguments.Where(argument => argument.Load is { IsList: false } load && IsAbout(contract, load))
+            .Select(argument => new PolicyModel(policy.FullName(), PolicyScope.State, argument.Load!.State, argument.Name)),
+    };
 
     private bool IsValidation(IMethodSymbol method) =>
         method is { IsStatic: true, Parameters: [var message] }

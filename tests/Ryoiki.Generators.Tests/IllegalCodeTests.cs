@@ -89,6 +89,11 @@ public sealed class IllegalCodeTests
     [InlineData("RYK010", "Every = \"01:00:00\"", "Cron = \"99 99 * * *\"")]
     [InlineData("RYK010", "Every = \"01:00:00\"", "Cron = \"0 3 * * FOO\"")]
     [InlineData("RYK010", "Require<MayClose>, Timed] public static partial class CloseCart", "Require<ClockFace>] public static partial class CloseCart")]
+    // The part about a state that is not loaded would never be asked.
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; public sealed class Both : IPolicy, IPolicy<CloseCart.Command, Cart.Done> { public ValueTask<bool> Allows(ICurrentUser user, CancellationToken token) => new(true); public ValueTask<bool> Allows(ICurrentUser user, CloseCart.Command message, Cart.Done state, CancellationToken token) => new(true); }", "Require<MayClose>", "Require<Both>")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; public sealed class Both : IPolicy, IPolicy<CloseCart.Command, Cart> { public ValueTask<bool> Allows(ICurrentUser user, CancellationToken token) => new(true); public ValueTask<bool> Allows(ICurrentUser user, CloseCart.Command message, Cart state, CancellationToken token) => new(true); }", "Require<MayClose>", "Require<Both>")]
+    // The policy would see the one cart, but not those in the list.
+    [InlineData("RYK010", "[Load<Holding>] Cart.Open cart, TimeProvider clock", "[Load<Holding>] Cart.Open cart, [Load<Limited>(Max = 5)] IReadOnlyList<Cart.Open> others, TimeProvider clock", "record Command(CartId Id, Name Name);", "record Command(CartId Id, Name Name, int Least);")]
     [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; public static class Elsewhere { [On] public static partial class Announce { static void Handle(Closed closed) { } } }")]
     [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Job(\"limits\")] public static partial class More { static void Handle() { } }")]
     [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Event(\"shop.closed\")] public sealed partial record ClosedAgain(CartId CartId);")]

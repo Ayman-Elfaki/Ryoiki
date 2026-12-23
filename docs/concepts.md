@@ -84,8 +84,9 @@ method that returns the specification, that is used instead, and it can ask for 
 5. Everything commits once.
 6. `Respond(state)`, if present, creates the response. Without one the endpoint answers 204.
 
-A feature with a route says who may call it: one or more `[Require<TPolicy>]`, which must all agree, or `[Public]`. Leaving
-out both does not compile (RYK012). `SignedIn` is the one policy that comes with Ryoiki.
+A feature with a route says who may call it: one or more `[Require<TPolicy>]`, which must all agree, or `[Public]`. A
+policy about a state is asked about every aggregate loaded in that state. Leaving out both does not compile (RYK012).
+`SignedIn` is the one policy that comes with Ryoiki.
 
 A feature whose message is called `Query`, or whose verb is `Get`, only reads. It never commits, so it cannot return a
 `Decision` or queue a job.
