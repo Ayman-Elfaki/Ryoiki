@@ -1,0 +1,40 @@
+# Changelog
+
+Nothing has been published yet. Until 1.0, any version may break.
+
+## 0.1.0 (unreleased)
+
+### Breaking
+
+- A feature with a route needs `[Require<TPolicy>]` or `[Public]` (RYK012). Editors offer both as a fix.
+- Every module database needs a migration: the queue tables have a `trace_parent` column and another index.
+- More code that used to compile and then failed is rejected:
+  - a feature with a `Query`, or a `Verb.Get` one, that returns a `Decision` or takes an `IJobScheduler` (RYK010);
+  - a cron expression that cannot be run, and two features with the same verb and route (RYK010);
+  - state, event or job data that JSON cannot restore, such as abstract types, `object` and tuples (RYK008);
+  - rules of a `[Value]` that are invalid or do not fit its type (RYK013).
+- Attempts are counted when an event or job starts, not when it is claimed. One that keeps ending its worker is given up
+  after `MaxAttempts`.
+- An event that only a later state of a workflow handles is retried instead of given up at once. So is an event whose
+  handlers all expect another version.
+- A 409 from `[Load]` no longer names the state of the aggregate. The log does.
+- `IAggregateStore` has a new method `Save`, and `IModulePump` a new method `GetStatus`. Own implementations need them.
+
+### Added
+
+- Traces and metrics under `Telemetry.Name`, and a health check: `AddHealthChecks().AddRyoiki()`.
+- `WorkerOptions.KeepDone` deletes finished events and jobs after a while.
+- `NonEmpty`, `EntityList`, and IDs and values as dictionary keys can be stored as JSON.
+- OpenAPI describes the lengths, bounds and patterns of values.
+- Code fixes for RYK002 and RYK012, and a link from every rule to its documentation.
+
+### Fixed
+
+- One job with an invalid cron expression stopped all jobs and workflow timeouts of its module.
+- A batch of events or jobs shared one lease, so the last ones could run twice.
+- Events of one decision could arrive in a different order than they were raised.
+- Behaviors did not see a caller being denied by `ICurrentUser.Id`.
+- Loading one aggregate and creating another of the same type failed.
+- Work that finished during a shutdown ran again, and a timeout while polling could stop the host.
+- Column names chosen in `OnRowsConfigured` were overwritten.
+- An application that got `Microsoft.AspNetCore.OpenApi` only through Ryoiki could not call `AddOpenApi`.
