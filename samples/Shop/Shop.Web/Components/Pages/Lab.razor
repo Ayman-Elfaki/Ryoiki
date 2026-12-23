@@ -1,0 +1,122 @@
+@page "/lab"
+@implements IDisposable
+@inject ShopClient Shop
+@inject ILogger<Lab> Logger
+
+<PageTitle>Lab · Kissa</PageTitle>
+
+<div class="heading">
+    <h1>Lab</h1>
+    <BbButton Disabled="_running" OnClick="RunAll">Run all but the last</BbButton>
+</div>
+<p class="lead">Each experiment sends real requests to the shop and compares the answers with what the documentation promises. They bring their own customer and products.</p>
+
+<ul class="experiments">
+    @foreach (var experiment in Experiments.All)
+    {
+        var result = _results.GetValueOrDefault(experiment);
+        <li @key="experiment">
+            <div class="heading">
+                <h2>@experiment.Title</h2>
+                @if (result is { Finished: true })
+                {
+                    <BbBadge Variant="@(result.Passed ? BadgeVariant.SoftSuccess : BadgeVariant.SoftDestructive)">@(result.Passed ? "As promised" : "Not as promised")</BbBadge>
+                }
+                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Disabled="_running" Loading="@(result is { Finished: false })" AriaLabel="@($"Run {experiment.Title}")" OnClick="() => Run([experiment])">Run</BbButton>
+            </div>
+            <p>@experiment.Shows @if (experiment.MovesClock) { <strong>Moves the shop's clock for everyone.</strong> }</p>
+            <p><code>@experiment.Part</code></p>
+            @if (result is not null)
+            {
+                @if (result.Run.Steps.Count > 0)
+                {
+                    <div class="scroll">
+                        <table class="grid">
+                            <thead><tr><th>Step</th><th>Expected</th><th>Actual</th></tr></thead>
+                            <tbody>
+                                @foreach (var step in result.Run.Steps)
+                                {
+                                    <tr class="@(step.Passed ? null : "failed")">
+                                        <td>
+                                            @step.What
+                                            @if (!string.IsNullOrEmpty(step.Answer))
+                                            {
+                                                <details><summary>Answer</summary><pre>@step.Answer</pre></details>
+                                            }
+                                        </td>
+                                        <td>@step.Expected</td>
+                                        <td>@step.Actual</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+                @if (result.Failure is { } failure)
+                {
+                    <BbAlert Variant="AlertVariant.Danger"><p>@failure</p></BbAlert>
+                }
+            }
+        </li>
+    }
+</ul>
+
+<Behind>
+    <Part Name="Result<T>" File="Shop.Host/Observability.cs">Errors are values. The HTTP layer turns each kind into one status and problem details. The host replaced <code>IErrorMapper</code> to add the trace.</Part>
+    <Part Name="Ryoiki.Testing" File="tests/Ryoiki.Integration.Tests/CatalogTests.cs">The same promises are tests in the repository, where due work runs on demand instead of by waiting.</Part>
+</Behind>
+
+@code {
+    private sealed class Outcome(LabRun run)
+    {
+        public LabRun Run => run;
+        public bool Finished { get; set; }
+        public string? Failure { get; set; }
+        public bool Passed => Failure is null && run.Steps.All(step => step.Passed);
+    }
+
+    private readonly Dictionary<Experiment, Outcome> _results = [];
+    private bool _running;
+    private bool _closed;
+
+    public void Dispose() => _closed = true;
+
+    private Task RunAll() => Run([.. Experiments.All.Where(experiment => !experiment.MovesClock)]);
+
+    private async Task Run(IReadOnlyList<Experiment> experiments)
+    {
+        _running = true;
+        foreach (var experiment in experiments)
+        {
+            if (_closed)
+            {
+                return;
+            }
+
+            var outcome = new Outcome(new LabRun(Shop, Show));
+            _results[experiment] = outcome;
+            Show();
+            try
+            {
+                await experiment.Run(outcome.Run);
+            }
+            catch (Exception exception)
+            {
+                Logger.LogError(exception, "The experiment {Experiment} failed.", experiment.Title);
+                outcome.Failure = exception.Message;
+            }
+
+            outcome.Finished = true;
+        }
+
+        _running = false;
+    }
+
+    private void Show()
+    {
+        if (!_closed)
+        {
+            StateHasChanged();
+        }
+    }
+}

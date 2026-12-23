@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <UseRyoiki>true</UseRyoiki>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Ryoiki/Ryoiki.csproj" />
+    <ProjectReference Include="../Shop.Orders.Contracts/Shop.Orders.Contracts.csproj" />
+  </ItemGroup>
+</Project>

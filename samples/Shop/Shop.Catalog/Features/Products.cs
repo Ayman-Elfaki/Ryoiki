@@ -1,0 +1,138 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using Ryoiki;
+using Shop.Catalog.Contracts;
+using Shop.Catalog.Domain;
+using Shop.Orders.Contracts;
+
+namespace Shop.Catalog.Features;
+
+/// <summary>Decides from the caller alone.</summary>
+public sealed class Staff : IPolicy
+{
+    public ValueTask<bool> Allows(ICurrentUser user, CancellationToken cancellationToken) => new(user.HasClaim("role", "staff"));
+}
+
+/// <summary>Decides from the caller and the message, before anything is loaded.</summary>
+public sealed class ManagerForLargeAmounts : IPolicy<Restock.Command>
+{
+    public const int Large = 100;
+
+    public ValueTask<bool> Allows(ICurrentUser user, Restock.Command message, CancellationToken cancellationToken) =>
+        new(message.Units.Value <= Large || user.HasClaim("role", "manager"));
+}
+
+/// <summary>Anyone may look around. The filters are the same rules that jobs load by, combined.</summary>
+[Feature(Verb.Get, "/products"), Public]
+public static partial class BrowseProducts
+{
+    public sealed partial record Query(IReadOnlyList<Category>? Category, Money? MaxPrice, bool? HideLow);
+
+    public sealed record Response(IReadOnlyList<Item> Products);
+
+    public sealed record Item(ProductId Id, Sku Sku, ProductName Name, Category Category, Money Price, int Stock, bool IsLow);
+
+    static async Task<Response> Handle(
+        Query query, CatalogDb.Reads reads, IOptions<ReorderOptions> options, CancellationToken cancellationToken)
+    {
+        var low = new LowOnStock(options.Value.Below);
+        List<ISpecification<Product.Listed>> rules = [];
+        if (query.Category is { Count: > 0 } categories)
+        {
+            rules.Add(categories.Select(category => (ISpecification<Product.Listed>)new InCategory(category))
+                .Aggregate((left, right) => left | right));
+        }
+
+        if (query.MaxPrice is { } price)
+        {
+            rules.Add(new CostsAtMost(price));
+        }
+
+        if (query.HideLow == true)
+        {
+            rules.Add(!(ISpecification<Product.Listed>)low);
+        }
+
+        // Without a rule everything on sale is shown, also what is sold out just now.
+        var products = rules.Count > 0
+            ? reads.Products.Where(rules.Aggregate((left, right) => left & right))
+            : reads.Products.Where(row => row.State != nameof(Product.Discontinued));
+
+        return new Response(await products.OrderBy(row => row.Sku)
+            .Select(row => new Item(row.Id, row.Sku, row.Name, row.Category!.Value, row.Price!, row.Stock ?? 0, (row.Stock ?? 0) < low.Below))
+            .ToListAsync(cancellationToken));
+    }
+}
+
+[Feature(Verb.Post, "/products"), Require<Staff>]
+public static partial class ListProduct
+{
+    public sealed partial record Command(Sku Sku, ProductName Name, Category Category, Money Price, Quantity Stock);
+
+    public sealed record Response(ProductId Id);
+
+    static Decision<Product.Listed> Handle(Command command) => Product.List(
+        ProductId.New(), command.Sku, command.Name, command.Category, command.Price, command.Stock);
+
+    static Response Respond(Product.Listed product) => new(product.Id);
+}
+
+/// <summary>
+/// Without a route it can only be called from code, through its generated <c>Handler</c>. The host fills an empty
+/// catalog with it, where nobody is signed in.
+/// </summary>
+[Feature]
+public static partial class ImportProduct
+{
+    public sealed partial record Command(Sku Sku, ProductName Name, Category Category, Money Price, Quantity Stock);
+
+    static Decision<Product.Listed> Handle(Command command) => Product.List(
+        ProductId.New(), command.Sku, command.Name, command.Category, command.Price, command.Stock);
+}
+
+[Feature(Verb.Put, "/products/{id}/price"), Require<Staff>]
+public static partial class ChangePrice
+{
+    public sealed partial record Command(ProductId Id, Money Price);
+
+    static Decision<Product.Listed> Handle(Command command, [Load] Product.Listed product) => product.ChangePrice(command.Price);
+}
+
+[Feature(Verb.Patch, "/products/{id}"), Require<Staff>]
+public static partial class EditProduct
+{
+    public sealed partial record Command(ProductId Id, ProductName? Name, Category? Category);
+
+    static IEnumerable<Violation> Validate(Command command) => command is { Name: null, Category: null }
+        ? [new Violation("name", "Change the name, the category or both."), new Violation("category", "Change the name, the category or both.")]
+        : [];
+
+    static Decision<Product.Listed> Handle(Command command, [Load] Product.Listed product) => product.Edit(command.Name, command.Category);
+}
+
+/// <summary>Both policies must agree.</summary>
+[Feature(Verb.Post, "/products/{id}/restock"), Require<Staff>, Require<ManagerForLargeAmounts>]
+public static partial class Restock
+{
+    public sealed partial record Command(ProductId Id, Quantity Units);
+
+    static Decision<Product.Listed> Handle(Command command, [Load] Product product) => product switch
+    {
+        Product.Listed listed => listed.Restock(command.Units),
+        Product.SoldOut soldOut => soldOut.Restock(command.Units),
+        Product.Discontinued => CatalogErrors.Discontinued,
+    };
+}
+
+[Feature(Verb.Delete, "/products/{id}"), Require<Staff>]
+public static partial class DiscontinueProduct
+{
+    public sealed partial record Command(ProductId Id);
+
+    static Decision<Product.Discontinued> Handle(Command command, [Load] Product product) => product switch
+    {
+        Product.Listed listed => listed.Discontinue(),
+        Product.SoldOut soldOut => soldOut.Discontinue(),
+        Product.Discontinued => CatalogErrors.Discontinued,
+    };
+}

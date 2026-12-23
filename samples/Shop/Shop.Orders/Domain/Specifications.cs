@@ -22,3 +22,10 @@ public sealed partial record StaleDraft(DateTimeOffset Before)
 {
     private Expression<Func<Order.Draft, bool>> Criteria() => order => order.OpenedAt < Before;
 }
+
+[Specification]
+public sealed partial record DraftAtAnotherPrice(Sku Sku, Money Price)
+{
+    private Expression<Func<Order.Draft, bool>> Criteria() =>
+        order => order.Lines.Any(line => line.Sku == Sku && line.Price != Price);
+}

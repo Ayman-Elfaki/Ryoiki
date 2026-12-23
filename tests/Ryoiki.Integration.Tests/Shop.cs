@@ -12,6 +12,7 @@ using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 using Ryoiki.EntityFrameworkCore;
 using Shop.Billing;
+using Shop.Catalog;
 using Shop.Orders;
 using Testcontainers.PostgreSql;
 
@@ -34,6 +35,7 @@ public sealed class Postgres : IAsyncLifetime
             await using var scope = shop.Services.CreateAsyncScope();
             await scope.ServiceProvider.GetRequiredService<OrdersDb>().Database.MigrateAsync();
             await scope.ServiceProvider.GetRequiredService<BillingDb>().Database.MigrateAsync();
+            await scope.ServiceProvider.GetRequiredService<CatalogDb>().Database.MigrateAsync();
         }
 
         NpgsqlConnection.ClearAllPools();
@@ -109,9 +111,14 @@ public sealed class ShopApp(string connection, FakeTimeProvider? clock = null, A
         return await command.ExecuteNonQueryAsync();
     }
 
-    public HttpClient For(Guid? user)
+    public HttpClient For(Guid? user, string? role = null)
     {
         var client = CreateClient();
+        if (role is not null)
+        {
+            client.DefaultRequestHeaders.Add("X-Role", role);
+        }
+
         if (user is { } id)
         {
             client.DefaultRequestHeaders.Add("X-User", id.ToString());

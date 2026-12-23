@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Ryoiki;
 using Shop.Billing.Contracts;
+using Shop.Catalog.Contracts;
 using Shop.Orders.Contracts;
 using Shop.Orders.Domain;
 
@@ -12,6 +13,12 @@ internal sealed class OrderLookup(OrdersDb.Reads reads) : IOrderLookup
 {
     public Task<bool> Exists(OrderId id, CancellationToken cancellationToken) =>
         reads.Orders.AnyAsync(row => row.Id == id, cancellationToken);
+
+    public Task<bool> IsPlaced(OrderId id, CancellationToken cancellationToken) =>
+        reads.Orders.AnyAsync(row => row.Id == id && row.State == nameof(Order.Placed), cancellationToken);
+
+    public Task<bool> IsOwnedBy(OrderId id, CustomerId customer, CancellationToken cancellationToken) =>
+        reads.Orders.AnyAsync(row => row.Id == id && row.Customer == customer, cancellationToken);
 }
 
 [Job("expire-drafts", Cron = "0 3 * * *")]
@@ -21,6 +28,36 @@ public static partial class ExpireDrafts
 
     static IEnumerable<Decision<Order.Cancelled>> Handle([Load<StaleDraft>(Max = 100)] IReadOnlyList<Order.Draft> drafts) =>
         drafts.Select(draft => draft.Expire());
+}
+
+/// <summary>
+/// Any number of drafts may hold the product, and an event handler commits all or nothing. So it leaves them to a job.
+/// </summary>
+[On]
+public static partial class FollowPriceChange
+{
+    static void Handle(PriceChanged changed, IJobScheduler jobs, TimeProvider clock) =>
+        RepriceDrafts.Enqueue(jobs, new RepriceDrafts.Args(changed.Sku, changed.Price), clock.GetUtcNow());
+}
+
+/// <summary>Finds only drafts that still have another price. A full batch means there may be more, so it runs again.</summary>
+[Job("reprice-drafts")]
+public static partial class RepriceDrafts
+{
+    private const int Batch = 100;
+
+    public sealed record Args(Sku Sku, Money Price);
+
+    static IEnumerable<Decision<Order.Draft>> Handle(
+        Args args, [Load<DraftAtAnotherPrice>(Max = Batch)] IReadOnlyList<Order.Draft> drafts, IJobScheduler jobs, TimeProvider clock)
+    {
+        if (drafts.Count == Batch)
+        {
+            Enqueue(jobs, args, clock.GetUtcNow());
+        }
+
+        return drafts.Select(draft => draft.Reprice(args.Sku, args.Price));
+    }
 }
 
 /// <summary>A queued job, scheduled by the event handler below in the same transaction.</summary>
@@ -40,12 +77,23 @@ public static partial class ScheduleReceipt
         SendReceipt.Enqueue(jobs, new SendReceipt.Args(placed.OrderId, placed.Customer), clock.GetUtcNow());
 }
 
+/// <summary>The same for orders placed before the upgrade. Their customers want a receipt too.</summary>
+[On]
+public static partial class ScheduleReceiptV1
+{
+    static void Handle(OrderPlacedV1 placed, IJobScheduler jobs, TimeProvider clock) =>
+        SendReceipt.Enqueue(jobs, new SendReceipt.Args(placed.OrderId, placed.Customer), clock.GetUtcNow());
+}
+
 /// <summary>Waits for the payment of a placed order, and gives up after three days.</summary>
 [Workflow]
 public closed partial record Fulfilment(OrderId Id)
 {
     [On]
     public static Decision<AwaitingPayment> Begin(OrderPlaced placed) => new AwaitingPayment(placed.OrderId, placed.Total);
+
+    [On]
+    public static Decision<AwaitingPayment> BeginV1(OrderPlacedV1 placed) => new AwaitingPayment(placed.OrderId, placed.Total);
 
     public sealed partial record AwaitingPayment(OrderId Id, Money Due) : Fulfilment(Id)
     {
@@ -54,11 +102,28 @@ public closed partial record Fulfilment(OrderId Id)
             ? new Completed(Id, payment.Amount)
             : new DomainError("payment.too_low", $"{Due} is due.");
 
+        /// <summary>The event names two orders, so <c>Key</c> says which of them this workflow is about.</summary>
+        [On(Key = nameof(OrderReplaced.OrderId))]
+        public Decision<Superseded> Replace(OrderReplaced replaced) => new Superseded(Id, replaced.By);
+
         [On(After = "3.00:00:00")]
         public Decision<Abandoned> GiveUp() => new Abandoned(Id).Raise(new PaymentOverdue(Id));
     }
 
-    public sealed partial record Completed(OrderId Id, Money Paid) : Fulfilment(Id);
+    public sealed partial record Completed(OrderId Id, Money Paid) : Fulfilment(Id)
+    {
+        [On(Key = nameof(OrderReplaced.OrderId))]
+        public Decision<RefundDue> Replace(OrderReplaced replaced) => new RefundDue(Id, Paid);
+    }
+
+    public sealed partial record Superseded(OrderId Id, OrderId By) : Fulfilment(Id)
+    {
+        /// <summary>Events of two modules arrive in any order, so the payment can be the last to come.</summary>
+        [On]
+        public Decision<RefundDue> Pay(PaymentReceived payment) => new RefundDue(Id, payment.Amount);
+    }
+
+    public sealed partial record RefundDue(OrderId Id, Money Paid) : Fulfilment(Id);
 
     public sealed partial record Abandoned(OrderId Id) : Fulfilment(Id);
 }

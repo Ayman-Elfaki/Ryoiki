@@ -16,7 +16,7 @@ partial class OrdersDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223175632_QueueUpkeep";
+    public override string LastMigrationId => "20261223212230_ReplacedOrders";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -243,6 +243,8 @@ partial class OrdersDbModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
+                b.HasIndex("Customer");
+
                 b.ToTable("orders", "orders");
             });
 
@@ -251,6 +253,10 @@ partial class OrdersDbModelSnapshot : ModelSnapshot
                 b.Property<Guid>("Id")
                     .HasColumnType("uuid")
                     .HasColumnName("id");
+
+                b.Property<Guid?>("By")
+                    .HasColumnType("uuid")
+                    .HasColumnName("by");
 
                 b.Property<decimal?>("Due")
                     .HasColumnType("numeric")

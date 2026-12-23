@@ -1,0 +1,180 @@
+@page "/"
+@inherits ShopPage
+
+<PageTitle>Store · Kissa</PageTitle>
+
+<div class="split">
+    <section>
+        <h1>Coffee, tea and what you need to make them</h1>
+
+        <div class="filters" role="group" aria-label="Filters">
+            @foreach (var category in Enum.GetValues<Category>())
+            {
+                <span>
+                    <BbCheckbox Id="@($"category-{category}")" Checked="_categories.Contains(category)" CheckedChanged="() => Toggle(category)" />
+                    <BbLabel For="@($"category-{category}")">@category</BbLabel>
+                </span>
+            }
+            <span>
+                <BbLabel For="max-price">Up to €</BbLabel>
+                <BbInput Id="max-price" Class="amount" Type="InputType.Number" UpdateTiming="UpdateTiming.Debounced" ValueChanged="LimitPrice" />
+            </span>
+            <span>
+                <BbCheckbox Id="hide-low" Checked="_hideLow" CheckedChanged="HideLow" />
+                <BbLabel For="hide-low">Hide what is running low</BbLabel>
+            </span>
+        </div>
+
+        @if (Problem is { } problem)
+        {
+            <Refusal Problem="problem" />
+        }
+        else if (_products is null)
+        {
+            <BbSpinner />
+        }
+        else if (_products.Count == 0)
+        {
+            <BbEmpty Title="Nothing matches" Description="Remove a filter to see more." />
+        }
+        else
+        {
+            <ul class="products">
+                @foreach (var product in _products)
+                {
+                    <li @key="product.Id">
+                        <div class="kind">@product.Category</div>
+                        <h2>@product.Name.Value</h2>
+                        <div class="sku">@product.Sku.Value</div>
+                        <div class="buy">
+                            <span class="price">@product.Price.Euro()</span>
+                            @if (product.Stock == 0)
+                            {
+                                <BbBadge Variant="BadgeVariant.Secondary">Sold out</BbBadge>
+                            }
+                            else
+                            {
+                                <span class="@(product.IsLow ? "stock low" : "stock")">@product.Stock left</span>
+                                <BbButton Size="ButtonSize.Small" Disabled="IsBusy" AriaLabel="@($"Add {product.Name.Value}")" OnClick="() => Add(product)">Add</BbButton>
+                            }
+                        </div>
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+
+    <aside class="basket" aria-label="Your draft">
+        <h2>Your draft</h2>
+        @if (Session.Current.Id is null)
+        {
+            <p class="muted">Anyone can look around. Sign in to order something.</p>
+        }
+        else if (_draft is null)
+        {
+            <p class="muted">Add a product to start an order.</p>
+        }
+        else
+        {
+            <OrderLines Order="_draft" IsBusy="IsBusy" Remove="Remove" />
+            <div class="actions">
+                <BbButton Disabled="IsBusy" OnClick="Place">Place order</BbButton>
+                <BbButton Variant="ButtonVariant.Ghost" Href="@($"/orders/{_draft.Id}")">Open</BbButton>
+            </div>
+        }
+    </aside>
+</div>
+
+<Behind>
+    <Part Name="[Public]" File="Shop.Catalog/Features/Products.cs">The catalog is open to everyone. Without it a feature that requires nobody does not compile.</Part>
+    <Part Name="[Specification]" File="Shop.Catalog/Domain/Specifications.cs">Each filter is a rule, combined with <code>&amp;</code>, <code>|</code> and <code>!</code> into one SQL query.</Part>
+    <Part Name="[Load<DraftOwnedBy>]" File="Shop.Orders/Features/Orders.cs">Adding a product loads your draft. The draft of someone else is simply not found.</Part>
+    <Part Name="ICatalogLookup" File="Shop.Catalog.Contracts/Catalog.cs">Orders asks the catalog for the price through its contract, never through its tables.</Part>
+    <Part Name="[Event]" File="Shop.Catalog/Background.cs">Placing an order raises <code>OrderPlaced</code>. The catalog hears it and sets the units aside, so watch the stock.</Part>
+</Behind>
+
+@code {
+    private readonly HashSet<Category> _categories = [];
+    private decimal? _maxPrice;
+    private bool _hideLow;
+    private IReadOnlyList<ProductItem>? _products;
+    private OrderDetails? _draft;
+
+    [Inject]
+    private NavigationManager Navigation { get; set; } = null!;
+
+    protected override async Task Load()
+    {
+        var query = string.Join('&', [
+            .. _categories.Select(category => $"category={category}"),
+            .. _maxPrice is { } price ? [FormattableString.Invariant($"maxPrice={price}")] : Array.Empty<string>(),
+            .. _hideLow ? ["hideLow=true"] : Array.Empty<string>()]);
+        var products = await Shop.Get($"/products?{query}");
+        Problem = products.Problem;
+        _products = products.Ok ? products.Read<ProductList>().Products : null;
+        _draft = await FindDraft();
+    }
+
+    private async Task<OrderDetails?> FindDraft()
+    {
+        if (Session.Current.Id is null
+            || await Shop.Get("/orders") is not { Ok: true } orders
+            || orders.Read<OrderList>().Orders.FirstOrDefault(order => order.State == "Draft") is not { } draft)
+        {
+            return null;
+        }
+
+        var details = await Shop.Get($"/orders/{draft.Id}");
+        return details.Ok ? details.Read<OrderDetails>() : null;
+    }
+
+    private Task Toggle(Category category)
+    {
+        if (!_categories.Remove(category))
+        {
+            _categories.Add(category);
+        }
+
+        return Refresh();
+    }
+
+    private Task LimitPrice(string? text)
+    {
+        _maxPrice = decimal.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, out var price) ? price : null;
+        return Refresh();
+    }
+
+    private Task HideLow(bool hide)
+    {
+        _hideLow = hide;
+        return Refresh();
+    }
+
+    private Task Add(ProductItem product) => Do(async () =>
+    {
+        var order = _draft?.Id;
+        if (order is null)
+        {
+            var opened = await Shop.Post("/orders", new { });
+            if (!opened.Ok)
+            {
+                return opened;
+            }
+
+            order = opened.Read<Opened>().Id;
+        }
+
+        return await Shop.Post($"/orders/{order}/products", new { product.Sku, Quantity = 1 });
+    }, $"{product.Name.Value} added.");
+
+    private Task Remove(Sku sku) => Do(() => Shop.Delete($"/orders/{_draft!.Id}/lines/{sku.Value}"), $"{sku.Value} removed.");
+
+    private async Task Place()
+    {
+        var id = _draft!.Id;
+        if ((await Do(() => Shop.Post($"/orders/{id}/place"), "Order placed.")).Ok)
+        {
+            Navigation.NavigateTo($"/orders/{id}");
+        }
+    }
+}

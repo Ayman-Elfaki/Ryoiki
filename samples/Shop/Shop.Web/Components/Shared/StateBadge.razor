@@ -1,0 +1,22 @@
+<BbBadge Variant="Variant">@Text</BbBadge>
+
+@code {
+    [Parameter, EditorRequired]
+    public required string State { get; set; }
+
+    private string Text => State switch
+    {
+        "AwaitingPayment" => "Awaiting payment",
+        "RefundDue" => "Refund due",
+        _ => State.Length > 0 ? char.ToUpperInvariant(State[0]) + State[1..] : State,
+    };
+
+    private BadgeVariant Variant => State switch
+    {
+        "Completed" or "done" => BadgeVariant.SoftSuccess,
+        "Placed" => BadgeVariant.SoftInfo,
+        "AwaitingPayment" or "RefundDue" or "retry" => BadgeVariant.SoftWarning,
+        "Cancelled" or "Abandoned" or "dead" => BadgeVariant.SoftDestructive,
+        _ => BadgeVariant.Secondary,
+    };
+}

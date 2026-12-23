@@ -1,0 +1,161 @@
+@page "/operations"
+@inherits ShopPage
+
+<PageTitle>Operations · Kissa</PageTitle>
+
+<h1>Operations</h1>
+
+@if (Problem is { } problem)
+{
+    <Refusal Problem="problem" Hint="These endpoints exist in development only." />
+}
+
+@if (_clock is { } clock)
+{
+    <div class="bar">
+        <div>
+            <div class="muted">The shop's clock</div>
+            <div class="clock">@clock.Now.ToString("yyyy-MM-dd HH:mm:ss") UTC</div>
+            <div class="muted">@(clock.Ahead == TimeSpan.Zero ? "Real time" : $"{clock.Ahead.TotalDays:0.##} days ahead")</div>
+        </div>
+        <div class="actions">
+            <BbButton Variant="ButtonVariant.Outline" Disabled="IsBusy" OnClick="@(() => Advance(1, "One hour later."))">+1 hour</BbButton>
+            <BbButton Variant="ButtonVariant.Outline" Disabled="IsBusy" OnClick="@(() => Advance(73, "Three days later. Unpaid orders are cancelled."))">+3 days</BbButton>
+            <BbButton Variant="ButtonVariant.Outline" Disabled="IsBusy" OnClick="@(() => Advance(24 * 31, "A month later. Forgotten drafts expire."))">+31 days</BbButton>
+        </div>
+        <div>
+            <div class="muted">Health</div>
+            <BbBadge Variant="@(_health == "Healthy" ? BadgeVariant.SoftSuccess : BadgeVariant.SoftWarning)">@_health</BbBadge>
+        </div>
+    </div>
+}
+
+@if (_queues is not null)
+{
+    <h2>Work</h2>
+    <div class="scroll">
+        <table class="grid">
+            <thead><tr><th>Module</th><th>Queue</th><th class="number">Waiting</th><th class="number">Done</th><th class="number">Dead</th><th><span class="hidden">Show</span></th></tr></thead>
+            <tbody>
+                @foreach (var queue in _queues)
+                {
+                    var key = $"{queue.Module}/{queue.Name}";
+                    <tr @key="key" class="@(key == _selected ? "selected" : null)">
+                        <td>@queue.Module</td>
+                        <td>@queue.Name</td>
+                        <td class="number">@queue.Waiting</td>
+                        <td class="number">@queue.Done</td>
+                        <td class="number">@if (queue.Dead > 0) { <BbBadge Variant="BadgeVariant.SoftDestructive">@queue.Dead</BbBadge> } else { @queue.Dead }</td>
+                        <td class="number"><BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" AriaLabel="@($"Show {key}")" OnClick="() => _selected = key">Show</BbButton></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    @if (Selected is { } selected)
+    {
+        <h2>Latest of @selected.Module @selected.Name</h2>
+        @if (selected.Latest.Count == 0)
+        {
+            <p class="muted">Nothing yet.</p>
+        }
+        else
+        {
+            <div class="scroll">
+                <table class="grid">
+                    <thead><tr><th>Name</th><th>State</th><th class="number">Attempts</th><th>Due</th><th>Failure</th><th>Trace</th><th><span class="hidden">Retry</span></th></tr></thead>
+                    <tbody>
+                        @foreach (var work in selected.Latest)
+                        {
+                            <tr @key="work.Id">
+                                <td>@work.Name</td>
+                                <td><StateBadge State="@work.State" /></td>
+                                <td class="number">@work.Attempts</td>
+                                <td>@work.DueAt.ToString("MM-dd HH:mm:ss")</td>
+                                <td class="wide">@work.Failure</td>
+                                <td><code title="@work.TraceId">@work.TraceId?[..8]</code></td>
+                                <td>@if (work.State == "dead") { <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Disabled="IsBusy" OnClick="() => Retry(selected, work)">Try again</BbButton> }</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    }
+}
+
+@if (_events is not null)
+{
+    <h2>Events delivered since the shop started</h2>
+    @if (_events.Count == 0)
+    {
+        <p class="muted">None yet. Place an order.</p>
+    }
+    else
+    {
+        <div class="scroll">
+            <table class="grid">
+                <thead><tr><th>Event</th><th class="number">Version</th><th>Outcome</th><th>Payload</th></tr></thead>
+                <tbody>
+                    @foreach (var delivered in _events.Take(20))
+                    {
+                        <tr>
+                            <td>@delivered.Name</td>
+                            <td class="number">@delivered.Version</td>
+                            <td><StateBadge State="@delivered.Outcome" /></td>
+                            <td class="wide"><code>@delivered.Payload</code> @delivered.Reason</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+}
+
+<Behind>
+    <Part Name="Outbox and jobs" File="Shop.Host/Demo/DemoEndpoints.cs">Events and jobs are rows, saved in the same commit as the decision that caused them. Work that keeps failing is given up and stays as dead.</Part>
+    <Part Name="IEventTransport" File="Shop.Host/Demo/DemoServices.cs">Replaced by one that also writes down each delivery. One for a message broker would take the same place.</Part>
+    <Part Name="TimeProvider" File="Shop.Host/Demo/DemoServices.cs">Ryoiki asks it for the time everywhere, so a clock that can be moved is enough to test three days.</Part>
+    <Part Name="ConfigureWorkers" File="Shop.Host/Program.cs">Gives up after 4 attempts here instead of 8, and forgets finished work after 7 days.</Part>
+    <Part Name="AddRyoiki()" File="Shop.Host/Program.cs">The health check is degraded while there is dead work. Traces and <code>ryoiki.*</code> metrics are in the Aspire dashboard.</Part>
+</Behind>
+
+@code {
+    private ShopClock? _clock;
+    private string _health = "";
+    private IReadOnlyList<WorkQueue>? _queues;
+    private IReadOnlyList<DeliveredEvent>? _events;
+    private string? _selected;
+
+    protected override bool IsLive => true;
+
+    /// <summary>The chosen queue, or else the first with dead work.</summary>
+    private WorkQueue? Selected =>
+        _queues?.FirstOrDefault(queue => $"{queue.Module}/{queue.Name}" == _selected) ?? _queues?.OrderByDescending(queue => queue.Dead).FirstOrDefault();
+
+    protected override async Task Load()
+    {
+        var clock = await Shop.Get("/demo/clock");
+        Problem = clock.Problem;
+        if (!clock.Ok)
+        {
+            (_clock, _queues, _events) = (null, null, null);
+            return;
+        }
+
+        _clock = clock.Read<ShopClock>();
+        _health = (await Shop.Get("/health")).Body;
+        _queues = await Shop.Get("/demo/queues") is { Ok: true } queues ? queues.Read<IReadOnlyList<WorkQueue>>() : _queues;
+        _events = await Shop.Get("/demo/events") is { Ok: true } events ? events.Read<IReadOnlyList<DeliveredEvent>>() : _events;
+    }
+
+    private Task Advance(int hours, string done) => Do(() => Shop.Post("/demo/clock", new { Hours = hours }), done);
+
+    private Task Retry(WorkQueue queue, WorkItem work)
+    {
+        // Stay here to see it run, also when this queue has no more dead work.
+        _selected = $"{queue.Module}/{queue.Name}";
+        return Do(() => Shop.Post($"/demo/queues/{queue.Module}/{queue.Name}/{work.Id}/retry"), $"{work.Name} runs again.");
+    }
+}

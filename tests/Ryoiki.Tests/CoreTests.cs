@@ -127,7 +127,8 @@ public sealed class CoreTests
     [Fact]
     public void Events_survive_json()
     {
-        var placed = new OrderPlaced(OrderId.New(), CustomerId.New(), Value(Money.Parse(12.5m)), Now);
+        var product = new OrderedProduct(Value(Sku.Parse("A-1")), Value(Quantity.Parse(2)));
+        var placed = new OrderPlaced(OrderId.New(), CustomerId.New(), Value(Money.Parse(12.5m)), NonEmpty.From([product])!, Now);
         var json = JsonSerializer.Serialize(placed);
 
         Assert.Equal(placed, JsonSerializer.Deserialize<OrderPlaced>(json));

@@ -5,6 +5,8 @@
   <ItemGroup>
     <ProjectReference Include="../Shop.Orders/Shop.Orders.csproj" />
     <ProjectReference Include="../Shop.Billing/Shop.Billing.csproj" />
+    <ProjectReference Include="../Shop.Catalog/Shop.Catalog.csproj" />
+    <ProjectReference Include="../Shop.ServiceDefaults/Shop.ServiceDefaults.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />

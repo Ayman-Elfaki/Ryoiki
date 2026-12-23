@@ -1,11 +1,13 @@
-using System.Security.Claims;
-using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Options;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using OpenTelemetry.Trace;
 using Ryoiki;
 using Ryoiki.AspNetCore;
 using Ryoiki.EntityFrameworkCore;
+using Shop.Host;
+using Shop.Host.Demo;
+using Shop.ServiceDefaults;
 
 [assembly: RyoikiHost]
 
@@ -13,31 +15,48 @@ var builder = WebApplication.CreateBuilder(args);
 var connection = builder.Configuration.GetConnectionString("shop")
     ?? "Host=localhost;Username=postgres;Password=postgres;Database=shop";
 
-builder.Services.AddRyoiki(ryoiki => ryoiki.UseDatabase((options, schema) =>
-    options.UseNpgsql(connection, npgsql => npgsql
+builder.AddServiceDefaults();
+builder.Services.AddOpenTelemetry()
+    .WithTracing(tracing => tracing.AddSource(Telemetry.Name, "Npgsql").SetSampler(new ParentBasedSampler(new WithoutPolling())))
+    .WithMetrics(metrics => metrics.AddMeter(Telemetry.Name));
+
+builder.Services.AddRyoiki(ryoiki => ryoiki
+    .UseDatabase((options, schema) => options.UseNpgsql(connection, npgsql => npgsql
         .MigrationsAssembly("Shop.Host")
-        .MigrationsHistoryTable("migrations", schema))));
+        .MigrationsHistoryTable("migrations", schema)))
+    .ConfigureWorkers(workers =>
+    {
+        workers.KeepDone = TimeSpan.FromDays(7);
+        workers.MaxAttempts = builder.Configuration.GetValue("Workers:MaxAttempts", workers.MaxAttempts);
+    }));
+
+// Whatever is registered after AddRyoiki replaces its default.
+builder.Services.Replace(ServiceDescriptor.Singleton<IErrorMapper, TracedErrorMapper>());
+if (builder.Environment.IsDevelopment())
+{
+    builder.Services.AddDemo();
+}
+
 builder.Services.AddHealthChecks().AddRyoiki();
 builder.Services.AddOpenApi(options => options.AddRyoiki());
 builder.Services.AddAuthentication("Demo").AddScheme<AuthenticationSchemeOptions, DemoAuthentication>("Demo", null);
 
 var app = builder.Build();
+if (args is ["migrate"])
+{
+    await Database.Prepare(app.Services);
+    return;
+}
+
 app.UseAuthentication();
 app.MapOpenApi();
-app.MapHealthChecks("/health");
+app.MapServiceDefaults();
 app.MapRyoiki();
-app.Run();
-
-/// <summary>For the sample only: trusts an <c>X-User</c> header. Use a real scheme in a real application.</summary>
-internal sealed class DemoAuthentication(
-    IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
-    : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+if (app.Environment.IsDevelopment())
 {
-    protected override Task<AuthenticateResult> HandleAuthenticateAsync() =>
-        Task.FromResult(Guid.TryParse(Request.Headers["X-User"], out var user)
-            ? AuthenticateResult.Success(new AuthenticationTicket(
-                new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", user.ToString())], Scheme.Name)), Scheme.Name))
-            : AuthenticateResult.NoResult());
+    app.MapDemo();
 }
+
+app.Run();
 
 public partial class Program;

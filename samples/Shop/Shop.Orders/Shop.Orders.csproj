@@ -8,6 +8,7 @@
     <ProjectReference Include="../../../src/Ryoiki.EntityFrameworkCore/Ryoiki.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../Shop.Orders.Contracts/Shop.Orders.Contracts.csproj" />
     <ProjectReference Include="../Shop.Billing.Contracts/Shop.Billing.Contracts.csproj" />
+    <ProjectReference Include="../Shop.Catalog.Contracts/Shop.Catalog.Contracts.csproj" />
     <ProjectReference Include="../Shop.Auditing/Shop.Auditing.csproj" />
   </ItemGroup>
 </Project>

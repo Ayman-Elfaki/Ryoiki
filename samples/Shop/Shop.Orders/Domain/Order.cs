@@ -6,15 +6,6 @@ namespace Shop.Orders.Domain;
 [Id]
 public readonly partial record struct OrderLineId;
 
-[Value<string>(MaxLength = 32, Pattern = "^[A-Z0-9-]+$")]
-public sealed partial record Sku
-{
-    static partial void Normalize(ref string value) => value = value.ToUpperInvariant();
-}
-
-[Value<int>(Min = 1, Max = 999)]
-public sealed partial record Quantity;
-
 [Entity]
 public sealed partial record OrderLine(OrderLineId Id, Sku Sku, Quantity Quantity, Money Price)
 {
@@ -27,6 +18,8 @@ public sealed record Address(string Street, string City);
 public static class OrderErrors
 {
     public static readonly DomainError Empty = new("order.empty", "An order needs at least one line.");
+
+    public static readonly DomainError OutOfStock = new("order.out_of_stock", "There are not enough units left.");
 
     public static readonly DomainError TooManyLines = new("order.too_many_lines", "An order can have at most 50 lines.");
 }
@@ -50,10 +43,15 @@ public closed partial record Order(OrderId Id)
             (Decision<Draft>)this,
             (decision, line) => decision.Then(next => next.Add(OrderLine.Create(OrderLineId.New(), line.Sku, line.Quantity, line.Price))));
 
+        /// <summary>An order that is not placed yet follows the catalog.</summary>
+        public Decision<Draft> Reprice(Sku sku, Money price) =>
+            this with { Lines = [.. Lines.Select(line => line.Sku == sku ? line with { Price = price } : line)] };
+
         public Decision<Cancelled> Merge() => new Cancelled(Id, Customer, "merged");
 
         public Decision<Placed> Place(DateTimeOffset at) => NonEmpty.From(Lines) is { } lines
-            ? new Placed(Id, Customer, lines, ShipTo, at).Raise(new OrderPlaced(Id, Customer, Pricing.Total(lines), at))
+            ? new Placed(Id, Customer, lines, ShipTo, at).Raise(new OrderPlaced(
+                Id, Customer, Pricing.Total(lines), NonEmpty.From(lines.Select(line => new OrderedProduct(line.Sku, line.Quantity)))!, at))
             : OrderErrors.Empty;
 
         public Decision<Cancelled> Expire() => new Cancelled(Id, Customer, "expired");
@@ -64,6 +62,14 @@ public closed partial record Order(OrderId Id)
     {
         public Decision<Cancelled> Cancel(string reason) =>
             new Cancelled(Id, Customer, reason).Raise(new OrderCancelled(Id, reason));
+
+        public Decision<Cancelled> Replace(OrderId by) =>
+            new Cancelled(Id, Customer, "replaced").Raise(new OrderReplaced(Id, by));
+
+        /// <summary>A new draft with the same lines, as new ones, because the old ones belong to this order.</summary>
+        public Decision<Draft> Copy(OrderId id, DateTimeOffset at) => Lines.Aggregate(
+            Open(id, Customer, ShipTo, at),
+            (decision, line) => decision.Then(next => next.Add(OrderLine.Create(OrderLineId.New(), line.Sku, line.Quantity, line.Price))));
     }
 
     public sealed partial record Cancelled(OrderId Id, CustomerId Customer, string Reason) : Order(Id);
