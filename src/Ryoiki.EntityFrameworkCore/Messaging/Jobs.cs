@@ -24,9 +24,11 @@ public sealed class JobRunner<TDb>(
     {
         await using var scope = Scopes.CreateAsyncScope();
         var module = scope.ServiceProvider.GetRequiredService<TDb>().Module;
+
+        // Not dead at once: while a new version is rolled out, an old host also gets the jobs that only the new one knows.
         return definitions.FirstOrDefault(job => job.Module == module && job.Name == row.Name) is { } definition
             ? await definition.Run(scope.ServiceProvider, row.Args, cancellationToken)
-            : new Delivery.Dead($"No job is named {row.Name}.");
+            : new Delivery.Retry($"No job is named {row.Name}.");
     }
 
     protected override async Task Prepare(TDb db, CancellationToken cancellationToken)

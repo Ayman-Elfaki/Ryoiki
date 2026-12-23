@@ -28,6 +28,19 @@ public sealed class WorkerOptions
     /// <summary>The wait after the given failed attempt, counted from 1.</summary>
     public Func<int, TimeSpan> RetryDelay { get; set; } =
         attempt => TimeSpan.FromSeconds(Math.Min(Math.Pow(2, attempt), 300));
+
+    /// <summary>Some values would stop all work, or give it up without trying, and nothing would say why.</summary>
+    internal void Validate()
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(PollInterval, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(LeaseDuration, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThan(BatchSize, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaxAttempts, 1);
+        if (KeepDone is { } keep)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(keep, TimeSpan.Zero, nameof(KeepDone));
+        }
+    }
 }
 
 /// <summary>A queue that can be drained step by step.</summary>
@@ -74,15 +87,26 @@ public abstract class LeasedQueue<TDb, TRow>(
         foreach (var row in rows)
         {
             // A settled row never has this many attempts, so the last one ended together with its worker.
-            var neverEnded = row.Attempts >= options.MaxAttempts;
-            if (!neverEnded && !await Start(db, row, cancellationToken))
+            var attempts = row.Attempts;
+            var neverEnded = attempts >= options.MaxAttempts;
+            Delivery delivery;
+            try
             {
-                continue;
+                if (!neverEnded && !await Start(db, row, cancellationToken))
+                {
+                    continue;
+                }
+
+                delivery = await Telemetry.Background(db.Module, row.Name, row.TraceParent, () => neverEnded
+                    ? Task.FromResult(GiveUp(row, "The last one never ended."))
+                    : TryRun(row, cancellationToken));
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                await GiveBack(db, row, attempts);
+                throw;
             }
 
-            var delivery = await Telemetry.Background(db.Module, row.Name, row.TraceParent, () => neverEnded
-                ? Task.FromResult(GiveUp(row, "The last one never ended."))
-                : TryRun(row, cancellationToken));
             await Settle(db, row, delivery);
             settled++;
         }
@@ -132,6 +156,19 @@ public abstract class LeasedQueue<TDb, TRow>(
         return await db.Set<TRow>().Where(r => r.Id == row.Id && r.LeaseToken == row.LeaseToken).ExecuteUpdateAsync(
             set => set.SetProperty(r => r.LeaseUntil, until).SetProperty(r => r.Attempts, row.Attempts),
             cancellationToken) == 1;
+    }
+
+    /// <summary>
+    /// A shutdown is not the fault of the work it interrupts: the attempt does not count, and neither this row nor the rest
+    /// of the batch has to wait for the lease to expire. Not cancelled itself, because the shutdown has already begun.
+    /// </summary>
+    private static async Task GiveBack(TDb db, TRow row, int attempts)
+    {
+        await db.Set<TRow>().Where(r => r.Id == row.Id && r.LeaseToken == row.LeaseToken).ExecuteUpdateAsync(
+            set => set.SetProperty(r => r.Attempts, attempts), CancellationToken.None);
+        await db.Set<TRow>().Where(r => r.LeaseToken == row.LeaseToken).ExecuteUpdateAsync(
+            set => set.SetProperty(r => r.LeaseToken, (Guid?)null).SetProperty(r => r.LeaseUntil, (DateTimeOffset?)null),
+            CancellationToken.None);
     }
 
     private async Task<Delivery> TryRun(TRow row, CancellationToken cancellationToken)

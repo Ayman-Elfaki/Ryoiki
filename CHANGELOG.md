@@ -22,6 +22,9 @@ Nothing has been published yet. Until 1.0, any version may break.
 - A `Respond` method that does not take the new state is an error instead of being ignored (RYK010).
 - A handler that returns a list of decisions can no longer load a single aggregate as well (RYK010).
 - A feature, event handler or job that commits can no longer take the `Handler` of another feature that commits (RYK010).
+- A `[Job]`, or a handler that takes an `IJobScheduler`, needs a database class in its module (RYK009). Without one it compiled
+  but never ran.
+- `ConfigureWorkers` throws for values that cannot work, such as a `BatchSize` of 0.
 - A 409 from `[Load]` no longer names the state of the aggregate. The log does.
 - `IAggregateStore` has new methods `Save` and `Guard`, and `IModulePump` a new method `GetStatus`. Own implementations need them.
 
@@ -42,6 +45,10 @@ Nothing has been published yet. Until 1.0, any version may break.
   is saved now.
 - A feature that called another one while it worked on the same aggregate silently undid that change. That is a conflict now.
 - Jobs queued by a handler that returns a list of decisions were lost when one of the decisions met a conflict.
+- A shutdown counted as a failed attempt of the work it interrupted, so a long job could be given up without ever failing. The
+  attempt is given back now, and the lease is released.
+- A job that a host did not know was dead at once, even if it came from a newer version that was just being rolled out. It is
+  retried now.
 - What a feature had staged before it threw was saved by the next commit in the same scope.
 - A tuple of states could be turned into decisions outside their aggregate (RYK001).
 - Two decisions that each loaded what the other changed could both commit, although either ruled the other out.

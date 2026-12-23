@@ -13,7 +13,7 @@ into an error, they enforce what C# alone cannot. Generated code is exempt. Edit
 | <a id="ryk006"></a>RYK006 | Only generated code writes rows, tracks them or calls `SaveChanges` | Query with `Reads`, change through decisions |
 | <a id="ryk007"></a>RYK007 | A module does not reference another module | Reference its contracts assembly |
 | <a id="ryk008"></a>RYK008 | A property has one type across all states, does not use a reserved column name, and can be stored. What becomes JSON, including events and job arguments, can be read back without loss | Rename it, refer to another aggregate by ID, or use a sealed record |
-| <a id="ryk009"></a>RYK009 | One `[Module]` and at most one database class per assembly. Both are required once something needs them | Add the missing class |
+| <a id="ryk009"></a>RYK009 | One `[Module]` and at most one database class per assembly. Both are required once something needs them, such as an aggregate or a job | Add the missing class |
 | <a id="ryk010"></a>RYK010 | A feature, handler, job or workflow has a shape that can be wired up | The message says what is missing |
 | <a id="ryk011"></a>RYK011 | A specification uses only what SQL can express | See below |
 | <a id="ryk012"></a>RYK012 | A feature with a route has a `[Require<...>]` or `[Public]`, not both | `Require<SignedIn>`, or a policy of your own |

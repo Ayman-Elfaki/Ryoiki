@@ -1,5 +1,7 @@
 using System.Collections.Immutable;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Ryoiki.EntityFrameworkCore;
 using Ryoiki.Testing;
 using Shop.Orders.Contracts;
 using Shop.Orders.Domain;
@@ -166,6 +168,23 @@ public sealed class CoreTests
         public Result Guard(TAggregate aggregate) => throw new NotSupportedException();
 
         public Task<TState?> FindUnmoved<TState>(TId id, long stateVersion, CancellationToken cancellationToken) where TState : class, TAggregate => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public void Worker_options_that_cannot_work_are_rejected()
+    {
+        Action<WorkerOptions>[] wrong =
+        [
+            options => options.PollInterval = TimeSpan.Zero,
+            options => options.LeaseDuration = TimeSpan.FromSeconds(-1),
+            options => options.BatchSize = 0,
+            options => options.MaxAttempts = 0,
+            options => options.KeepDone = TimeSpan.Zero,
+        ];
+
+        Assert.All(wrong, configure => Assert.Throws<ArgumentOutOfRangeException>(
+            () => new RyoikiBuilder(new ServiceCollection()).ConfigureWorkers(configure)));
+        new RyoikiBuilder(new ServiceCollection()).ConfigureWorkers(options => options.KeepDone = TimeSpan.FromDays(3));
     }
 
     [Fact]

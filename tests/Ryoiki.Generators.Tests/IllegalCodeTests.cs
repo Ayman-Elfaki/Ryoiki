@@ -128,6 +128,12 @@ public sealed class IllegalCodeTests
     [InlineData("RYK011", "Expression<Func<Cart.Open, bool>> Criteria() => cart => cart.Limit > Least", "Expression<Func<string, bool>> Criteria() => text => text.Length > Least", "[Load<Limited>(Max = 10)] IReadOnlyList<Cart.Open> carts", "")]
     public Task Application(string id, params string[] changes) => Fails(id, Change(changes));
 
+    [Theory]
+    [InlineData("[Job(\"tick\", Every = \"01:00:00\")] public static partial class Tick { static void Handle() { } }")]
+    [InlineData("[Event(\"mine.done\")] public sealed partial record Done(int Number); [On] public static partial class Follow { static void Handle(Done done, IJobScheduler jobs) { } }")]
+    public Task Jobs_need_a_database(string code) =>
+        Fails("RYK009", $"[Module(\"mine\")] public static partial class MyModule; {code}");
+
     [Fact]
     public async Task A_module_cannot_reference_another_module()
     {
