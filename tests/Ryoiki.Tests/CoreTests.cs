@@ -196,6 +196,24 @@ public sealed class CoreTests
     }
 
     [Fact]
+    public void Work_is_tried_again_for_the_better_part_of_an_hour()
+    {
+        var options = new WorkerOptions();
+        var waits = Enumerable.Range(1, options.MaxAttempts - 1).Select(options.RetryDelay);
+        Assert.InRange(waits.Aggregate(TimeSpan.Zero, (sum, wait) => sum + wait), TimeSpan.FromMinutes(40), TimeSpan.FromHours(1));
+    }
+
+    [Fact]
+    public void An_event_that_holds_a_null_is_neither_read_nor_written()
+    {
+        const string Json = """{"OrderId":"0198c0de-0000-7000-8000-000000000001","Customer":"0198c0de-0000-7000-8000-000000000002","Total":1,"Products":[null],"At":"2027-01-01T00:00:00Z"}""";
+        Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<OrderPlaced>(Json, StoredJson.Options));
+
+        var broken = new OrderPlaced(OrderId.New(), CustomerId.New(), Value(Money.Parse(1)), NonEmpty.From([(OrderedProduct)null!])!, Now);
+        Assert.Throws<JsonException>(() => JsonSerializer.Serialize(broken, StoredJson.Options));
+    }
+
+    [Fact]
     public void Collections_survive_json()
     {
         var addresses = NonEmpty.Of(new Address("Main St 1", "Berlin"), new Address("High St 2", "London"));

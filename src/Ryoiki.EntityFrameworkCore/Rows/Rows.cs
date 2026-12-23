@@ -34,6 +34,9 @@ public interface IRowMapper<TAggregate, TId, TRow>
 {
     static abstract IQueryable<TRow> Include(IQueryable<TRow> rows);
 
+    /// <summary>Whether loading takes several queries, one per list of children.</summary>
+    static virtual bool IsSplit => false;
+
     static abstract Expression<Func<TRow, bool>> HasId(TId id);
 
     static abstract Expression<Func<TRow, TId>> Id { get; }

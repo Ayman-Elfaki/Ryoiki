@@ -40,7 +40,12 @@ public sealed class DataTests(Postgres postgres)
         await Store("""{"Text":"old","Mood":1}""");
         Assert.Equal(new Detail("old", Mood.Tense), (await Read(app, id)).Detail);
 
-        foreach (var corrupt in new[] { """{"Mood":1}""", """{"Text":null,"Mood":1}""", """{"Text":"no mood"}""", "null", "{" })
+        await Store("""{"Text":"new","Mood":"Calm","Tags":{"Names":["a"],"Blanks":[null,"b"]}}""");
+        Assert.Equal([null, "b"], (await Read(app, id)).Detail.Tags!.Blanks!.Value);
+        await Store("""{"Text":"new","Mood":"Calm","Tags":{"Names":["a"],"Blanks":null}}""");
+        Assert.Null((await Read(app, id)).Detail.Tags!.Blanks);
+
+        foreach (var corrupt in new[] { """{"Text":"x","Mood":1,"Tags":{"Names":["a",null]}}""", """{"Mood":1}""", """{"Text":null,"Mood":1}""", """{"Text":"no mood"}""", "null", "{" })
         {
             await Store(corrupt);
             await Assert.ThrowsAsync<CorruptStateException>(() => Read(app, id));
@@ -84,6 +89,15 @@ public sealed class DataTests(Postgres postgres)
         await Fails("groups[0][0]", """{"names":[],"cards":[],"groups":[[null]]}""");
         await Fails("more", """{"names":[],"cards":[],"more":{"a":{"phrase":"x"}}}""");
         await Fails("more", $$"""{"names":[],"cards":[],"more":{"a":{"id":"{{Id}}","phrase":null} } }""");
+
+        await Fails("more", """{"names":[],"cards":[],"more":{"a":null}}""");
+        await Fails("index", """{"names":[],"cards":[],"index":{"a":["b",null]}}""");
+        await Fails("index", """{"names":[],"cards":[],"index":{"a":null}}""");
+        await Fails("rows", """{"names":[],"cards":[],"rows":[{"a":null}]}""");
+        await Fails("rows", """{"names":[],"cards":[],"rows":[null]}""");
+        await Fails("box", """{"names":[],"cards":[],"box":{"labels":[null]}}""");
+        Assert.Equal(HttpStatusCode.OK, (await Post(
+            """{"names":[],"cards":[],"blanks":{"a":null},"index":{"a":["b"]},"rows":[{"a":"b"}],"box":{"labels":["a"],"notes":[null]}}""")).StatusCode);
 
         Task<HttpResponseMessage> Post(string json) =>
             client.PostAsync("/survey", new StringContent(json, Encoding.UTF8, "application/json"), Token);

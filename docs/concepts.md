@@ -55,10 +55,13 @@ copies the new state onto the row that was loaded, so EF Core updates only colum
   one parent at a time: if it also stays where it was, the commit throws. Give a copy an ID of its own.
 - JSON that lacks a value is not restored with nulls. What you add to such a record later must be nullable or have a default,
   because older data does not have it. An event can also get a new version instead. Enums are stored by name.
-- Requests are as strict. Only nulls inside a collection that JSON reads as a whole are not found, such as the values of a
-  dictionary in a request, or the items of a stored list.
-- Use `DateTimeOffset` for instants. It is stored in UTC, also inside a `[Value]`. A `DateTime` is handed to the database as it
-  is, and PostgreSQL refuses one that is not in UTC, unless you choose the column type `timestamp`.
+- Requests are as strict. That includes the items of collections at any depth, also in dictionaries. Nulls are not found
+  directly in a list that is itself the property of a state, in a generic record where the items are of a type parameter, and in
+  a collection type that does not say whether its items may be null, such as a class deriving from `List<string>`.
+- Instants are stored in UTC, also inside a `[Value]`. Prefer `DateTimeOffset`. A `DateTime` that does not say what it is counts
+  as UTC. For the time on a clock, choose a column type in `OnRowsConfigured`, such as `timestamp`. Then nothing is converted.
+- An aggregate with several lists of entities is loaded with several queries, in a short transaction of its own (repeatable
+  read), so that all of them see the same moment.
 - `OrdersDb.Reads` exposes the rows, untracked, for queries.
 - Override `OnRowsConfigured` in your database class to add indexes, choose column names and the like.
 
@@ -168,7 +171,8 @@ has processed in the same transaction as its changes:
 One host delivers events in the order they were raised, unless one has to be retried: then later ones overtake it. Several
 hosts share the work, so an event can also overtake one that another host is still handling.
 
-A failed event is retried with growing delays and is kept as dead after 8 attempts, with the reason in the `failure` column.
+A failed event is retried with growing delays and is kept as dead after 16 attempts, with the reason in the `failure`
+column. That takes about 45 minutes. `WorkerOptions` has the number of attempts and the delay.
 Clear `dead_at` and `attempts` to try again.
 
 Successful rows are kept as well, unless you set `WorkerOptions.KeepDone`. Events and jobs that finished longer ago are then
@@ -201,7 +205,7 @@ whose name no host knows is retried, because another host may already have a new
 after renaming or removing one, what was queued before ends up as dead, including the next occurrence of a recurring job.
 
 A job must finish within its lease (`WorkerOptions.LeaseDuration`, one minute by default, starting when the job does). After
-that another worker may start it again. A job that takes its worker down with it is given up after 8 attempts, like one that fails.
+that another worker may start it again. A job that takes its worker down with it is given up after 16 attempts, like one that fails.
 
 ## Workflows
 

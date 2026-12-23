@@ -17,7 +17,7 @@ public sealed class WorkerOptions
 
     public int BatchSize { get; set; } = 20;
 
-    public int MaxAttempts { get; set; } = 8;
+    public int MaxAttempts { get; set; } = 16;
 
     /// <summary>
     /// How long to keep finished events and jobs, and the proof that a handler has seen an event. Null keeps them forever.

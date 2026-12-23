@@ -138,7 +138,28 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
                 {
                     property.SetColumnName(SnakeCase(property.Name));
                 }
+
+                // Someone who chooses the column type also decides what a DateTime in it means.
+                if (property.FindAnnotation(RelationalAnnotationNames.ColumnType) is null)
+                {
+                    StoreInUtc(property);
+                }
             }
+        }
+    }
+
+    /// <summary>A conversion of the application's own stays, unless it is the one of a value object.</summary>
+    private static void StoreInUtc(IMutableProperty property)
+    {
+        var converter = property.GetValueConverter();
+        if (converter is null && (Nullable.GetUnderlyingType(property.ClrType) ?? property.ClrType) == typeof(DateTime))
+        {
+            property.SetValueConverter(new UtcDateTimeConverter());
+        }
+        else if (converter?.ProviderClrType == typeof(DateTime) && converter.GetType() is { IsGenericType: true } type
+            && type.GetGenericTypeDefinition() == typeof(ValueObjectConverter<,>))
+        {
+            property.SetValueConverter(converter.ComposeWith(new UtcDateTimeConverter()));
         }
     }
 

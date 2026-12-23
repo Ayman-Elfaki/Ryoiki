@@ -528,10 +528,11 @@ internal static class WireParser
 
         if (List(type) is var (kind, item))
         {
-            // The readers refuse null items, so a list that wants them is left to the serializer.
-            return item.Unwrap().Nullable && (kind == WireKind.Collection || item.IsValueType)
+            // The readers refuse null items, so a list that wants them is left to the serializer. So is one whose items are.
+            var child = Property("", item, depth + 1);
+            return child.Kind == WireKind.Json || (child.Nullable && (kind == WireKind.Collection || child.IsStruct))
                 ? model
-                : model with { Kind = kind, Children = new[] { Property("", item, depth + 1) }.ToEquatable() };
+                : model with { Kind = kind, Children = new[] { child }.ToEquatable() };
         }
 
         if (type is not INamedTypeSymbol named)

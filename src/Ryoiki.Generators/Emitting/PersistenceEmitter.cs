@@ -174,6 +174,10 @@ internal static class PersistenceEmitter
         var includes = Includes(columns, "row").ToList();
         code.Line($"public static global::System.Linq.IQueryable<{row}> Include(global::System.Linq.IQueryable<{row}> rows) =>");
         code.Line($"    rows{string.Concat(includes)}{(includes.Count > 1 ? ".AsSplitQuery()" : "")};").Line();
+        if (includes.Count > 1)
+        {
+            code.Line("public static bool IsSplit => true;").Line();
+        }
 
         using (code.Block($"public static {aggregate} ToDomain({row} row) => row.State switch", "};"))
         {

@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
@@ -12,7 +13,7 @@ namespace Ryoiki;
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class StoredJson
 {
-    /// <summary>Requires every constructor parameter that is neither nullable nor optional.</summary>
+    /// <summary>Requires every constructor parameter that is neither nullable nor optional, and every item of a collection.</summary>
     public static IJsonTypeInfoResolver Complete { get; } = new DefaultJsonTypeInfoResolver { Modifiers = { Require } };
 
     public static JsonSerializerOptions Options { get; } = Create();
@@ -34,6 +35,12 @@ public static class StoredJson
         foreach (var property in type.Properties)
         {
             property.IsRequired |= property.AssociatedParameter is { HasDefaultValue: false, IsNullable: false };
+            if (property is { CustomConverter: null, NumberHandling: null, ObjectCreationHandling: null, AttributeProvider: PropertyInfo member }
+                && CollectionItems.Of(member) is { } items)
+            {
+                property.CustomConverter = (JsonConverter)Activator.CreateInstance(
+                    typeof(CollectionItemsConverter<>).MakeGenericType(property.PropertyType), items)!;
+            }
         }
     }
 
