@@ -142,13 +142,7 @@ public sealed class IllegalCodeTests
     [Fact]
     public void Every_rule_links_to_its_documentation()
     {
-        var folder = AppContext.BaseDirectory;
-        while (!File.Exists(Path.Combine(folder, "Ryoiki.slnx")))
-        {
-            folder = Path.GetDirectoryName(folder)!;
-        }
-
-        var documentation = File.ReadAllText(Path.Combine(folder, "docs", "diagnostics.md"));
+        var documentation = File.ReadAllText(Path.Combine(Compiler.Repository, "docs", "diagnostics.md"));
         foreach (var rule in Compiler.Analyzers.SelectMany(analyzer => analyzer.SupportedDiagnostics))
         {
             Assert.EndsWith($"docs/diagnostics.md#{rule.Id.ToLowerInvariant()}", rule.HelpLinkUri);

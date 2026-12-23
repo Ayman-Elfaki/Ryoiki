@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 
 namespace Ryoiki.Generators.Tests;
@@ -14,7 +13,7 @@ public sealed class GeneratorTests
 
         var actual = Compiler.Driver().RunGenerators(compilation, TestContext.Current.CancellationToken).GetRunResult().Results.Single().GeneratedSources
             .ToDictionary(source => source.HintName + ".txt", source => source.SourceText.ToString().ReplaceLineEndings("\n"));
-        var folder = Path.Combine(Folder(), "Snapshots");
+        var folder = Path.Combine(Compiler.Repository, "tests", "Ryoiki.Generators.Tests", "Snapshots");
         if (Environment.GetEnvironmentVariable("UPDATE_SNAPSHOTS") == "1")
         {
             Directory.CreateDirectory(folder);
@@ -66,6 +65,4 @@ public sealed class GeneratorTests
 
     private static bool IsReused(IncrementalStepRunReason reason) =>
         reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged;
-
-    private static string Folder([CallerFilePath] string path = "") => Path.GetDirectoryName(path)!;
 }
