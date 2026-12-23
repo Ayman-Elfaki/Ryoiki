@@ -1,0 +1,10 @@
+@* Names the parts of Ryoiki that a page shows, and where their code is. *@
+<section class="behind" aria-label="Behind this page">
+    <h2>Behind this page</h2>
+    <dl>@ChildContent</dl>
+</section>
+
+@code {
+    [Parameter, EditorRequired]
+    public required RenderFragment ChildContent { get; set; }
+}

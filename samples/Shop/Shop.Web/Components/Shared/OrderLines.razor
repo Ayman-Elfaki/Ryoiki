@@ -1,0 +1,33 @@
+<table class="lines">
+    <thead><tr><th>Product</th><th class="number">Units</th><th class="number">Total</th>@if (Remove.HasDelegate) { <th><span class="hidden">Remove</span></th> }</tr></thead>
+    <tbody>
+        @foreach (var line in Order.Lines)
+        {
+            <tr>
+                <td>@line.Sku.Value</td>
+                <td class="number">@line.Quantity.Value × @line.Price.Euro()</td>
+                <td class="number">@line.Total.Euro()</td>
+                @if (Remove.HasDelegate)
+                {
+                    <td class="number">
+                        <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSmall" Disabled="IsBusy" AriaLabel="@($"Remove {line.Sku.Value}")" OnClick="() => Remove.InvokeAsync(line.Sku)">
+                            <LucideIcon Name="x" Size="16" />
+                        </BbButton>
+                    </td>
+                }
+            </tr>
+        }
+    </tbody>
+    <tfoot><tr><td colspan="2">@(Order.Lines.Count == 0 ? "No lines yet" : "Total")</td><td class="number">@Order.Total.Euro()</td>@if (Remove.HasDelegate) { <td></td> }</tr></tfoot>
+</table>
+
+@code {
+    [Parameter, EditorRequired]
+    public required OrderDetails Order { get; set; }
+
+    [Parameter]
+    public bool IsBusy { get; set; }
+
+    [Parameter]
+    public EventCallback<Sku> Remove { get; set; }
+}

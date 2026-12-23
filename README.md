@@ -105,7 +105,7 @@ returning a `Decision` is a factory, and an instance one is a transition.
 - [Concepts](docs/concepts.md): how each part behaves and why.
 - [Diagnostics](docs/diagnostics.md): what each RYK error means and how to fix it.
 - [Extending](docs/extending.md): behaviors, replaceable services and your own generators.
-- [samples/Shop](samples/Shop): two modules, a workflow and a plugin.
+- [samples/Shop](samples/Shop/README.md): a shop that uses nearly every feature, with a web interface to watch them work.
 
 ## Working on this repository
 
@@ -115,29 +115,11 @@ The integration tests start PostgreSQL in Docker.
 dotnet test --solution Ryoiki.slnx
 ```
 
-To run the sample, start a PostgreSQL server and create its schemas:
+So does the sample. [Its README](samples/Shop/README.md) says what to try and where each feature is.
 
 ```powershell
-docker run -d --name shop-db -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:18.3
+dotnet run --project samples/Shop/Shop.AppHost
 ```
-
-```powershell
-dotnet tool restore
-```
-
-```powershell
-dotnet ef database update --context OrdersDb --project samples/Shop/Shop.Host
-```
-
-```powershell
-dotnet ef database update --context BillingDb --project samples/Shop/Shop.Host
-```
-
-```powershell
-dotnet run --project samples/Shop/Shop.Host
-```
-
-The sample trusts an `X-User` header holding a GUID. That is for the demo only.
 
 When you change what a generator emits, set `UPDATE_SNAPSHOTS=1` for one run of `Ryoiki.Generators.Tests` and review the
 changed files in its `Snapshots` folder.

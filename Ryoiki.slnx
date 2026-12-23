@@ -28,6 +28,12 @@
     <Project Path="tests/Ryoiki.Integration.Tests/Ryoiki.Integration.Tests.csproj" />
   </Folder>
   <Folder Name="/samples/">
+    <File Path="samples/Shop/README.md" />
+    <Project Path="samples/Shop/Shop.AppHost/Shop.AppHost.csproj" />
+    <Project Path="samples/Shop/Shop.ServiceDefaults/Shop.ServiceDefaults.csproj" />
+    <Project Path="samples/Shop/Shop.Web/Shop.Web.csproj" />
+    <Project Path="samples/Shop/Shop.Catalog.Contracts/Shop.Catalog.Contracts.csproj" />
+    <Project Path="samples/Shop/Shop.Catalog/Shop.Catalog.csproj" />
     <Project Path="samples/Shop/Shop.Orders.Contracts/Shop.Orders.Contracts.csproj" />
     <Project Path="samples/Shop/Shop.Orders/Shop.Orders.csproj" />
     <Project Path="samples/Shop/Shop.Billing.Contracts/Shop.Billing.Contracts.csproj" />

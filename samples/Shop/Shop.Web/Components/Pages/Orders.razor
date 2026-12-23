@@ -1,0 +1,69 @@
+@page "/orders"
+@inherits ShopPage
+@inject NavigationManager Navigation
+
+<PageTitle>Orders · Kissa</PageTitle>
+
+<div class="heading">
+    <h1>Orders of @Session.Current.Name</h1>
+    <BbButton Disabled="IsBusy" OnClick="Open">New draft</BbButton>
+</div>
+
+@if (Problem is { } problem)
+{
+    <Refusal Problem="problem" Hint="Orders belong to someone, so this needs a signed-in user." />
+}
+else if (_orders is null)
+{
+    <BbSpinner />
+}
+else if (_orders.Count == 0)
+{
+    <BbEmpty Title="No orders yet" Description="Add something in the store, or start with an empty draft." />
+}
+else
+{
+    <div class="scroll">
+        <table class="grid">
+            <thead><tr><th>Order</th><th>State</th><th>Payment</th><th class="number">Lines</th><th class="number">Total</th></tr></thead>
+            <tbody>
+                @foreach (var order in _orders)
+                {
+                    <tr @key="order.Id">
+                        <td><a href="/orders/@order.Id">…@order.Id.Short()</a></td>
+                        <td><StateBadge State="@order.State" /> @if (order.Reason is { } reason) { <span class="muted">@reason</span> }</td>
+                        <td>@if (order.Fulfilment is { } fulfilment) { <StateBadge State="@fulfilment" /> }</td>
+                        <td class="number">@order.Lines</td>
+                        <td class="number">@order.Total.Euro()</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+<Behind>
+    <Part Name="closed record Order" File="Shop.Orders/Domain/Order.cs">An order is a draft, placed or cancelled. Each state has only the methods that make sense in it.</Part>
+    <Part Name="OrdersDb.Reads" File="Shop.Orders/Features/Orders.cs">Lists read the tables directly and never build an aggregate.</Part>
+    <Part Name="[Workflow]" File="Shop.Orders/Background.cs">The payment column is a workflow with states of its own. It starts when the order is placed.</Part>
+</Behind>
+
+@code {
+    private IReadOnlyList<OrderItem>? _orders;
+
+    protected override async Task Load()
+    {
+        var reply = await Shop.Get("/orders");
+        Problem = reply.Problem;
+        _orders = reply.Ok ? reply.Read<OrderList>().Orders : null;
+    }
+
+    private async Task Open()
+    {
+        var reply = await Do(() => Shop.Post("/orders", new { }), "Draft opened.");
+        if (reply.Ok)
+        {
+            Navigation.NavigateTo($"/orders/{reply.Read<Opened>().Id}");
+        }
+    }
+}

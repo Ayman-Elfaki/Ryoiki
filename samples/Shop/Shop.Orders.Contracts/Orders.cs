@@ -8,6 +8,15 @@ public readonly partial record struct OrderId;
 [Id]
 public readonly partial record struct CustomerId;
 
+[Value<string>(MaxLength = 32, Pattern = "^[A-Z0-9-]+$")]
+public sealed partial record Sku
+{
+    static partial void Normalize(ref string value) => value = value.ToUpperInvariant();
+}
+
+[Value<int>(Min = 1, Max = 999)]
+public sealed partial record Quantity;
+
 /// <summary>An amount of money in the shop's only currency.</summary>
 [Value<decimal>(Min = 0)]
 public sealed partial record Money
@@ -21,11 +30,26 @@ public sealed partial record Money
     }
 }
 
+/// <summary>Says what was ordered since version 2, so that the catalog can set it aside.</summary>
+[Event("orders.order-placed", Version = 2)]
+public sealed partial record OrderPlaced(
+    OrderId OrderId, CustomerId Customer, Money Total, NonEmpty<OrderedProduct> Products, DateTimeOffset At);
+
+public sealed record OrderedProduct(Sku Sku, Quantity Quantity);
+
+/// <summary>
+/// Nothing raises version 1 any more, but events saved before an upgrade are still on their way. Whoever handled them
+/// keeps doing so until they are gone.
+/// </summary>
 [Event("orders.order-placed")]
-public sealed partial record OrderPlaced(OrderId OrderId, CustomerId Customer, Money Total, DateTimeOffset At);
+public sealed partial record OrderPlacedV1(OrderId OrderId, CustomerId Customer, Money Total, DateTimeOffset At);
 
 [Event("orders.order-cancelled")]
 public sealed partial record OrderCancelled(OrderId OrderId, string Reason);
+
+/// <summary>The customer changed their mind and continues with a new draft.</summary>
+[Event("orders.order-replaced")]
+public sealed partial record OrderReplaced(OrderId OrderId, OrderId By);
 
 /// <summary>Nobody paid for a placed order in time.</summary>
 [Event("orders.payment-overdue")]
@@ -35,4 +59,9 @@ public sealed partial record PaymentOverdue(OrderId OrderId);
 public interface IOrderLookup
 {
     Task<bool> Exists(OrderId id, CancellationToken cancellationToken);
+
+    /// <summary>False once the order was cancelled or replaced.</summary>
+    Task<bool> IsPlaced(OrderId id, CancellationToken cancellationToken);
+
+    Task<bool> IsOwnedBy(OrderId id, CustomerId customer, CancellationToken cancellationToken);
 }

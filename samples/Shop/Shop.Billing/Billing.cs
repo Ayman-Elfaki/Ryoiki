@@ -39,3 +39,24 @@ public static partial class ReceivePayment
 
     static Response Respond(Payment.Received payment) => new(payment.Id);
 }
+
+/// <summary>A policy is a service like any other, so it can ask another module through its contract.</summary>
+public sealed class OwnsPaidOrder(IOrderLookup orders) : IPolicy<ListPayments.Query>
+{
+    public async ValueTask<bool> Allows(ICurrentUser user, ListPayments.Query message, CancellationToken cancellationToken) =>
+        user.IsAuthenticated && await orders.IsOwnedBy(message.Order, user.Id<CustomerId>(), cancellationToken);
+}
+
+[Feature(Verb.Get, "/payments"), Require<OwnsPaidOrder>]
+public static partial class ListPayments
+{
+    public sealed partial record Query(OrderId Order);
+
+    public sealed record Response(IReadOnlyList<Item> Payments);
+
+    public sealed record Item(PaymentId Id, Money Amount, DateTimeOffset At);
+
+    static async Task<Response> Handle(Query query, BillingDb.Reads reads, CancellationToken cancellationToken) =>
+        new(await reads.Payments.Where(row => row.Order == query.Order).OrderBy(row => row.Id)
+            .Select(row => new Item(row.Id, row.Amount, row.At)).ToListAsync(cancellationToken));
+}

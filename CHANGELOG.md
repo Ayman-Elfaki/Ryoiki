@@ -33,6 +33,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 - `NonEmpty`, `EntityList`, and IDs and values as dictionary keys can be stored as JSON.
 - OpenAPI describes the lengths, bounds and patterns of values.
 - Code fixes for RYK002 and RYK012, and a link from every rule to its documentation.
+- The sample has a web interface, a catalog module, and starts with one command through Aspire.
 
 ### Fixed
 

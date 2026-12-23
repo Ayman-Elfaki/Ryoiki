@@ -1,0 +1,197 @@
+@page "/catalog"
+@using Ryoiki
+@inherits ShopPage
+
+<PageTitle>Catalog · Kissa</PageTitle>
+
+<div class="heading">
+    <h1>Catalog</h1>
+    <a href="@(new Uri(Shop.Address, "/products.csv"))">Download as CSV</a>
+</div>
+
+@if (!Session.Current.Roles.Contains("staff"))
+{
+    <BbAlert Variant="AlertVariant.Info">
+        <p>@Session.Current.Name is not staff. The buttons still work, so that you can see the shop refuse. Switch to Sam or Mia to change something.</p>
+    </BbAlert>
+}
+
+@if (Problem is { } problem)
+{
+    <Refusal Problem="problem" />
+}
+
+@if (_products is not null)
+{
+    <div class="scroll">
+        <table class="grid">
+            <thead><tr><th>SKU</th><th>Name</th><th>Category</th><th class="number">Price</th><th class="number">Stock</th><th><span class="hidden">Actions</span></th></tr></thead>
+            <tbody>
+                @foreach (var product in _products)
+                {
+                    <tr @key="product.Id">
+                        <td>@product.Sku.Value</td>
+                        <td>@product.Name.Value</td>
+                        <td>@product.Category</td>
+                        <td class="number">@product.Price.Euro()</td>
+                        <td class="number">@if (product.IsLow) { <BbBadge Variant="BadgeVariant.SoftWarning">@product.Stock</BbBadge> } else { @product.Stock }</td>
+                        <td class="number"><BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" AriaLabel="@($"Edit {product.Name.Value}")" OnClick="() => Edit(product)">Edit</BbButton></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+<BbDialog Open="@(_edited is not null)" OpenChanged="open => { if (!open) _edited = null; }">
+    <BbDialogContent>
+        @if (_edited is { } edited)
+        {
+            <BbDialogHeader>
+                <BbDialogTitle>@edited.Name.Value</BbDialogTitle>
+                <BbDialogDescription>Each button is a request of its own.</BbDialogDescription>
+            </BbDialogHeader>
+            <div class="form">
+                <div class="inline">
+                    <BbLabel For="price">Price €</BbLabel>
+                    <BbNumericInput TValue="decimal" Id="price" Class="amount" DecimalPlaces="2" DisableDebounce="true" @bind-Value="_price" />
+                    <BbButton Size="ButtonSize.Small" Disabled="IsBusy" OnClick="ChangePrice">Change price</BbButton>
+                </div>
+                <div class="inline">
+                    <BbLabel For="units">Units</BbLabel>
+                    <BbNumericInput TValue="int" Id="units" Class="amount" DisableDebounce="true" @bind-Value="_units" />
+                    <BbButton Size="ButtonSize.Small" Disabled="IsBusy" OnClick="Restock">Restock</BbButton>
+                    <span class="muted">More than 100 needs a manager.</span>
+                </div>
+                <div class="inline">
+                    <BbLabel For="name">Name</BbLabel>
+                    <BbInput Id="name" Class="choice" UpdateTiming="UpdateTiming.Immediate" @bind-Value="_name" />
+                </div>
+                <div class="inline">
+                    <BbLabel For="category">Category</BbLabel>
+                    <BbNativeSelect TValue="Category" Id="category" Class="choice" @bind-Value="_category">
+                        @foreach (var category in Enum.GetValues<Category>()) { <option value="@category">@category</option> }
+                    </BbNativeSelect>
+                    <BbButton Size="ButtonSize.Small" Disabled="IsBusy" OnClick="Save">Save</BbButton>
+                </div>
+            </div>
+            <BbDialogFooter>
+                <BbButton Variant="ButtonVariant.Destructive" Disabled="IsBusy" OnClick="Discontinue">Discontinue</BbButton>
+            </BbDialogFooter>
+        }
+    </BbDialogContent>
+</BbDialog>
+
+<div class="split">
+    <section>
+        <h2>New product</h2>
+        <form class="form" @key="_new" @onsubmit="ListProduct">
+            <Entry Label="SKU" Error="@Why(_new.Sku, Sku.Parse)"><BbInput Id="@context" UpdateTiming="UpdateTiming.Immediate" @bind-Value="_new.Sku" /></Entry>
+            <Entry Label="Name" Error="@Why(_new.Name, ProductName.Parse)"><BbInput Id="@context" UpdateTiming="UpdateTiming.Immediate" @bind-Value="_new.Name" /></Entry>
+            <Entry Label="Category">
+                <BbNativeSelect TValue="Category" Id="@context" @bind-Value="_new.Category">
+                    @foreach (var category in Enum.GetValues<Category>()) { <option value="@category">@category</option> }
+                </BbNativeSelect>
+            </Entry>
+            <Entry Label="Price €" Error="@Why(_new.Price, Money.Parse)"><BbNumericInput TValue="decimal" Id="@context" Class="amount" DisableDebounce="true" @bind-Value="_new.Price" /></Entry>
+            <Entry Label="Stock" Error="@Why(_new.Stock, Quantity.Parse)"><BbNumericInput TValue="int" Id="@context" Class="amount" DisableDebounce="true" @bind-Value="_new.Stock" /></Entry>
+            <div class="actions"><BbButton Type="ButtonType.Submit" Disabled="IsBusy">List product</BbButton></div>
+        </form>
+    </section>
+
+    <section>
+        <h2>Audit log</h2>
+        @if (_audit is null)
+        {
+            <p class="muted">Only staff may read it.</p>
+        }
+        else if (_audit.Count == 0)
+        {
+            <p class="muted">Nothing happened yet.</p>
+        }
+        else
+        {
+            <ul class="plain log">
+                @foreach (var entry in _audit.Take(30))
+                {
+                    <li><BbBadge Variant="@(entry.Succeeded ? BadgeVariant.SoftSuccess : BadgeVariant.SoftDestructive)">@(entry.Succeeded ? "done" : "refused")</BbBadge> @entry.Feature <code class="muted">@entry.Message</code></li>
+                }
+            </ul>
+        }
+    </section>
+</div>
+
+<Behind>
+    <Part Name="[Require<Staff>]" File="Shop.Catalog/Features/Products.cs">A policy about the caller. Restocking requires a second one, about the message: large amounts need a manager.</Part>
+    <Part Name="[Value<T>]" File="Shop.Orders.Contracts/Orders.cs">The form checks its fields with <code>Sku.Parse</code> and the others, the same code that the shop uses.</Part>
+    <Part Name="OnRowsConfigured" File="Shop.Catalog/CatalogModule.cs">SKUs have a unique index. A second product with the same one is a 409, not an exception.</Part>
+    <Part Name="[Behavior]" File="Shop.Auditing/Auditing.cs">The audit log is a plugin. <code>[Audited]</code> on the module covers all of its features that change something, and the plugin brings its own endpoint.</Part>
+    <Part Name="[Job(Every = …)]" File="Shop.Catalog/Background.cs">Every minute a job orders 25 more of whatever has fewer than 5 left.</Part>
+    <Part Name="PriceChanged" File="Shop.Orders/Background.cs">A new price reaches open drafts through an event and a job. Placed orders keep theirs.</Part>
+</Behind>
+
+@code {
+    private sealed class NewProduct
+    {
+        public string? Sku { get; set; } = "";
+        public string? Name { get; set; } = "";
+        public Category Category { get; set; }
+        public decimal Price { get; set; }
+        public int Stock { get; set; } = 10;
+    }
+
+    private IReadOnlyList<ProductItem>? _products;
+    private IReadOnlyList<AuditItem>? _audit;
+    private NewProduct _new = new();
+    private bool _submitted;
+    private ProductItem? _edited;
+    private decimal _price;
+    private int _units;
+    private string? _name;
+    private Category _category;
+
+    protected override async Task Load()
+    {
+        var products = await Shop.Get("/products");
+        Problem = products.Problem;
+        _products = products.Ok ? products.Read<ProductList>().Products : null;
+        var audit = await Shop.Get("/audit");
+        _audit = audit.Ok ? audit.Read<IReadOnlyList<AuditItem>>() : null;
+    }
+
+    /// <summary>Asks the value object itself, once the form was submitted.</summary>
+    private string? Why<TValue, TInput>(TInput input, Func<TInput, Result<TValue>> parse) where TValue : notnull =>
+        _submitted && parse(input).TryGetValue(out Error? error) ? error is Error.Validation { Violations: [var first, ..] } ? first.Message : error.Message : null;
+
+    private bool IsValid => Why(_new.Sku, Sku.Parse) is null && Why(_new.Name, ProductName.Parse) is null
+        && Why(_new.Price, Money.Parse) is null && Why(_new.Stock, Quantity.Parse) is null;
+
+    private async Task ListProduct()
+    {
+        _submitted = true;
+        if (IsValid && (await Do(() => Shop.Post("/products", new { _new.Sku, _new.Name, Category = _new.Category.ToString(), _new.Price, _new.Stock }), $"{_new.Name} listed.")).Ok)
+        {
+            (_new, _submitted) = (new NewProduct(), false);
+        }
+    }
+
+    private void Edit(ProductItem product) =>
+        (_edited, _price, _units, _name, _category) = (product, product.Price.Value, 10, product.Name.Value, product.Category);
+
+    private Task ChangePrice() => Change(id => Shop.Put($"/products/{id}/price", new { Price = _price }), "Price changed.");
+
+    private Task Restock() => Change(id => Shop.Post($"/products/{id}/restock", new { Units = _units }), "Restocked.");
+
+    private Task Save() => Change(id => Shop.Patch($"/products/{id}", new { Name = _name, Category = _category.ToString() }), "Saved.");
+
+    private Task Discontinue() => Change(id => Shop.Delete($"/products/{id}"), "Discontinued.");
+
+    private async Task Change(Func<ProductId, Task<Reply>> send, string done)
+    {
+        var id = _edited!.Id;
+        if ((await Do(() => send(id), done)).Ok)
+        {
+            _edited = null;
+        }
+    }
+}

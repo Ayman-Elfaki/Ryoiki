@@ -1,0 +1,176 @@
+@page "/orders/{Id:guid}"
+@inherits ShopPage
+@inject NavigationManager Navigation
+
+<PageTitle>Order · Kissa</PageTitle>
+
+<p><a href="/orders">All orders</a></p>
+
+@if (Problem is { } problem)
+{
+    <Refusal Problem="problem" Hint="Orders of other people look like orders that do not exist. Switch back to their owner to see them." />
+}
+else if (_order is null)
+{
+    <BbSpinner />
+}
+else
+{
+    <div class="heading">
+        <h1>Order …@_order.Id.Short()</h1>
+        <StateBadge State="@_order.State" />
+    </div>
+
+    <div class="split">
+        <section>
+            @if (_order.State == "Cancelled")
+            {
+                <p>Cancelled because it was @_order.Reason.</p>
+            }
+            else
+            {
+                <OrderLines Order="_order" IsBusy="IsBusy" Remove="@(_order.State == "Draft" ? EventCallback.Factory.Create<Sku>(this, Remove) : default)" />
+            }
+
+            @if (_order.State == "Draft")
+            {
+                <div class="actions">
+                    <BbButton Disabled="IsBusy" OnClick="Place">Place order</BbButton>
+                    <BbButton Variant="ButtonVariant.Outline" Href="/">Add products</BbButton>
+                </div>
+                @if (_drafts.Count > 0)
+                {
+                    <div class="inline">
+                        <BbLabel For="other">Take the lines of another draft</BbLabel>
+                        <BbNativeSelect TValue="string" Id="other" Class="choice" @bind-Value="_other">
+                            <option value="">Choose a draft</option>
+                            @foreach (var draft in _drafts)
+                            {
+                                <option value="@draft.Id">…@draft.Id.Short(), @draft.Lines lines, @draft.Total.Euro()</option>
+                            }
+                        </BbNativeSelect>
+                        <BbButton Variant="ButtonVariant.Outline" Disabled="@(IsBusy || string.IsNullOrEmpty(_other))" OnClick="Merge">Merge</BbButton>
+                    </div>
+                }
+            }
+            else if (_order.State == "Placed")
+            {
+                @if (_order.Fulfilment is null or "AwaitingPayment")
+                {
+                    <div class="inline">
+                        <BbLabel For="amount">Pay €</BbLabel>
+                        <BbNumericInput TValue="decimal" Id="amount" Class="amount" Min="0" DecimalPlaces="2" DisableDebounce="true" @bind-Value="_amount" />
+                        <BbButton Disabled="IsBusy" OnClick="Pay">Pay</BbButton>
+                        <span class="muted">Pay too little to see the event fail, retry and end as dead work in <a href="/operations">Operations</a>.</span>
+                    </div>
+                }
+                <div class="actions">
+                    <BbButton Variant="ButtonVariant.Outline" Disabled="IsBusy" OnClick="Repeat">Order again</BbButton>
+                    <BbButton Variant="ButtonVariant.Outline" Disabled="IsBusy" OnClick="Change">Change order</BbButton>
+                </div>
+            }
+
+            @if (_payments.Count > 0)
+            {
+                <h2>Payments</h2>
+                <ul class="plain">
+                    @foreach (var payment in _payments)
+                    {
+                        <li>@payment.Amount.Euro() <span class="muted">@payment.At.ToString("yyyy-MM-dd HH:mm") UTC</span></li>
+                    }
+                </ul>
+            }
+        </section>
+
+        <aside>
+            <h2>Payment workflow</h2>
+            @if (_order.Fulfilment is { } fulfilment)
+            {
+                <p><StateBadge State="@fulfilment" /></p>
+                <p class="muted">@Explain(fulfilment)</p>
+            }
+            else
+            {
+                <p class="muted">@(_order.State == "Placed" ? "Starts as soon as the event arrives." : "Starts when the order is placed.")</p>
+            }
+        </aside>
+    </div>
+}
+
+<Behind>
+    <Part Name="[Require<OwnsOrder>]" File="Shop.Orders/Features/Orders.cs">A policy that looks at the loaded order. It is asked about every order a feature loads.</Part>
+    <Part Name="(Decision, Decision)" File="Shop.Orders/Features/Orders.cs">Merging and changing decide about two orders. Both are saved in one commit, or neither.</Part>
+    <Part Name="[On]" File="Shop.Orders/Background.cs">The payment is an event of the billing module. The workflow finds itself by the order's ID.</Part>
+    <Part Name="[On(After = …)]" File="Shop.Orders/Background.cs">Without a payment the workflow gives up after three days. Move the clock in Operations to see it.</Part>
+</Behind>
+
+@code {
+    private OrderDetails? _order;
+    private IReadOnlyList<PaymentItem> _payments = [];
+    private IReadOnlyList<OrderItem> _drafts = [];
+    private decimal _amount;
+    private string? _other;
+
+    [Parameter]
+    public Guid Id { get; set; }
+
+    protected override async Task Load()
+    {
+        var id = Id;
+        var reply = await Shop.Get($"/orders/{id}");
+        Problem = reply.Problem;
+        var before = _order;
+        _order = reply.Ok ? reply.Read<OrderDetails>() : null;
+        if (_order is null)
+        {
+            return;
+        }
+
+        if (before?.Id != _order.Id || before.State != _order.State)
+        {
+            _amount = _order.Total;
+            _other = null;
+        }
+
+        var payments = await Shop.Get($"/payments?order={id}");
+        _payments = payments.Ok ? payments.Read<PaymentList>().Payments : [];
+        var orders = _order.State == "Draft" ? await Shop.Get("/orders") : null;
+        _drafts = orders is { Ok: true } ? [.. orders.Read<OrderList>().Orders.Where(order => order.State == "Draft" && order.Id != _order.Id)] : [];
+    }
+
+    private static string Explain(string fulfilment) => fulfilment switch
+    {
+        "AwaitingPayment" => "Waits for a payment that covers the total, for three days at most.",
+        "Completed" => "Paid in full.",
+        "Superseded" => "Replaced before it was paid. A payment that still arrives will be refunded.",
+        "RefundDue" => "Replaced after it was paid, so the money goes back.",
+        "Abandoned" => "Nobody paid in time. The order was cancelled and its units are for sale again.",
+        _ => "",
+    };
+
+    private Task Place() => Do(() => Shop.Post($"/orders/{Id}/place"), "Order placed.");
+
+    private Task Remove(Sku sku) => Do(() => Shop.Delete($"/orders/{Id}/lines/{sku.Value}"), $"{sku.Value} removed.");
+
+    private Task Pay() => Do(() => Shop.Post("/payments", new { Order = Id, Amount = _amount }), "Payment sent.");
+
+    private Task Merge() => Do(() => Shop.Post($"/orders/{Id}/merge", new { From = _other }), "Drafts merged.");
+
+    private async Task Repeat()
+    {
+        var reply = await Do(() => Shop.Post($"/orders/{Id}/repeat"), "New draft with the same lines.");
+        if (reply.Ok)
+        {
+            Navigation.NavigateTo($"/orders/{reply.Read<Opened>().Id}");
+        }
+    }
+
+    private async Task Change()
+    {
+        var reply = await Do(() => Shop.Post($"/orders/{Id}/change"), "Replaced with a draft you can change.");
+        if (reply.Ok)
+        {
+            Navigation.NavigateTo($"/orders/{reply.Read<Replaced>().Id}");
+        }
+    }
+}
