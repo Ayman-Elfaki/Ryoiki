@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Ryoiki.AspNetCore;
 using Ryoiki.Testing;
 using Shop.Auditing;
+using Shop.Orders.Contracts;
 using Shop.Orders.Domain;
 
 namespace Ryoiki.Integration.Tests;
@@ -198,6 +199,27 @@ public sealed class HttpTests(Postgres postgres)
         Assert.Equal(2L, await shop.Scalar<long>("SELECT count(*) FROM orders.orders WHERE state = 'Draft' AND version = 1"));
     }
 
+    [Fact]
+    public async Task The_same_aggregate_cannot_be_changed_twice_at_once()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase(), services: services =>
+        {
+            var real = services.Single(service => service.ServiceType == typeof(IAggregateStore<Order, OrderId>)).ImplementationType!;
+            services.Replace(ServiceDescriptor.Scoped<IAggregateStore<Order, OrderId>>(provider =>
+                new OnlyOne<Order, OrderId>((IAggregateStore<Order, OrderId>)ActivatorUtilities.CreateInstance(provider, real))));
+        });
+        var client = shop.For(_customer);
+        var order = await client.Open();
+        (await client.AddLine(order, "A")).EnsureSuccessStatusCode();
+
+        // Both start from the same draft, so without the check the later change would win and take its own lines twice.
+        var refused = await Merge(client, order, Guid.NewGuid());
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal("The same Order cannot be changed twice at once.", (await refused.Json()).GetProperty("title").GetString());
+        Assert.Equal(1L, await shop.Scalar<long>("SELECT count(*) FROM orders.orders WHERE state = 'Draft' AND version = 2"));
+        Assert.Equal(1L, await shop.Scalar<long>("SELECT count(*) FROM orders.order_lines"));
+    }
+
     private static Task<HttpResponseMessage> Merge(HttpClient client, Guid order, Guid from) =>
         client.PostAsJsonAsync($"/orders/{order}/merge", new { from }, Token);
 
@@ -293,4 +315,35 @@ public sealed class HttpTests(Postgres postgres)
             "/orders", new StringContent("{}", Encoding.UTF8, "text/plain"), Token);
         Assert.Equal(HttpStatusCode.UnsupportedMediaType, response.StatusCode);
     }
+}
+
+/// <summary>
+/// The real store, except that every ID finds the aggregate that was loaded first. The sample refuses to merge an order into
+/// itself, so this is how a feature gets to change one order twice.
+/// </summary>
+file sealed class OnlyOne<TAggregate, TId>(IAggregateStore<TAggregate, TId> store) : IAggregateStore<TAggregate, TId>
+    where TAggregate : class, IAggregate<TId>
+    where TId : struct, IId<TId>
+{
+    private TId? _first;
+
+    public Task<TAggregate?> Find(TId id, CancellationToken cancellationToken) => store.Find(_first ??= id, cancellationToken);
+
+    public Task<Result<TState>> Load<TState>(TId id, CancellationToken cancellationToken) where TState : class, TAggregate =>
+        store.Load<TState>(_first ??= id, cancellationToken);
+
+    public Task<Result<TState>> Find<TState>(ISpecification<TState> specification, CancellationToken cancellationToken)
+        where TState : class, TAggregate => store.Find(specification, cancellationToken);
+
+    public Task<IReadOnlyList<TState>> List<TState>(
+        ISpecification<TState> specification, int max, CancellationToken cancellationToken) where TState : class, TAggregate =>
+        store.List(specification, max, cancellationToken);
+
+    public Result<TState> Add<TState>(Decision<TState> decision) where TState : class, TAggregate => store.Add(decision);
+
+    public Result<TState> Update<TState>(Decision<TState> decision) where TState : class, TAggregate => store.Update(decision);
+
+    public Result<TState> Save<TState>(Decision<TState> decision) where TState : class, TAggregate => store.Save(decision);
+
+    public void Guard(TAggregate aggregate) => store.Guard(aggregate);
 }
