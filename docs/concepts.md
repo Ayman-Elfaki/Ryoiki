@@ -49,7 +49,7 @@ copies the new state onto the row that was loaded, so EF Core updates only colum
 - Entities live in child tables. Other immutable records are stored as JSON, and so are events and job arguments. JSON must be
   able to restore them exactly, so abstract types, `object` and tuples do not compile (RYK008).
 - `OrdersDb.Reads` exposes the rows, untracked, for queries.
-- Override `OnRowsConfigured` in your database class to add indexes and the like.
+- Override `OnRowsConfigured` in your database class to add indexes, choose column names and the like.
 
 ## Specifications and `[Load]`
 
@@ -58,7 +58,7 @@ A specification is written once, about a domain state. It becomes a SQL `WHERE` 
 
 | Parameter | Loads | If there is none |
 |---|---|---|
-| `[Load] Order.Draft order` | By the ID in the message | 404, or 409 if it is in another state |
+| `[Load] Order.Draft order` | By the ID in the message | 404, or 409 if it is in another state. Which one is only logged |
 | `[Load<DraftOwnedBy>] Order.Draft order` | The one match | 404 |
 | `[Load<StaleDraft>(Max = 100)] IReadOnlyList<Order.Draft> drafts` | Up to `Max`, ordered by ID | An empty list |
 
@@ -117,7 +117,14 @@ has processed in the same transaction as its changes:
 Events are delivered in the order they were raised, unless one has to be retried: then later ones overtake it.
 
 A failed event is retried with growing delays and is kept as dead after 8 attempts, with the reason in the `failure` column.
-Clear `dead_at` and `attempts` to try again. Successful rows are kept as well; delete old ones when it suits you.
+Clear `dead_at` and `attempts` to try again.
+
+Successful rows are kept as well, unless you set `WorkerOptions.KeepDone`. Events and jobs that finished longer ago are then
+deleted, and so is the record of what each handler has processed. Choose a time well above the longest retry, a few days for
+example. Dead rows always stay.
+
+When you give an event a new version, keep a handler for the old one until its events are gone. An event whose handlers all
+expect another version is retried and then kept as dead. One that nobody handles in any version is simply done.
 
 The class name of a handler is its identity. Renaming it while events are in flight can run it twice.
 
@@ -145,6 +152,25 @@ A workflow is an aggregate whose transitions are triggered by `[On]`:
 An event that arrives too early is retried: the workflow does not exist yet, or only a later state handles it. One that neither
 the current state nor any later one handles is kept as dead.
 A workflow only changes itself. It affects others by raising events.
+
+## Watching it run
+
+Features, events and jobs produce traces and metrics under the name `Telemetry.Name`. An event or job belongs to the trace of
+the request that caused it, however much later it runs.
+
+```csharp
+builder.Services.AddOpenTelemetry()
+    .WithTracing(tracing => tracing.AddSource(Telemetry.Name))
+    .WithMetrics(metrics => metrics.AddMeter(Telemetry.Name));
+```
+
+| Metric | Measures | Tags |
+|---|---|---|
+| `ryoiki.feature.duration` | Features, in seconds | `ryoiki.module`, `ryoiki.feature`, `ryoiki.outcome` (`ok`, an error code or `exception`) |
+| `ryoiki.work.duration` | Events and jobs, in seconds | `ryoiki.module`, `ryoiki.work`, `ryoiki.outcome` (`done`, `retry`, `dead` or `exception`) |
+
+`AddHealthChecks().AddRyoiki()` reports `Degraded` while any module has dead work, or work that is more than five minutes
+overdue. Do not use it to decide whether to restart a host: that does not bring a dead event back.
 
 ## What is not covered
 

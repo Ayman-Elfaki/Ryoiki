@@ -111,6 +111,17 @@ public sealed class HttpTests(Postgres postgres)
     }
 
     [Fact]
+    public async Task A_conflict_does_not_tell_which_state_the_aggregate_is_in()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var order = await shop.For(_customer).OpenAndPlace();
+
+        var response = await shop.For(Guid.NewGuid()).Place(order);
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.DoesNotContain("Placed", await response.Content.ReadAsStringAsync(Token));
+    }
+
+    [Fact]
     public async Task Behaviors_see_a_caller_without_an_identity_being_denied()
     {
         await using var shop = new ShopApp(await postgres.CreateDatabase());

@@ -1,11 +1,13 @@
 using System.ComponentModel;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace Ryoiki.EntityFrameworkCore;
 
 /// <summary>Keeps aggregates in rows. Registered by generated code.</summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
-public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimeProvider clock) : IAggregateStore<TAggregate, TId>
+public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimeProvider clock, ILoggerFactory loggers)
+    : IAggregateStore<TAggregate, TId>
     where TDb : ModuleDbContext
     where TAggregate : class, IAggregate<TId>
     where TId : struct, IId<TId>
@@ -23,8 +25,7 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
         {
             null => new Error.NotFound(typeof(TAggregate).Name),
             TState state => state,
-            var other => new Error.Conflict(
-                $"{typeof(TAggregate).Name} is {other.GetType().Name} but must be {typeof(TState).Name}."),
+            var other => WrongState<TState>(id, other),
         };
 
     public async Task<Result<TState>> Find<TState>(
@@ -71,6 +72,14 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
     protected Task<TRow?> FindRow(TId id, CancellationToken cancellationToken) =>
         Rows.SingleOrDefaultAsync(TMapper.HasId(id), cancellationToken);
 
+    /// <summary>Says which state it is only in the log: nobody has checked yet whether the caller may know.</summary>
+    private Error.Conflict WrongState<TState>(TId id, TAggregate found)
+    {
+        loggers.CreateLogger(typeof(AggregateStore<,,,,>)).LogInformation(
+            "{Aggregate} {Id} is {State} but must be {Expected}.", typeof(TAggregate).Name, id, found.GetType().Name, typeof(TState).Name);
+        return new Error.Conflict($"This is not possible in the current state of the {typeof(TAggregate).Name}.");
+    }
+
     private TState Stage<TState>(Decision<TState>.Accepted decision, TRow row) where TState : class, TAggregate
     {
         var now = clock.GetUtcNow();
@@ -98,8 +107,8 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
 
 /// <summary>Keeps workflows in rows. Registered by generated code.</summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
-public sealed class WorkflowStore<TDb, TWorkflow, TId, TRow, TMapper>(TDb db, TimeProvider clock)
-    : AggregateStore<TDb, TWorkflow, TId, TRow, TMapper>(db, clock), IWorkflowStore<TWorkflow, TId>
+public sealed class WorkflowStore<TDb, TWorkflow, TId, TRow, TMapper>(TDb db, TimeProvider clock, ILoggerFactory loggers)
+    : AggregateStore<TDb, TWorkflow, TId, TRow, TMapper>(db, clock, loggers), IWorkflowStore<TWorkflow, TId>
     where TDb : ModuleDbContext
     where TWorkflow : class, IAggregate<TId>
     where TId : struct, IId<TId>

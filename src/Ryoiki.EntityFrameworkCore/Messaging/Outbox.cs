@@ -16,6 +16,12 @@ public sealed class OutboxDispatcher<TDb>(
 {
     protected override Task<Delivery> Run(OutboxRow row, CancellationToken cancellationToken) =>
         transport.Publish(new EventEnvelope(row.Id, row.Name, row.EventVersion, row.Payload, row.CreatedAt), cancellationToken);
+
+    protected override async Task<int> DeleteDone(TDb db, DateTimeOffset before, int max, CancellationToken cancellationToken) =>
+        Math.Max(
+            await base.DeleteDone(db, before, max, cancellationToken),
+            await db.Set<InboxRow>().Where(row => row.HandledAt < before)
+                .OrderBy(row => row.HandledAt).Take(max).ExecuteDeleteAsync(cancellationToken));
 }
 
 /// <summary>Runs every subscribed handler in this process, each in its own scope.</summary>
@@ -26,8 +32,17 @@ public sealed class InProcessTransport(
     private readonly ILookup<(string, int), EventSubscription> _subscriptions =
         subscriptions.ToLookup(subscription => (subscription.EventName, subscription.EventVersion));
 
+    private readonly HashSet<string> _names = [.. subscriptions.Select(subscription => subscription.EventName)];
+
     public async Task<Delivery> Publish(EventEnvelope envelope, CancellationToken cancellationToken)
     {
+        // An event that nobody subscribes to is normal. One whose handlers moved on to another version would be lost.
+        if (!_subscriptions.Contains((envelope.Name, envelope.Version)) && _names.Contains(envelope.Name))
+        {
+            logger.LogWarning("Only other versions of {Event} than {Version} have handlers.", envelope.Name, envelope.Version);
+            return new Delivery.Retry($"Nothing handles {envelope.Name} in version {envelope.Version}, only in others.");
+        }
+
         // One failing handler does not hold back the others: they finish now and are skipped when the event is retried.
         Delivery outcome = new Delivery.Done();
         foreach (var subscription in _subscriptions[(envelope.Name, envelope.Version)])

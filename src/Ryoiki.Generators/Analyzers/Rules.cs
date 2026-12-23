@@ -17,6 +17,8 @@ internal static class Rules
     public static readonly DiagnosticDescriptor Handler = Rule("RYK010", "Handlers have a shape that can be wired up");
     public static readonly DiagnosticDescriptor Translation = Rule("RYK011", "Specifications can become SQL");
 
+    public static readonly DiagnosticDescriptor Value = Rule("RYK013", "The rules of a value make sense for its type");
+
     private static DiagnosticDescriptor Rule(string id, string title) =>
         new(id, title, "{0}", "Ryoiki", DiagnosticSeverity.Error, isEnabledByDefault: true);
 }

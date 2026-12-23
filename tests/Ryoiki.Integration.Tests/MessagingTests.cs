@@ -1,4 +1,8 @@
+using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Diagnostics;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Ryoiki.EntityFrameworkCore;
@@ -215,6 +219,134 @@ public sealed class MessagingTests(Postgres postgres)
         Assert.Equal(1, runs);
     }
 
+    [Fact]
+    public async Task Work_that_ended_during_a_shutdown_is_recorded()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        await Publish(shop, 1);
+        using var stopping = new CancellationTokenSource();
+        var dispatcher = Dispatcher(shop, _ =>
+        {
+            stopping.Cancel();
+            return Task.FromResult<Delivery>(new Delivery.Done());
+        });
+
+        Assert.Equal(1, await dispatcher.RunOnce(stopping.Token));
+        Assert.Equal(1L, await shop.Scalar<long>("SELECT count(*) FROM orders.outbox WHERE done_at IS NOT NULL"));
+    }
+
+    [Fact]
+    public async Task A_cancellation_that_is_not_a_shutdown_does_not_stop_the_workers()
+    {
+        var interrupt = new CancelFirstClaim();
+        await using var shop = new ShopApp(
+            await postgres.CreateDatabase(), workers: options => options.Enabled = true,
+            services: services => services.ConfigureDbContext<OrdersDb>(options => options.AddInterceptors(interrupt)));
+        await shop.For(_customer).OpenAndPlace();
+
+        await Eventually(async () => await shop.Scalar<string>(Fulfilment) == "AwaitingPayment");
+        Assert.True(interrupt.Happened);
+    }
+
+    private sealed class CancelFirstClaim : DbCommandInterceptor
+    {
+        private int _happened;
+
+        public bool Happened => _happened > 0;
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default) =>
+            command.CommandText.Contains("orders.outbox", StringComparison.Ordinal)
+            && command.CommandText.StartsWith("SELECT", StringComparison.Ordinal) && Interlocked.Exchange(ref _happened, 1) == 0
+                ? throw new TaskCanceledException("A timeout, for example.")
+                : new(result);
+    }
+
+    private static async Task Eventually(Func<Task<bool>> condition)
+    {
+        var waited = Stopwatch.StartNew();
+        while (!await condition())
+        {
+            Assert.True(waited.Elapsed < TimeSpan.FromSeconds(15), "It did not happen in time.");
+            await Task.Delay(50, Token);
+        }
+    }
+
+    [Fact]
+    public async Task Finished_work_is_deleted_when_its_time_is_over_and_the_rest_is_kept()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase(), workers: options => options.KeepDone = TimeSpan.FromDays(1));
+        await shop.For(_customer).OpenAndPlace();
+        await shop.Services.RunDueWork(Token);
+        const string finished = "SELECT (SELECT count(*) FROM orders.outbox) + (SELECT count(*) FROM orders.inbox) + (SELECT count(*) FROM orders.jobs WHERE done_at IS NOT NULL)";
+        Assert.Equal(4L, await shop.Scalar<long>(finished));
+
+        shop.Clock.Advance(TimeSpan.FromHours(23));
+        await shop.Services.RunDueWork(Token);
+        Assert.True(await shop.Scalar<long>(finished) >= 4);
+
+        await shop.Execute("UPDATE orders.jobs SET dead_at = due_at WHERE name LIKE 'Fulfilment%'");
+        shop.Clock.Advance(TimeSpan.FromHours(2));
+        await shop.Services.RunDueWork(Token);
+        Assert.Equal(0L, await shop.Scalar<long>("SELECT (SELECT count(*) FROM orders.outbox) + (SELECT count(*) FROM orders.inbox) + (SELECT count(*) FROM orders.jobs WHERE name = 'send-receipt')"));
+        Assert.Equal(1L, await shop.Scalar<long>("SELECT count(*) FROM orders.jobs WHERE dead_at IS NOT NULL"));
+    }
+
+    [Fact]
+    public async Task Health_reports_overdue_and_dead_work()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var client = shop.For(_customer);
+        Assert.Equal("Healthy", await client.GetStringAsync("/health", Token));
+
+        await client.OpenAndPlace();
+        shop.Clock.Advance(TimeSpan.FromMinutes(6));
+        Assert.Equal("Degraded", await client.GetStringAsync("/health", Token));
+
+        await shop.Services.RunDueWork(Token);
+        Assert.Equal("Healthy", await client.GetStringAsync("/health", Token));
+        await shop.Execute("UPDATE orders.outbox SET done_at = NULL, dead_at = due_at");
+        Assert.Equal("Degraded", await client.GetStringAsync("/health", Token));
+    }
+
+    [Fact]
+    public async Task Background_work_belongs_to_the_trace_that_caused_it()
+    {
+        ConcurrentQueue<Activity> activities = [];
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name is Telemetry.Name or "Microsoft.AspNetCore",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = activities.Enqueue,
+        };
+        ActivitySource.AddActivityListener(listener);
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var client = shop.For(_customer);
+        var order = await client.Open();
+        (await client.AddLine(order, "A")).EnsureSuccessStatusCode();
+        var trace = ActivityTraceId.CreateRandom();
+        client.DefaultRequestHeaders.Add("traceparent", $"00-{trace}-{ActivitySpanId.CreateRandom()}-01");
+        (await client.Place(order)).EnsureSuccessStatusCode();
+        await shop.Services.RunDueWork(Token);
+
+        // The feature, the event it raised, and the job that a handler of that event queued.
+        Assert.Equal(
+            ["orders orders.order-placed", "orders send-receipt", "orders.PlaceOrder"],
+            activities.Where(activity => activity.Source.Name == Telemetry.Name && activity.TraceId == trace)
+                .Select(activity => activity.OperationName).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_event_in_a_version_that_nobody_handles_any_more_is_kept()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase(), workers: options => options.MaxAttempts = 1);
+        await shop.For(_customer).OpenAndPlace();
+        await shop.Execute("UPDATE orders.outbox SET event_version = 7");
+
+        await shop.Services.RunDueWork(Token);
+        Assert.Contains("version 7", await shop.Scalar<string>("SELECT failure FROM orders.outbox WHERE dead_at IS NOT NULL"));
+    }
+
     /// <summary>Saves one new order whose decision raises this many numbered events.</summary>
     private static Task Publish(ShopApp shop, int events) => shop.In(async services =>
     {
@@ -254,6 +386,8 @@ public sealed class MessagingTests(Postgres postgres)
         await shop.Services.RunDueWork(Token);
         Assert.Equal("Abandoned", await shop.Scalar<string>($"{Fulfilment} WHERE id = '{unpaid}'"));
         Assert.Equal("Completed", await shop.Scalar<string>($"{Fulfilment} WHERE id = '{paid}'"));
+        Assert.Equal("Cancelled", await shop.Scalar<string>($"SELECT state FROM orders.orders WHERE id = '{unpaid}'"));
+        Assert.Equal("Placed", await shop.Scalar<string>($"SELECT state FROM orders.orders WHERE id = '{paid}'"));
         Assert.Equal(0L, await shop.Scalar<long>("SELECT count(*) FROM orders.jobs WHERE dead_at IS NOT NULL"));
     }
 

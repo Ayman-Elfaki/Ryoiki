@@ -75,6 +75,7 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         else if (handler?.Feature?.Route is not null)
         {
             found.Names.Add(($"endpoint named {type.Name}", type));
+            found.Names.Add(($"endpoint at {handler.Feature.Verb} {HandlerParser.RouteShape(handler.Feature.Route)}", type));
         }
 
         if (type.Attribute("EventAttribute") is { } @event)

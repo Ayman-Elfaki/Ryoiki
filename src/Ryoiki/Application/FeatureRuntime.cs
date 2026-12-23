@@ -7,6 +7,10 @@ namespace Ryoiki;
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class FeatureRuntime
 {
+    /// <summary>The outermost step of a feature: traces it and turns a denied caller into an error.</summary>
+    public static Task<Result<TResponse>> Run<TResponse>(string module, string feature, Next<TResponse> run)
+        where TResponse : notnull => Telemetry.Feature(module, feature, () => Run(run));
+
     public static async Task<Result<TResponse>> Run<TResponse>(Next<TResponse> run) where TResponse : notnull
     {
         try

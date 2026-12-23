@@ -19,6 +19,12 @@ public sealed class WorkerOptions
 
     public int MaxAttempts { get; set; } = 8;
 
+    /// <summary>
+    /// How long to keep finished events and jobs, and the proof that a handler has seen an event. Null keeps them forever.
+    /// Must be longer than an event can still be retried, because without that proof its handlers run again.
+    /// </summary>
+    public TimeSpan? KeepDone { get; set; }
+
     /// <summary>The wait after the given failed attempt, counted from 1.</summary>
     public Func<int, TimeSpan> RetryDelay { get; set; } =
         attempt => TimeSpan.FromSeconds(Math.Min(Math.Pow(2, attempt), 300));
@@ -29,7 +35,15 @@ public interface IModulePump
 {
     /// <summary>Processes one batch of due work and returns how many items it settled.</summary>
     Task<int> RunOnce(CancellationToken cancellationToken);
+
+    /// <summary>Counts the work that needs attention.</summary>
+    Task<QueueStatus> GetStatus(TimeSpan overdueAfter, CancellationToken cancellationToken);
 }
+
+/// <summary>The state of one queue.</summary>
+/// <param name="Dead">Work that was given up.</param>
+/// <param name="Overdue">Work that should have run by now, for example because no worker is running.</param>
+public sealed record QueueStatus(string Module, string Queue, int Dead, int Overdue);
 
 /// <summary>Claims due rows with a lease, runs them and records the outcome. Delivery is at least once.</summary>
 public abstract class LeasedQueue<TDb, TRow>(
@@ -37,6 +51,10 @@ public abstract class LeasedQueue<TDb, TRow>(
     where TDb : ModuleDbContext
     where TRow : QueueRow
 {
+    private static readonly TimeSpan CleaningInterval = TimeSpan.FromMinutes(1);
+
+    private DateTimeOffset _nextCleaning;
+
     protected TimeProvider Clock { get; } = clock;
 
     protected IServiceScopeFactory Scopes { get; } = scopes;
@@ -58,17 +76,49 @@ public abstract class LeasedQueue<TDb, TRow>(
             // A settled row never has this many attempts, so the last one ended together with its worker.
             if (row.Attempts >= options.MaxAttempts)
             {
-                await Settle(db, row, new Delivery.Dead($"Gave up after {row.Attempts} attempts. The last one never ended."), cancellationToken);
+                await Settle(db, row, new Delivery.Dead($"Gave up after {row.Attempts} attempts. The last one never ended."));
                 settled++;
             }
             else if (await Start(db, row, cancellationToken))
             {
-                await Settle(db, row, await TryRun(row, cancellationToken), cancellationToken);
+                var delivery = await Telemetry.Background(db.Module, row.Name, row.TraceParent, () => TryRun(row, cancellationToken));
+                await Settle(db, row, delivery);
                 settled++;
             }
         }
 
+        await Clean(db, cancellationToken);
         return settled;
+    }
+
+    public async Task<QueueStatus> GetStatus(TimeSpan overdueAfter, CancellationToken cancellationToken)
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<TDb>();
+        var limit = Clock.GetUtcNow() - overdueAfter;
+        return new QueueStatus(
+            db.Module,
+            db.Set<TRow>().EntityType.GetTableName()!,
+            await db.Set<TRow>().CountAsync(row => row.DoneAt == null && row.DeadAt != null, cancellationToken),
+            await db.Set<TRow>().CountAsync(row => row.DoneAt == null && row.DeadAt == null && row.DueAt < limit, cancellationToken));
+    }
+
+    /// <summary>Deletes what was finished before the given time, at most <paramref name="max"/> rows, and returns how many.</summary>
+    protected virtual Task<int> DeleteDone(TDb db, DateTimeOffset before, int max, CancellationToken cancellationToken) =>
+        db.Set<TRow>().Where(row => row.DoneAt != null && row.DoneAt < before)
+            .OrderBy(row => row.DoneAt).Take(max).ExecuteDeleteAsync(cancellationToken);
+
+    private async Task Clean(TDb db, CancellationToken cancellationToken)
+    {
+        const int max = 1000;
+        var now = Clock.GetUtcNow();
+        if (options.KeepDone is not { } keep || now < _nextCleaning)
+        {
+            return;
+        }
+
+        // A full batch means there is more, which the next run takes.
+        _nextCleaning = await DeleteDone(db, now - keep, max, cancellationToken) < max ? now + CleaningInterval : now;
     }
 
     /// <summary>
@@ -120,11 +170,11 @@ public abstract class LeasedQueue<TDb, TRow>(
                 .SetProperty(row => row.LeaseUntil, until),
             cancellationToken);
 
-        return await db.Set<TRow>().AsNoTracking().Where(row => row.LeaseToken == token)
+        return await db.Set<TRow>().AsNoTracking().Where(row => ids.Contains(row.Id) && row.LeaseToken == token)
             .OrderBy(row => row.DueAt).ThenBy(row => row.Id).ToListAsync(cancellationToken);
     }
 
-    private async Task Settle(TDb db, TRow row, Delivery delivery, CancellationToken cancellationToken)
+    private async Task Settle(TDb db, TRow row, Delivery delivery)
     {
         DateTimeOffset? now = Clock.GetUtcNow();
         if (delivery is Delivery.Retry exhausted && row.Attempts >= options.MaxAttempts)
@@ -145,7 +195,8 @@ public abstract class LeasedQueue<TDb, TRow>(
             logger.LogError("{Queue} {Id} was dead-lettered: {Reason}", typeof(TRow).Name, row.Id, failure);
         }
 
-        // Only while the lease is still ours: a worker that lost it must not overwrite its successor.
+        // Only while the lease is still ours: a worker that lost it must not overwrite its successor. Not cancelled by a
+        // shutdown, because the work is done and would run again.
         await db.Set<TRow>().Where(r => r.Id == row.Id && r.LeaseToken == row.LeaseToken).ExecuteUpdateAsync(
             set => set
                 .SetProperty(r => r.DoneAt, done)
@@ -154,6 +205,6 @@ public abstract class LeasedQueue<TDb, TRow>(
                 .SetProperty(r => r.DueAt, due)
                 .SetProperty(r => r.LeaseToken, (Guid?)null)
                 .SetProperty(r => r.LeaseUntil, (DateTimeOffset?)null),
-            cancellationToken);
+            CancellationToken.None);
     }
 }

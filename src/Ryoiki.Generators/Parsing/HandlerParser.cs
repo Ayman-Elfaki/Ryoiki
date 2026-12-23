@@ -434,6 +434,10 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         return missing is null ? null : $"has {{{missing}}} in its route, but its message has no such property";
     }
 
+    /// <summary>What routing sees of a route: placeholder names and case make no difference, constraints do.</summary>
+    public static string RouteShape(string route) =>
+        Regex.Replace(route, @"\{(\*{0,2})\w+", "{$1").TrimEnd('/').ToLowerInvariant();
+
     private static bool IsNested(WireModel wire) =>
         wire.Kind is WireKind.Object or WireKind.Json
         || (wire.Kind is WireKind.List or WireKind.NonEmpty && wire.Children.Any(IsNested));

@@ -13,7 +13,7 @@ partial class StartCart
         public async global::System.Threading.Tasks.Task<global::Ryoiki.Result<global::Shop.StartCart.Response>> Handle(global::Ryoiki.Success message = default, global::System.Threading.CancellationToken cancellationToken = default)
         {
             global::Ryoiki.Next<global::Shop.StartCart.Response> run = () => Execute(message, cancellationToken);
-            var result = await global::Ryoiki.FeatureRuntime.Run(run);
+            var result = await global::Ryoiki.FeatureRuntime.Run("shop", "StartCart", run);
             if (!result.Succeeded)
             {
                 global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop").Discard();

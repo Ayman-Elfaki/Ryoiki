@@ -16,7 +16,7 @@ partial class BillingDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223170324_Initial";
+    public override string LastMigrationId => "20261223175635_QueueUpkeep";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -94,9 +94,14 @@ partial class BillingDbModelSnapshot : ModelSnapshot
                     .HasColumnType("text")
                     .HasColumnName("name");
 
+                b.Property<string>("TraceParent")
+                    .HasMaxLength(55)
+                    .HasColumnType("character varying(55)")
+                    .HasColumnName("trace_parent");
+
                 b.HasKey("Id");
 
-                b.HasIndex("DueAt");
+                b.HasIndex("DoneAt", "DeadAt", "DueAt");
 
                 b.ToTable("jobs", "billing");
             });
@@ -153,9 +158,14 @@ partial class BillingDbModelSnapshot : ModelSnapshot
                     .HasColumnType("text")
                     .HasColumnName("payload");
 
+                b.Property<string>("TraceParent")
+                    .HasMaxLength(55)
+                    .HasColumnType("character varying(55)")
+                    .HasColumnName("trace_parent");
+
                 b.HasKey("Id");
 
-                b.HasIndex("DueAt");
+                b.HasIndex("DoneAt", "DeadAt", "DueAt");
 
                 b.ToTable("outbox", "billing");
             });

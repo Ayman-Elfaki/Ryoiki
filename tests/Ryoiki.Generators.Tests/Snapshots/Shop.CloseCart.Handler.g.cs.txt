@@ -15,7 +15,7 @@ partial class CloseCart
             global::Ryoiki.Next<global::Ryoiki.Success> run = () => global::Ryoiki.FeatureRuntime.Run(() => Execute(message, cancellationToken));
             var next0 = run;
             run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.TimedBehavior<global::Shop.CloseCart.Command, global::Ryoiki.Success>>(services).Handle(message, next0, cancellationToken);
-            var result = await global::Ryoiki.FeatureRuntime.Run(run);
+            var result = await global::Ryoiki.FeatureRuntime.Run("shop", "CloseCart", run);
             if (!result.Succeeded)
             {
                 global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop").Discard();
