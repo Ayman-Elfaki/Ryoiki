@@ -19,6 +19,9 @@ internal static class Compiler
     public static readonly ImmutableArray<DiagnosticAnalyzer> Analyzers =
         [new ConstructionAnalyzer(), new DomainAnalyzer(), new ApplicationAnalyzer(), new SpecificationAnalyzer()];
 
+    /// <summary>Found from the output folder, because a CI build does not keep the real paths of sources.</summary>
+    public static string Repository { get; } = FindRepository();
+
     private const string Usings = """
         global using System;
         global using System.Collections.Generic;
@@ -42,6 +45,17 @@ internal static class Compiler
                     ["CS8509"] = ReportDiagnostic.Error,
                     ["CS8655"] = ReportDiagnostic.Error,
                 }));
+
+    private static string FindRepository()
+    {
+        var folder = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(folder, "Ryoiki.slnx")))
+        {
+            folder = Path.GetDirectoryName(folder) ?? throw new InvalidOperationException("The tests must run inside the repository.");
+        }
+
+        return folder;
+    }
 
     public static SyntaxTree Parse(string source, string path) => CSharpSyntaxTree.ParseText(source, Parsing, path);
 

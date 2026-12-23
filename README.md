@@ -139,3 +139,7 @@ The sample trusts an `X-User` header holding a GUID. That is for the demo only.
 
 When you change what a generator emits, set `UPDATE_SNAPSHOTS=1` for one run of `Ryoiki.Generators.Tests` and review the
 changed files in its `Snapshots` folder.
+
+## License
+
+[MIT](LICENSE). Changes are listed in the [changelog](CHANGELOG.md).
