@@ -12,6 +12,8 @@ internal static class Sources
         [Value<int>(Min = 1)] public sealed partial record Amount;
         [Event("shop.closed")] public sealed partial record Closed(CartId CartId, DateTimeOffset At);
         [Event("shop.shipped", Version = 2)] public sealed partial record Shipped(CartId CartId);
+        [Event("shop.packed")] public sealed partial record PackedUp(CartId CartId);
+        [Event("shop.signed")] public sealed partial record Signed(CartId CartId);
         public sealed record Note(string Text);
 
         [Entity] public sealed partial record Item(ItemId Id, Name Name, Amount Amount)
@@ -114,8 +116,14 @@ internal static class Sources
 
             public sealed partial record Waiting(CartId Id) : Shipping(Id)
             {
+                [On] public Decision<Packed> Pack(PackedUp packed) => new Packed(Id);
                 [On] public Decision<Over> Arrive(Shipped shipped) => new Over(Id);
                 [On(After = "1.00:00:00")] public Decision<Over> GiveUp() => new Over(Id);
+            }
+
+            public sealed partial record Packed(CartId Id) : Shipping(Id)
+            {
+                [On] public Decision<Over> Sign(Signed signed) => new Over(Id);
             }
 
             public sealed partial record Over(CartId Id) : Shipping(Id);

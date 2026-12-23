@@ -18,6 +18,7 @@ public sealed class JobRunner<TDb>(
     where TDb : ModuleDbContext
 {
     private readonly ConcurrentDictionary<string, DateTimeOffset> _queued = new();
+    private readonly ConcurrentDictionary<string, CronExpression?> _crons = new();
 
     protected override async Task<Delivery> Run(JobRow row, CancellationToken cancellationToken)
     {
@@ -57,13 +58,27 @@ public sealed class JobRunner<TDb>(
         }
     }
 
-    private static DateTimeOffset? Next(JobDefinition job, DateTimeOffset now) => job switch
+    private DateTimeOffset? Next(JobDefinition job, DateTimeOffset now) => job switch
     {
-        { Cron: { } cron } => CronExpression.Parse(cron).GetNextOccurrence(now, TimeZoneInfo.Utc),
+        { Cron: { } cron } => _crons.GetOrAdd(job.Name, _ => Parse(job.Name, cron))?.GetNextOccurrence(now, TimeZoneInfo.Utc),
         { Every: { Ticks: > 0 } every } =>
             new DateTimeOffset((now.UtcTicks / every.Ticks + 1) * every.Ticks, TimeSpan.Zero),
         _ => null,
     };
+
+    /// <summary>One job that cannot be scheduled must not stop the others, so it is reported once and left out.</summary>
+    private CronExpression? Parse(string job, string cron)
+    {
+        try
+        {
+            return CronExpression.Parse(cron);
+        }
+        catch (CronFormatException exception)
+        {
+            logger.LogError(exception, "The job {Job} never runs, because its cron expression '{Cron}' is invalid.", job, cron);
+            return null;
+        }
+    }
 
     private static Guid OccurrenceId(string job, DateTimeOffset occurrence) =>
         new(SHA256.HashData(Encoding.UTF8.GetBytes($"{job}@{occurrence.UtcTicks}")).AsSpan(0, 16));

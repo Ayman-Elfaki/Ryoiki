@@ -111,6 +111,31 @@ public sealed class HttpTests(Postgres postgres)
     }
 
     [Fact]
+    public async Task Behaviors_see_a_caller_without_an_identity_being_denied()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        Assert.Equal(HttpStatusCode.Forbidden, (await shop.For(null).AddLine(Guid.NewGuid(), "A")).StatusCode);
+        Assert.False(Assert.Single(shop.Services.GetRequiredService<AuditLog>().Entries).Succeeded);
+    }
+
+    [Fact]
+    public async Task A_feature_can_load_one_aggregate_and_create_another_of_its_kind()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var client = shop.For(_customer);
+        var first = await client.OpenAndPlace();
+
+        var response = await client.PostAsync($"/orders/{first}/repeat", null, Token);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var second = (await response.Json()).GetProperty("id").GetGuid();
+
+        Assert.NotEqual(first, second);
+        Assert.Equal("Placed", await shop.Scalar<string>($"SELECT state FROM orders.orders WHERE id = '{first}'"));
+        Assert.Equal("Draft", await shop.Scalar<string>($"SELECT state FROM orders.orders WHERE id = '{second}'"));
+        Assert.Equal(2L, await shop.Scalar<long>("SELECT count(*) FROM orders.order_lines"));
+    }
+
+    [Fact]
     public async Task Queries_read_the_query_string_and_reuse_specifications()
     {
         await using var shop = new ShopApp(await postgres.CreateDatabase());
@@ -140,6 +165,12 @@ public sealed class HttpTests(Postgres postgres)
 
         var add = paths.GetProperty("/orders/{id}/lines").GetProperty("post");
         Assert.Equal(["lines"], Body(add).GetProperty("properties").EnumerateObject().Select(property => property.Name));
+        var lines = Body(add).GetProperty("properties").GetProperty("lines");
+        lines = lines.TryGetProperty("$ref", out var reference)
+            ? document.GetProperty("components").GetProperty("schemas").GetProperty(reference.GetString()!.Split('/')[^1])
+            : lines;
+        Assert.Equal(("array", 1), (lines.GetProperty("type").GetString(), lines.GetProperty("minItems").GetInt32()));
+        Assert.Equal(["sku", "quantity", "price"], lines.GetProperty("items").GetProperty("properties").EnumerateObject().Select(property => property.Name));
         Assert.Equal(["204", "400", "default"], add.GetProperty("responses").EnumerateObject().Select(response => response.Name));
         Assert.False(paths.GetProperty("/orders/{id}/place").GetProperty("post").TryGetProperty("requestBody", out _));
         Assert.Equal(["order", "amount"], Body(paths.GetProperty("/payments").GetProperty("post")).GetProperty("properties").EnumerateObject().Select(property => property.Name));

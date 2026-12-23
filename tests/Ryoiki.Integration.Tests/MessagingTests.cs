@@ -1,9 +1,12 @@
 using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Ryoiki.EntityFrameworkCore;
 using Ryoiki.Testing;
 using Shop.Billing;
 using Shop.Orders;
+using Shop.Orders.Contracts;
+using Shop.Orders.Domain;
 
 namespace Ryoiki.Integration.Tests;
 
@@ -117,6 +120,119 @@ public sealed class MessagingTests(Postgres postgres)
         Assert.Equal(3, await shop.Scalar<int>("SELECT attempts FROM billing.outbox"));
         Assert.Contains("payment.too_low", await shop.Scalar<string>("SELECT failure FROM billing.outbox WHERE dead_at IS NOT NULL"));
         Assert.Equal("AwaitingPayment", await shop.Scalar<string>(Fulfilment));
+    }
+
+    [Fact]
+    public async Task Every_item_of_a_slow_batch_gets_a_whole_lease_and_one_attempt()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        await Publish(shop, 5);
+        List<TimeSpan> leases = [];
+        var dispatcher = Dispatcher(shop, async _ =>
+        {
+            leases.Add(await shop.Scalar<DateTime>("SELECT min(lease_until) FROM orders.outbox WHERE attempts = 1 AND done_at IS NULL") - shop.Clock.GetUtcNow().UtcDateTime);
+            shop.Clock.Advance(TimeSpan.FromSeconds(40));
+            return new Delivery.Done();
+        });
+
+        Assert.Equal(5, await dispatcher.RunOnce(Token));
+        Assert.All(leases, lease => Assert.Equal(TimeSpan.FromMinutes(1), lease));
+        Assert.Equal(5L, await shop.Scalar<long>("SELECT count(*) FROM orders.outbox WHERE done_at IS NOT NULL AND attempts = 1"));
+    }
+
+    [Fact]
+    public async Task Work_that_another_worker_took_over_is_neither_run_nor_counted()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        await Publish(shop, 3);
+        var runs = 0;
+        var dispatcher = Dispatcher(shop, async _ =>
+        {
+            runs++;
+            await shop.Execute($"UPDATE orders.outbox SET lease_token = '{Guid.NewGuid()}' WHERE attempts = 0");
+            return new Delivery.Done();
+        });
+
+        Assert.Equal(1, await dispatcher.RunOnce(Token));
+        Assert.Equal(1, runs);
+        Assert.Equal(2L, await shop.Scalar<long>("SELECT count(*) FROM orders.outbox WHERE attempts = 0 AND done_at IS NULL"));
+    }
+
+    [Fact]
+    public async Task Work_that_kills_its_worker_every_time_is_given_up()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        await Publish(shop, 1);
+        // Eight workers started it and none lived to report back.
+        await shop.Execute($"UPDATE orders.outbox SET attempts = 8, lease_token = '{Guid.NewGuid()}', lease_until = '{ShopApp.Start:O}'");
+        var runs = 0;
+        var dispatcher = Dispatcher(shop, _ =>
+        {
+            runs++;
+            return Task.FromResult<Delivery>(new Delivery.Done());
+        });
+
+        await dispatcher.RunOnce(Token);
+        Assert.Equal(0, runs);
+        Assert.Contains("8 attempts", await shop.Scalar<string>("SELECT failure FROM orders.outbox WHERE dead_at IS NOT NULL"));
+    }
+
+    [Fact]
+    public async Task Events_of_one_decision_are_delivered_in_the_order_they_were_raised()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        await Publish(shop, 20);
+        List<string> reasons = [];
+        await Dispatcher(shop, envelope =>
+        {
+            reasons.Add(envelope.Read<OrderCancelled>().Reason);
+            return Task.FromResult<Delivery>(new Delivery.Done());
+        }).RunOnce(Token);
+
+        Assert.Equal(Enumerable.Range(0, 20).Select(i => i.ToString()), reasons);
+    }
+
+    [Fact]
+    public async Task A_job_that_cannot_be_scheduled_does_not_hold_back_the_others()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var runs = 0;
+        JobDefinition[] jobs =
+        [
+            new("orders", "broken", "99 99 * * *", null, (_, _, _) => throw new InvalidOperationException()),
+            new("orders", "fine", null, TimeSpan.FromHours(1), (_, _, _) =>
+            {
+                runs++;
+                return Task.FromResult<Delivery>(new Delivery.Done());
+            }),
+        ];
+        var runner = new JobRunner<OrdersDb>(
+            shop.Services.GetRequiredService<IServiceScopeFactory>(), shop.Clock, new WorkerOptions(), jobs, NullLogger<JobRunner<OrdersDb>>.Instance);
+
+        await runner.RunOnce(Token);
+        shop.Clock.Advance(TimeSpan.FromHours(1));
+        await runner.RunOnce(Token);
+        Assert.Equal(1, runs);
+    }
+
+    /// <summary>Saves one new order whose decision raises this many numbered events.</summary>
+    private static Task Publish(ShopApp shop, int events) => shop.In(async services =>
+    {
+        var id = OrderId.New();
+        var decision = Enumerable.Range(0, events).Aggregate(
+            Order.Open(id, CustomerId.New(), null, ShopApp.Start),
+            (current, i) => current.Raise(new OrderCancelled(id, i.ToString())));
+        Assert.True(services.GetRequiredService<IAggregateStore<Order, OrderId>>().Add(decision).Succeeded);
+        Assert.True((await services.GetRequiredKeyedService<IUnitOfWork>("orders").Commit(Token)).Succeeded);
+    });
+
+    private static OutboxDispatcher<OrdersDb> Dispatcher(ShopApp shop, Func<EventEnvelope, Task<Delivery>> handle) => new(
+        shop.Services.GetRequiredService<IServiceScopeFactory>(), shop.Clock, new WorkerOptions(), new Transport(handle),
+        NullLogger<OutboxDispatcher<OrdersDb>>.Instance);
+
+    private sealed class Transport(Func<EventEnvelope, Task<Delivery>> handle) : IEventTransport
+    {
+        public Task<Delivery> Publish(EventEnvelope envelope, CancellationToken cancellationToken) => handle(envelope);
     }
 
     [Fact]

@@ -353,7 +353,13 @@ internal sealed class ParsingConverter<TValue, TPrimitive> : JsonConverter<TValu
     where TPrimitive : notnull
 {
     public override TValue Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
-        TValue.Parse(JsonSerializer.Deserialize<TPrimitive>(ref reader, options)) switch
+        Parse(JsonSerializer.Deserialize<TPrimitive>(ref reader, options));
+
+    public override TValue ReadAsPropertyName(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+        Parse(((JsonConverter<TPrimitive>)options.GetConverter(typeof(TPrimitive))).ReadAsPropertyName(ref reader, typeof(TPrimitive), options));
+
+    private static TValue Parse(TPrimitive? primitive) =>
+        TValue.Parse(primitive) switch
         {
             TValue value => value,
             Error.Validation invalid => throw new InvalidValueException(

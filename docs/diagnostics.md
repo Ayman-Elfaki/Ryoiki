@@ -12,7 +12,7 @@ into an error, they enforce what C# alone cannot. Generated code is exempt.
 | RYK005 | Every state can be reached from a factory, and methods that are not private return `Decision<State>`, not the bare state | Add the transition, or remove the state |
 | RYK006 | Only generated code writes rows, tracks them or calls `SaveChanges` | Query with `Reads`, change through decisions |
 | RYK007 | A module does not reference another module | Reference its contracts assembly |
-| RYK008 | A property has one type across all states, does not use a reserved column name, and can be stored | Rename it, or refer to another aggregate by ID |
+| RYK008 | A property has one type across all states, does not use a reserved column name, and can be stored. What becomes JSON, including events and job arguments, can be read back without loss | Rename it, refer to another aggregate by ID, or use a sealed record |
 | RYK009 | One `[Module]` and at most one database class per assembly. Both are required once something needs them | Add the missing class |
 | RYK010 | A feature, handler, job or workflow has a shape that can be wired up | The message says what is missing |
 | RYK011 | A specification uses only what SQL can express | See below |
@@ -21,7 +21,8 @@ into an error, they enforce what C# alone cannot. Generated code is exempt.
 
 Among others, it reports:
 
-- a `Verb.Get` feature that returns a `Decision`, because reads never write;
+- a `Verb.Get` feature, or one with a `Query`, that returns a `Decision` or takes an `IJobScheduler`, because reads never commit;
+- a cron expression that could not be run;
 - a handler that returns a state instead of a decision, because nothing would be saved;
 - an event handler that returns a list of decisions, because they could not commit together with the event;
 - a route placeholder without a matching message property;

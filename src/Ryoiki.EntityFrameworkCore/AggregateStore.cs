@@ -63,6 +63,11 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
         Decision<TState>.Rejected rejected => rejected.Error,
     };
 
+    public Result<TState> Save<TState>(Decision<TState> decision) where TState : class, TAggregate =>
+        decision is Decision<TState>.Accepted accepted && db.Set<TRow>().Local.FindEntry(accepted.State.Id) is not null
+            ? Update(decision)
+            : Add(decision);
+
     protected Task<TRow?> FindRow(TId id, CancellationToken cancellationToken) =>
         Rows.SingleOrDefaultAsync(TMapper.HasId(id), cancellationToken);
 

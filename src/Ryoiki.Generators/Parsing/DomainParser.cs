@@ -64,11 +64,14 @@ internal static class DomainParser
         }
 
         var isWorkflow = type.Has("WorkflowAttribute");
+        var states = type.States().ToList();
+        var lifecycle = isWorkflow ? new Lifecycle(type, states) : null;
         return new AggregateModel(
             type.Declaration(),
             id.FullName(),
-            type.States().Select(state => new StateModel(
-                state.Name, state.FullName(), state.PrimaryParameters().Select(parameter => Property(parameter)).ToEquatable())).ToEquatable(),
+            states.Select(state => new StateModel(
+                state.Name, state.FullName(), state.PrimaryParameters().Select(parameter => Property(parameter)).ToEquatable(),
+                lifecycle?.ReachableFrom(state).Select(later => later.Name).OrderBy(name => name, StringComparer.Ordinal).ToEquatable() ?? default)).ToEquatable(),
             isWorkflow,
             (isWorkflow ? WorkflowParser.Handlers(type, id, null) : []).ToEquatable());
     }

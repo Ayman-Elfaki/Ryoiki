@@ -52,7 +52,8 @@ internal sealed record PropertyModel(
 
 internal sealed record EntityModel(string Name, string Type, string IdType, EquatableArray<PropertyModel> Properties);
 
-internal sealed record StateModel(string Name, string Type, EquatableArray<PropertyModel> Properties);
+/// <param name="Later">The states that this one can still lead to. Only known for workflows.</param>
+internal sealed record StateModel(string Name, string Type, EquatableArray<PropertyModel> Properties, EquatableArray<string> Later);
 
 /// <param name="State">The state that handles it; null for a static method, which starts the workflow.</param>
 internal sealed record WorkflowHandler(
@@ -96,15 +97,14 @@ internal enum HandlerKind
     Job,
 }
 
-/// <param name="Updates">Whether the returned decision is about an aggregate this handler loaded.</param>
 internal sealed record HandlerModel(
     TypeDeclaration Type, HandlerKind Kind, string? Message, EquatableArray<ArgumentModel> Arguments,
-    Outcome Outcome, bool IsAsync, string? State, string? Aggregate, string? AggregateId, bool Updates,
+    Outcome Outcome, bool IsAsync, string? State, string? Aggregate, string? AggregateId,
     FeatureModel? Feature = null, string EventName = "", int EventVersion = 0,
     string JobName = "", string? Cron = null, long EveryTicks = 0, bool ArgsArePublic = false);
 
 internal sealed record FeatureModel(
-    string? Verb, string? Route, string Response, bool HasRespond, bool HasValidate, bool IsPublic,
+    string? Verb, string? Route, bool Reads, string Response, bool HasRespond, bool HasValidate, bool IsPublic,
     EquatableArray<PolicyModel> Policies, EquatableArray<string> Behaviors, EquatableArray<WireModel> Wire);
 
 internal enum PolicyScope

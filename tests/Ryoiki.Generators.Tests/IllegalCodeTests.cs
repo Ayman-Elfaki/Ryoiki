@@ -28,6 +28,10 @@ public sealed class IllegalCodeTests
     [InlineData("RYK010", "[Feature] public static partial class Bad { static Result<Cart.Done> Handle() => null!; }")]
     [InlineData("RYK010", "[Feature] public static partial class Bad { static Task<Result<IReadOnlyList<Cart>>> Handle() => null!; }")]
     [InlineData("RYK010", "[Feature] public static partial class Bad { static Result<Decision<Cart.Done>> Handle() => null!; }")]
+    // Reads never commit, so what they decide or queue would be lost without a word.
+    [InlineData("RYK010", "[Feature] public static partial class Bad { public sealed record Query(CartId Id); static Decision<Cart.Open> Handle(Query query) => Cart.Start(query.Id); }")]
+    [InlineData("RYK010", "[Feature(Verb.Post, \"/x\")] public static partial class Bad { public sealed record Query(CartId Id); static Decision<Cart.Open> Handle(Query query) => Cart.Start(query.Id); }")]
+    [InlineData("RYK010", "[Feature(Verb.Get, \"/x\")] public static partial class Bad { static Result Handle(IJobScheduler jobs) => Result.Ok; }")]
     // Decisions of an event handler would commit apart from the proof that it ran.
     [InlineData("RYK010", "[On] public static partial class Bad { static IEnumerable<Decision<Cart.Open>> Handle(Closed closed) => []; }")]
     // Rows.
@@ -58,6 +62,12 @@ public sealed class IllegalCodeTests
     [InlineData("RYK005", "public static Decision<Open> Start(", "private static Decision<Open> Start(")]
     [InlineData("RYK008", "NonEmpty<Item> Items, DateTimeOffset At)", "NonEmpty<Item> Items, DateTimeOffset At, string Limit)", "items, at)", "items, at, \"\")")]
     [InlineData("RYK008", "NonEmpty<Item> Items, DateTimeOffset At)", "NonEmpty<Item> Items, DateTimeOffset At, int Version)", "items, at)", "items, at, 1)")]
+    // JSON would drop what a derived record adds, and could not create an abstract one again.
+    [InlineData("RYK008", "public sealed record Note(string Text);", "public abstract record Note(string Text);", "[new Violation(\"notes\", \"Too many.\")]", "[]")]
+    [InlineData("RYK008", "public sealed record Note(string Text);", "public interface INote; public sealed record Note(string Text, INote? Inner = null);")]
+    [InlineData("RYK008", "record Shipped(CartId CartId)", "record Shipped(CartId CartId, object? Extra = null)")]
+    [InlineData("RYK008", "record Shipped(CartId CartId)", "record Shipped(CartId CartId, (int Width, int Height) Size = default)")]
+    [InlineData("RYK008", "static partial class CheckLimits\n{", "static partial class CheckLimits\n{ public sealed record Args(object What);", "Every = \"01:00:00\"", "")]
     public Task Domain(string id, params string[] changes) => Fails(id, Change(changes));
 
     [Theory]
@@ -76,6 +86,8 @@ public sealed class IllegalCodeTests
     [InlineData("RYK010", "record Shipped(CartId CartId)", "record Shipped(CartId CartId, CartId Other)")]
     [InlineData("RYK010", "After = \"1.00:00:00\"", "After = \"soon\"")]
     [InlineData("RYK010", "Every = \"01:00:00\"", "Cron = \"often\"")]
+    [InlineData("RYK010", "Every = \"01:00:00\"", "Cron = \"99 99 * * *\"")]
+    [InlineData("RYK010", "Every = \"01:00:00\"", "Cron = \"0 3 * * FOO\"")]
     [InlineData("RYK010", "Require<MayClose>, Timed] public static partial class CloseCart", "Require<ClockFace>] public static partial class CloseCart")]
     [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; public static class Elsewhere { [On] public static partial class Announce { static void Handle(Closed closed) { } } }")]
     [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Job(\"limits\")] public static partial class More { static void Handle() { } }")]

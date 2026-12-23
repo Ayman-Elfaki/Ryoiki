@@ -11,12 +11,14 @@ public static class WorkflowRuntime
 {
     /// <param name="start">Starts a new instance, or null if this event does not start one.</param>
     /// <param name="advance">Moves an instance on, or returns null if its state does not handle this event.</param>
+    /// <param name="isEarly">Whether a state that this one can lead to handles this event.</param>
     public static async Task<Delivery> Deliver<TWorkflow, TId>(
         IWorkflowStore<TWorkflow, TId> store,
         TId id,
         string eventName,
         Func<Decision<TWorkflow>>? start,
         Func<TWorkflow, Decision<TWorkflow>?> advance,
+        Func<TWorkflow, bool> isEarly,
         CancellationToken cancellationToken)
         where TWorkflow : class, IAggregate<TId>
         where TId : struct, IId<TId>
@@ -33,6 +35,8 @@ public static class WorkflowRuntime
         {
             { } decision => Settle(store.Update(decision)),
             null when start is not null => new Delivery.Done(),
+            null when isEarly(current) => new Delivery.Retry(
+                $"{typeof(TWorkflow).Name}.{current.GetType().Name} does not handle {eventName} yet."),
             null => new Delivery.Dead($"{typeof(TWorkflow).Name}.{current.GetType().Name} does not handle {eventName}."),
         };
     }

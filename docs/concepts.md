@@ -46,7 +46,8 @@ copies the new state onto the row that was loaded, so EF Core updates only colum
 - `State` holds the name of the current state. Renaming a state type needs a data migration.
 - Columns a state does not have are set to null when the aggregate enters it. Data you still need must be part of the new state.
 - `Version` changes on every save, also when only a child changed. The loser of a race gets a `Conflict`.
-- Entities live in child tables. Other immutable records are stored as JSON.
+- Entities live in child tables. Other immutable records are stored as JSON, and so are events and job arguments. JSON must be
+  able to restore them exactly, so abstract types, `object` and tuples do not compile (RYK008).
 - `OrdersDb.Reads` exposes the rows, untracked, for queries.
 - Override `OnRowsConfigured` in your database class to add indexes and the like.
 
@@ -75,9 +76,13 @@ method that returns the specification, that is used instead, and it can ask for 
 1. The request is read into the message, collecting every problem into one 400 response.
 2. `Validate(message)`, if present, returns more `Violation`s for rules across fields.
 3. Policies about the user or the message run, then aggregates load, then policies about a loaded state run.
-4. `Handle` runs. A returned decision is saved: updated if the aggregate was loaded, otherwise added.
+4. `Handle` runs. A returned decision is saved: updated if that very aggregate was loaded, otherwise added. So a feature can
+   load one order and create another.
 5. Everything commits once.
 6. `Respond(state)`, if present, creates the response. Without one the endpoint answers 204.
+
+A feature whose message is called `Query`, or whose verb is `Get`, only reads. It never commits, so it cannot return a
+`Decision` or queue a job.
 
 Every feature also gets an injectable `Handler` class, to call it from code with the same pipeline.
 
@@ -109,6 +114,8 @@ has processed in the same transaction as its changes:
 - What a handler writes to its module's database happens once.
 - What it does elsewhere, such as sending an email, can happen twice. Make it idempotent, or queue a job for it.
 
+Events are delivered in the order they were raised, unless one has to be retried: then later ones overtake it.
+
 A failed event is retried with growing delays and is kept as dead after 8 attempts, with the reason in the `failure` column.
 Clear `dead_at` and `attempts` to try again. Successful rows are kept as well; delete old ones when it suits you.
 
@@ -123,8 +130,8 @@ only if the surrounding change commits.
 Like events, jobs run **at least once**: a worker that dies between a job's commit and reporting it leaves the job to be run
 again. Make jobs idempotent. The usual pattern of loading what still needs work does that by itself.
 
-A job must finish within its lease (`WorkerOptions.LeaseDuration`, one minute by default). After that another worker may
-start it again.
+A job must finish within its lease (`WorkerOptions.LeaseDuration`, one minute by default, starting when the job does). After
+that another worker may start it again. A job that takes its worker down with it is given up after 8 attempts, like one that fails.
 
 ## Workflows
 
@@ -135,7 +142,8 @@ A workflow is an aggregate whose transitions are triggered by `[On]`:
   `Key` if there are several.
 - `[On(After = "3.00:00:00")]` runs that long after entering the state, unless it has moved on by then.
 
-An event that arrives before its workflow exists is retried. One that the current state does not handle is kept as dead.
+An event that arrives too early is retried: the workflow does not exist yet, or only a later state handles it. One that neither
+the current state nor any later one handles is kept as dead.
 A workflow only changes itself. It affects others by raising events.
 
 ## What is not covered

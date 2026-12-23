@@ -24,7 +24,7 @@ partial class StartCart
         private async global::System.Threading.Tasks.Task<global::Ryoiki.Result<global::Shop.StartCart.Response>> Execute(global::Ryoiki.Success message, global::System.Threading.CancellationToken cancellationToken)
         {
             var outcome = global::Shop.StartCart.Handle();
-            var staged = global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IAggregateStore<global::Shop.Cart, global::Shop.CartId>>(services).Add(outcome);
+            var staged = global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IAggregateStore<global::Shop.Cart, global::Shop.CartId>>(services).Save(outcome);
             if (staged.TryGetValue(out global::Ryoiki.Error? error))
             {
                 return error;
