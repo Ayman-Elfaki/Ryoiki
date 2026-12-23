@@ -159,6 +159,49 @@ public sealed class HttpTests(Postgres postgres)
     }
 
     [Fact]
+    public async Task A_feature_changes_two_aggregates_or_neither()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var client = shop.For(_customer);
+        var (order, other) = (await client.Open(), await client.Open());
+        (await client.AddLine(order, "A")).EnsureSuccessStatusCode();
+        (await client.AddLine(other, "B", quantity: 3)).EnsureSuccessStatusCode();
+
+        Assert.Equal(HttpStatusCode.NoContent, (await Merge(client, order, other)).StatusCode);
+        var lines = (await (await client.GetAsync($"/orders/{order}", Token)).Json()).GetProperty("lines").EnumerateArray();
+        Assert.Equal([("A", 1), ("B", 3)], lines.Select(line => (line.GetProperty("sku").GetString(), line.GetProperty("quantity").GetInt32())));
+        Assert.Equal("merged", await shop.Scalar<string>($"SELECT reason FROM orders.orders WHERE id = '{other}'"));
+        Assert.Equal(2L, await shop.Scalar<long>("SELECT count(*) FROM orders.order_lines"));
+
+        // The other order is already cancelled when this one refuses its lines, but neither is saved.
+        var full = await client.Open();
+        var many = Enumerable.Range(0, 49).Select(i => new { sku = $"S-{i}", quantity = 1, price = 1 });
+        (await client.PostAsJsonAsync($"/orders/{full}/lines", new { lines = many }, Token)).EnsureSuccessStatusCode();
+        var refused = await Merge(client, full, order);
+        Assert.Equal((HttpStatusCode.UnprocessableEntity, "order.too_many_lines"), (refused.StatusCode, (await refused.Json()).GetProperty("code").GetString()));
+        Assert.Equal(49L, await shop.Scalar<long>($"SELECT count(*) FROM orders.order_lines WHERE parent_id = '{full}'"));
+        Assert.Equal("Draft", await shop.Scalar<string>($"SELECT state FROM orders.orders WHERE id = '{order}'"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await Merge(client, order, order)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Merge(client, order, other)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Whoever_changes_two_aggregates_must_be_allowed_to_change_both()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var (client, stranger) = (shop.For(_customer), shop.For(Guid.NewGuid()));
+        var (mine, theirs) = (await client.Open(), await stranger.Open());
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await Merge(client, mine, theirs)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Merge(client, theirs, mine)).StatusCode);
+        Assert.Equal(2L, await shop.Scalar<long>("SELECT count(*) FROM orders.orders WHERE state = 'Draft' AND version = 1"));
+    }
+
+    private static Task<HttpResponseMessage> Merge(HttpClient client, Guid order, Guid from) =>
+        client.PostAsJsonAsync($"/orders/{order}/merge", new { from }, Token);
+
+    [Fact]
     public async Task Queries_read_the_query_string_and_reuse_specifications()
     {
         await using var shop = new ShopApp(await postgres.CreateDatabase());

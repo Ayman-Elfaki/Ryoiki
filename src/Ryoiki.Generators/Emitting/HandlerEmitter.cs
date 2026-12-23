@@ -83,7 +83,7 @@ internal static class HandlerEmitter
 
                     code.Line(model.Outcome switch
                     {
-                        Outcome.Decision when feature.HasRespond => $"return {model.Type.FullName}.Respond(state!);",
+                        Outcome.Decision when feature.HasRespond => $"return {model.Type.FullName}.Respond({string.Join(", ", model.Decided.Select((_, i) => $"state{Suffix(model, i)}!"))});",
                         Outcome.Value or Outcome.ResultOfValue => "return outcome;",
                         _ => $"return default({Success});",
                     });
@@ -297,7 +297,6 @@ internal static class HandlerEmitter
         var call = $"{(model.IsAsync ? "await " : "")}{model.Type.FullName}.Handle({string.Join(", ", model.Arguments.Select(argument => Value(argument, module)))})";
         code.Line(model.Outcome == Outcome.Nothing ? $"{call};" : $"var outcome = {call};");
 
-        var store = $"{Resolve($"global::Ryoiki.IAggregateStore<{model.Aggregate}, {model.AggregateId}>")}";
         switch (model.Outcome)
         {
             case Outcome.Result:
@@ -305,13 +304,11 @@ internal static class HandlerEmitter
                 ReturnIfFailed(code, "outcome", "error", fail);
                 break;
             case Outcome.Decision:
-                code.Line($"var staged = {store}.Save(outcome);");
-                ReturnIfFailed(code, "staged", "error", fail);
-                code.Line($"staged.TryGetValue(out {model.State}? state);");
+                Stage(code, model, fail);
                 break;
             case Outcome.Decisions:
                 code.Line("await global::Ryoiki.FeatureRuntime.CommitEach(");
-                code.Line($"    {store}, {UnitOfWork(module)}, outcome,");
+                code.Line($"    {Store(model.Decided[0].Aggregate, model.Decided[0].IdType)}, {UnitOfWork(module)}, outcome,");
                 code.Line($"    {Resolve("global::Microsoft.Extensions.Logging.ILoggerFactory")}, cancellationToken);");
                 break;
         }
@@ -323,12 +320,40 @@ internal static class HandlerEmitter
         }
     }
 
+    /// <summary>Stages one decision or a tuple of them. If any is rejected, the caller discards what was staged before it.</summary>
+    private static void Stage(CodeWriter code, HandlerModel model, System.Func<string, string> fail)
+    {
+        for (var i = 0; i < model.Decided.Count; i++)
+        {
+            var (decided, suffix) = (model.Decided[i], Suffix(model, i));
+            code.Line($"var staged{suffix} = {Store(decided.Aggregate, decided.IdType)}.Save(outcome{(suffix.Length > 0 ? $".Item{suffix}" : "")});");
+            ReturnIfFailed(code, $"staged{suffix}", $"error{suffix}", fail);
+            code.Line($"staged{suffix}.TryGetValue(out {decided.State}? state{suffix});");
+
+            // Both would start from the same state, so the later one would undo the earlier.
+            for (var j = 0; j < i; j++)
+            {
+                if (model.Decided[j].Aggregate == decided.Aggregate)
+                {
+                    using (code.Block($"if (state{Suffix(model, j)}!.Id == state{suffix}!.Id)"))
+                    {
+                        var name = decided.Aggregate.Substring(decided.Aggregate.LastIndexOfAny(['.', ':']) + 1);
+                        code.Line($"return {fail($"new global::Ryoiki.Error.Conflict({$"The same {name} cannot be changed twice at once.".Literal()})")};");
+                    }
+                }
+            }
+        }
+    }
+
+    private static string Suffix(HandlerModel model, int index) =>
+        model.Decided.Count == 1 ? "" : (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
     /// <summary>What was decided rests on everything that was loaded, so all of it must still be true at the commit.</summary>
     private static void Guards(CodeWriter code, HandlerModel model)
     {
         foreach (var argument in model.Arguments.Where(argument => argument.Load is not null))
         {
-            var store = Resolve($"global::Ryoiki.IAggregateStore<{argument.Load!.Aggregate}, {argument.Load.IdType}>");
+            var store = Store(argument.Load!.Aggregate, argument.Load.IdType);
             if (!argument.Load.IsList)
             {
                 code.Line($"{store}.Guard(loaded_{argument.Name}!);");
@@ -345,7 +370,7 @@ internal static class HandlerEmitter
     private static void Load(
         CodeWriter code, ArgumentModel argument, LoadModel load, ModuleContext module, System.Func<string, string> fail)
     {
-        var store = $"{Resolve($"global::Ryoiki.IAggregateStore<{load.Aggregate}, {load.IdType}>")}";
+        var store = Store(load.Aggregate, load.IdType);
         var by = load.Expression
             ?? $"{load.Builder}({string.Join(", ", load.BuilderArguments.Select(value => Value(value, module)))})";
         if (load.IsList)
@@ -402,6 +427,8 @@ internal static class HandlerEmitter
 
     private static string UnitOfWork(ModuleContext module) =>
         $"{KeyedDi}.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, {module.Name.Literal()})";
+
+    private static string Store(string aggregate, string id) => Resolve($"global::Ryoiki.IAggregateStore<{aggregate}, {id}>");
 
     private static string Resolve(string type) => $"{Di}.GetRequiredService<{type}>(services)";
 

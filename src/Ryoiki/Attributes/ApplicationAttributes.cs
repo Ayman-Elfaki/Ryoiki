@@ -42,7 +42,11 @@ public sealed class FeatureAttribute : Attribute
 
 /// <summary>Loads an aggregate state by the ID found on the handler's message.</summary>
 [AttributeUsage(AttributeTargets.Parameter)]
-public sealed class LoadAttribute : Attribute;
+public sealed class LoadAttribute : Attribute
+{
+    /// <summary>The message property that holds the ID, when more than one could.</summary>
+    public string? Key { get; set; }
+}
 
 /// <summary>
 /// Loads by specification. If the declaring class has a static method returning <typeparamref name="TSpecification"/>

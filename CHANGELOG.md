@@ -19,12 +19,15 @@ Nothing has been published yet. Until 1.0, any version may break.
   handlers all expect another version.
 - Everything a handler loads with `[Load]` is checked again at the commit, not only what it changes. A feature can now answer
   409 where it used to succeed, for example when the order it copies is cancelled in the meantime.
+- A `Respond` method that does not take the new state is an error instead of being ignored (RYK010).
 - A handler that returns a list of decisions can no longer load a single aggregate as well (RYK010).
 - A 409 from `[Load]` no longer names the state of the aggregate. The log does.
 - `IAggregateStore` has new methods `Save` and `Guard`, and `IModulePump` a new method `GetStatus`. Own implementations need them.
 
 ### Added
 
+- A feature, event handler or job can change several aggregates in one commit by returning a tuple of decisions.
+- `[Load(Key = "...")]` chooses the ID to load by when the message has several of that type.
 - Traces and metrics under `Telemetry.Name`, and a health check: `AddHealthChecks().AddRyoiki()`.
 - `WorkerOptions.KeepDone` deletes finished events and jobs after a while.
 - `NonEmpty`, `EntityList`, and IDs and values as dictionary keys can be stored as JSON.
@@ -33,6 +36,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 
 ### Fixed
 
+- A tuple of states could be turned into decisions outside their aggregate (RYK001).
 - Two decisions that each loaded what the other changed could both commit, although either ruled the other out.
 - A deadlock in the database was an unexpected error. It is a conflict now.
 - A policy about a state was only asked about the first aggregate loaded in it, and one with several policy interfaces was

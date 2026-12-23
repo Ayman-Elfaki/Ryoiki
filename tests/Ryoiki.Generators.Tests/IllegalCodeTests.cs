@@ -19,6 +19,8 @@ public sealed class IllegalCodeTests
     [InlineData("RYK001", "static Decision<Cart.Open> Bad(Cart.Open cart) => cart;")]
     [InlineData("RYK001", "static Decision<Cart.Open> Bad(Cart.Open cart) => new Decision<Cart.Open>.Accepted(cart, []);")]
     [InlineData("RYK001", "static Decision<Cart.Open> Bad(Cart.Open cart, Shipped shipped) => cart.Raise(shipped);")]
+    [InlineData("RYK001", "static (Decision<Cart.Open>, int) Bad(Cart.Open cart) => (cart, 1);")]
+    [InlineData("RYK001", "static (Decision<Cart.Open>, int) Bad(Cart.Open cart) { var both = (cart, 1); return both; }")]
     [InlineData("RYK001", "static Name Bad() => Name.Rehydrate(\"NOT VALID\");")]
     [InlineData("RYK002", "static CartId Bad() => default;")]
     [InlineData("RYK002", "static CartId Bad() => default(CartId);")]
@@ -32,6 +34,11 @@ public sealed class IllegalCodeTests
     [InlineData("RYK010", "[Feature] public static partial class Bad { public sealed record Query(CartId Id); static Decision<Cart.Open> Handle(Query query) => Cart.Start(query.Id); }")]
     [InlineData("RYK010", "[Feature(Verb.Post, \"/x\"), Public] public static partial class Bad { public sealed record Query(CartId Id); static Decision<Cart.Open> Handle(Query query) => Cart.Start(query.Id); }")]
     [InlineData("RYK010", "[Feature(Verb.Get, \"/x\"), Public] public static partial class Bad { static Result Handle(IJobScheduler jobs) => Result.Ok; }")]
+    [InlineData("RYK010", "[Feature] public static partial class Bad { public sealed record Query(CartId Id); static (Decision<Cart.Open>, Decision<Cart.Open>) Handle(Query query) => (Cart.Start(query.Id), Cart.Start(query.Id)); }")]
+    [InlineData("RYK010", "[Feature(Verb.Get, \"/x\"), Public] public static partial class Bad { static (Decision<Cart.Open>, Decision<Cart.Open>) Handle() => (Cart.Start(CartId.New()), Cart.Start(CartId.New())); }")]
+    // Something next to a decision would be dropped, and a list of pairs is neither one commit nor one per decision.
+    [InlineData("RYK010", "[Feature] public static partial class Bad { static (Decision<Cart.Open>, int) Handle() => (Cart.Start(CartId.New()), 1); }")]
+    [InlineData("RYK010", "[Feature] public static partial class Bad { static IEnumerable<(Decision<Cart.Open>, Decision<Cart.Open>)> Handle() => []; }")]
     // Decisions of an event handler would commit apart from the proof that it ran.
     [InlineData("RYK010", "[On] public static partial class Bad { static IEnumerable<Decision<Cart.Open>> Handle(Closed closed) => []; }")]
     // Rows.
@@ -92,6 +99,9 @@ public sealed class IllegalCodeTests
     // The part about a state that is not loaded would never be asked.
     [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; public sealed class Both : IPolicy, IPolicy<CloseCart.Command, Cart.Done> { public ValueTask<bool> Allows(ICurrentUser user, CancellationToken token) => new(true); public ValueTask<bool> Allows(ICurrentUser user, CloseCart.Command message, Cart.Done state, CancellationToken token) => new(true); }", "Require<MayClose>", "Require<Both>")]
     [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; public sealed class Both : IPolicy, IPolicy<CloseCart.Command, Cart> { public ValueTask<bool> Allows(ICurrentUser user, CancellationToken token) => new(true); public ValueTask<bool> Allows(ICurrentUser user, CloseCart.Command message, Cart state, CancellationToken token) => new(true); }", "Require<MayClose>", "Require<Both>")]
+    [InlineData("RYK010", "[Load(Key = \"From\")]", "[Load(Key = \"Nothing\")]")]
+    [InlineData("RYK010", "[Load(Key = \"From\")]", "[Load]")]
+    [InlineData("RYK010", "Respond(Cart.Open cart, Cart.Done other) => new(cart.Id, other.At)", "Respond(Cart.Open cart) => new(cart.Id, default)")]
     // Decisions of a list commit one by one, and the cart could change in between.
     [InlineData("RYK010", "static Decision<Cart.Open> Handle(Command command, [Load] Cart.Open cart) =>\n        command.Amount is { } amount ? cart.Add(Item.Create(command.Name, amount)) : new DomainError(\"none\", \"None.\");", "static IEnumerable<Decision<Cart.Open>> Handle(Command command, [Load] Cart.Open cart) => [];")]
     // The policy would see the one cart, but not those in the list.

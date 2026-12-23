@@ -86,6 +86,21 @@ internal static class Sources
             static Decision<Cart.Done> Handle(Command command, [Load<Holding>] Cart.Open cart, TimeProvider clock) => cart.Close(clock.GetUtcNow());
         }
 
+        [Feature(Verb.Post, "/carts/{id}/absorb"), Require<MayAbsorb>] public static partial class AbsorbCart
+        {
+            public sealed partial record Command(CartId Id, CartId From);
+            public sealed record Response(CartId Id, DateTimeOffset At);
+            static (Decision<Cart.Open>, Decision<Cart.Done>) Handle(
+                Command command, [Load(Key = "Id")] Cart.Open cart, [Load(Key = "From")] Cart.Open other, TimeProvider clock) =>
+                (cart.Add(other.Items[0]), other.Close(clock.GetUtcNow()));
+            static Response Respond(Cart.Open cart, Cart.Done other) => new(cart.Id, other.At);
+        }
+
+        public sealed class MayAbsorb : IPolicy<AbsorbCart.Command, Cart.Open>
+        {
+            public ValueTask<bool> Allows(ICurrentUser user, AbsorbCart.Command message, Cart.Open state, CancellationToken token) => new(true);
+        }
+
         [Feature(Verb.Get, "/carts/{id}"), Public] public static partial class GetCart
         {
             public sealed partial record Query(CartId Id);

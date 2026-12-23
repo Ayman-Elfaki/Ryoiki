@@ -90,6 +90,9 @@ internal enum Outcome
     Decisions,
 }
 
+/// <summary>One aggregate that a handler decides about.</summary>
+internal sealed record DecidedModel(string State, string Aggregate, string IdType);
+
 internal enum HandlerKind
 {
     Feature,
@@ -97,9 +100,10 @@ internal enum HandlerKind
     Job,
 }
 
+/// <param name="Decided">One for a decision or a list of them, several for a tuple, which commits as a whole.</param>
 internal sealed record HandlerModel(
     TypeDeclaration Type, HandlerKind Kind, string? Message, EquatableArray<ArgumentModel> Arguments,
-    Outcome Outcome, bool IsAsync, string? State, string? Aggregate, string? AggregateId,
+    Outcome Outcome, bool IsAsync, EquatableArray<DecidedModel> Decided,
     FeatureModel? Feature = null, string EventName = "", int EventVersion = 0,
     string JobName = "", string? Cron = null, long EveryTicks = 0, bool ArgsArePublic = false);
 

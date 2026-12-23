@@ -84,6 +84,17 @@ public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
         {
             Wrapping(context, conversion.Operand.Type);
         }
+        else if (conversion is { Type: INamedTypeSymbol { IsTupleType: true } to, Operand.Type: INamedTypeSymbol { IsTupleType: true } from })
+        {
+            // Converting a whole tuple converts its elements without an operation for each.
+            foreach (var (source, result) in from.TupleElements.Zip(to.TupleElements, (source, result) => (source.Type, result.Type)))
+            {
+                if (result.IsRyoiki("Decision`1") && source.AggregateOf() is not null)
+                {
+                    Wrapping(context, source);
+                }
+            }
+        }
     }
 
     private static void Invocation(OperationAnalysisContext context)

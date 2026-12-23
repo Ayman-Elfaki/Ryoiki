@@ -61,7 +61,7 @@ A specification is written once, about a domain state. It becomes a SQL `WHERE` 
 
 | Parameter | Loads | If there is none |
 |---|---|---|
-| `[Load] Order.Draft order` | By the ID in the message | 404, or 409 if it is in another state. Which one is only logged |
+| `[Load] Order.Draft order` | By the ID in the message. If it has several of that type, name one: `[Load(Key = "From")]` | 404, or 409 if it is in another state. Which one is only logged |
 | `[Load<DraftOwnedBy>] Order.Draft order` | The one match | 404 |
 | `[Load<StaleDraft>(Max = 100)] IReadOnlyList<Order.Draft> drafts` | Up to `Max`, ordered by ID | An empty list |
 
@@ -73,8 +73,8 @@ method that returns the specification, that is used instead, and it can ask for 
 
 ## Features
 
-`Handle` takes the message, loaded aggregates, services and a `CancellationToken`, in any order. It returns a `Decision`, a
-`Result`, a plain value, or nothing. Any of them may be a `Task`.
+`Handle` takes the message, loaded aggregates, services and a `CancellationToken`, in any order. It returns a `Decision`,
+a tuple of them, a `Result`, a plain value, or nothing. Any of them may be a `Task`.
 
 1. The request is read into the message, collecting every problem into one 400 response.
 2. `Validate(message)`, if present, returns more `Violation`s for rules across fields.
@@ -82,7 +82,8 @@ method that returns the specification, that is used instead, and it can ask for 
 4. `Handle` runs. A returned decision is saved: updated if that very aggregate was loaded, otherwise added. So a feature can
    load one order and create another.
 5. Everything commits once.
-6. `Respond(state)`, if present, creates the response. Without one the endpoint answers 204.
+6. `Respond(state)`, if present, creates the response. After a tuple it takes every new state, in the same order. Without
+   one the endpoint answers 204.
 
 A feature with a route says who may call it: one or more `[Require<TPolicy>]`, which must all agree, or `[Public]`. A
 policy about a state is asked about every aggregate loaded in that state. Leaving out both does not compile (RYK012).
@@ -105,14 +106,27 @@ Every feature also gets an injectable `Handler` class, to call it from code with
 An anonymous caller also gets 403, not 401. Add ASP.NET Core's own authorization in front if you need a login challenge.
 
 A feature or job may return a list of decisions. Each is saved on its own, and one that is rejected or conflicts is logged
-and skipped, not retried. That suits recurring jobs, whose next run finds what is left. An event handler can only decide
-about one aggregate.
+and skipped, not retried. That suits recurring jobs, whose next run finds what is left. An event handler cannot do that,
+because its decisions must commit together with the proof that it ran. It can return a tuple.
 
 ## Consistency
 
 A decision commits only if everything it rests on is still true. Every aggregate that a feature, event handler or job got
 through `[Load]` is checked again at the commit, whether it changed or was only read. If someone else changed one in the
 meantime, nothing is saved and the result is a `Conflict`. Decisions that only read the same aggregate do not conflict.
+
+A handler can decide about several aggregates of its module by returning a tuple. All of them are saved in one commit, or
+none if any decision is rejected:
+
+```csharp
+static (Decision<Order.Cancelled>, Decision<Order.Draft>) Handle(
+    Command command, [Load(Key = "Id")] Order.Draft order, [Load(Key = "From")] Order.Draft other) =>
+    (other.Merge(), order.Take(other));
+```
+
+Changing the same aggregate twice in one tuple is a `Conflict`. The more aggregates a decision involves, the more often it
+meets another one, so use this for rules that must hold at every moment, and events for everything that may follow later.
+Other modules can only be reached through events.
 
 Not checked are:
 
