@@ -11,7 +11,7 @@ partial class CheckLimits
 
         var outcome = global::Shop.CheckLimits.Handle(loaded_carts);
         await global::Ryoiki.FeatureRuntime.CommitEach(
-            global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IAggregateStore<global::Shop.Cart, global::Shop.CartId>>(services), global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop"), outcome,
+            global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IAggregateStore<global::Shop.Cart, global::Shop.CartId>>(services), global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop"), outcome, [.. loaded_carts],
             global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Microsoft.Extensions.Logging.ILoggerFactory>(services), cancellationToken);
         return global::Ryoiki.Delivery.From(await global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop").Commit(cancellationToken));
     }

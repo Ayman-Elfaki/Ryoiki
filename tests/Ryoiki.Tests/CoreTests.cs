@@ -163,7 +163,7 @@ public sealed class CoreTests
 
         public Result<TState> Save<TState>(Decision<TState> decision) where TState : class, TAggregate => throw new NotSupportedException();
 
-        public void Guard(TAggregate aggregate) => throw new NotSupportedException();
+        public Result Guard(TAggregate aggregate) => throw new NotSupportedException();
 
         public Task<TState?> FindUnmoved<TState>(TId id, long stateVersion, CancellationToken cancellationToken) where TState : class, TAggregate => throw new NotSupportedException();
     }

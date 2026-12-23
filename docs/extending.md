@@ -36,6 +36,9 @@ Register your own after `AddRyoiki(...)` to replace a default.
 | `IAggregateStore<TAggregate, TId>` | EF Core rows | Store one aggregate differently |
 | `TimeProvider` | The system clock | Test |
 
+`Guard` of an `IAggregateStore` must return a `Conflict` if the aggregate changed since that instance was loaded, also when
+that happened in the same unit of work, for example because another feature was called.
+
 `ConfigureWorkers` inside `AddRyoiki(...)` tunes polling, leases, batches, retries and how long finished work is kept.
 
 ## Module hooks

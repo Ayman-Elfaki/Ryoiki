@@ -14,5 +14,6 @@
     <PackageReference Include="Testcontainers.PostgreSql" />
     <ProjectReference Include="../../src/Ryoiki.Testing/Ryoiki.Testing.csproj" />
     <ProjectReference Include="../../samples/Shop/Shop.Host/Shop.Host.csproj" />
+    <ProjectReference Include="../Boards/Boards.csproj" />
   </ItemGroup>
 </Project>

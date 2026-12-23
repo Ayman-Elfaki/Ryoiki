@@ -50,6 +50,13 @@ public sealed class Postgres : IAsyncLifetime
         return For(name);
     }
 
+    /// <summary>Closes the idle connections of an app that is done. The server allows 100 for all tests together.</summary>
+    public static void Release(string connection)
+    {
+        using var pooled = new NpgsqlConnection(connection);
+        NpgsqlConnection.ClearPool(pooled);
+    }
+
     public ValueTask DisposeAsync() => _container.DisposeAsync();
 
     private string For(string database) =>
@@ -82,6 +89,12 @@ public sealed class ShopApp(string connection, FakeTimeProvider? clock = null, A
             all.Replace(ServiceDescriptor.Singleton<TimeProvider>(options.Enabled ? TimeProvider.System : Clock));
             services?.Invoke(all);
         });
+    }
+
+    public override async ValueTask DisposeAsync()
+    {
+        await base.DisposeAsync();
+        Postgres.Release(Connection);
     }
 
     public async Task In(Func<IServiceProvider, Task> work)

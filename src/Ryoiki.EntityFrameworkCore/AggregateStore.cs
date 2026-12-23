@@ -15,10 +15,13 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
     where TRow : class, IAggregateRow
     where TMapper : IRowMapper<TAggregate, TId, TRow>
 {
+    /// <summary>The version that each loaded instance shows. The row itself moves on when something else commits it.</summary>
+    private readonly Dictionary<TAggregate, long> _versions = new(ReferenceEqualityComparer.Instance);
+
     private IQueryable<TRow> Rows => TMapper.Include(db.Set<TRow>()).AsTracking();
 
     public async Task<TAggregate?> Find(TId id, CancellationToken cancellationToken) =>
-        await FindRow(id, cancellationToken) is { } row ? TMapper.ToDomain(row) : null;
+        await FindRow(id, cancellationToken) is { } row ? ToDomain(row) : null;
 
     public async Task<Result<TState>> Load<TState>(TId id, CancellationToken cancellationToken)
         where TState : class, TAggregate =>
@@ -47,7 +50,7 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
             .OrderBy(TMapper.Id)
             .Take(max)
             .ToListAsync(cancellationToken);
-        return [.. rows.Select(row => (TState)TMapper.ToDomain(row))];
+        return [.. rows.Select(row => (TState)ToDomain(row))];
     }
 
     public Result<TState> Add<TState>(Decision<TState> decision) where TState : class, TAggregate => decision switch
@@ -74,13 +77,36 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
     /// Writes the version that is already there, but only where it still is. That finds a change by someone else, and
     /// two decisions that only read the aggregate do not get in each other's way. If it is saved as well, nothing is added.
     /// </remarks>
-    public void Guard(TAggregate aggregate) =>
-        (Loaded(aggregate.Id) ?? throw new InvalidOperationException(
-            $"{typeof(TAggregate).Name} {aggregate.Id} was not loaded in this unit of work, so nothing is known to guard."))
-        .Property(nameof(IAggregateRow.Version)).IsModified = true;
+    public Result Guard(TAggregate aggregate)
+    {
+        if (!_versions.TryGetValue(aggregate, out var version))
+        {
+            throw new InvalidOperationException(
+                $"{typeof(TAggregate).Name} {aggregate.Id} was not loaded in this unit of work, so nothing is known to guard.");
+        }
+
+        // The original version, because what this decision itself saves has already raised the current one. A row that is
+        // gone or new was discarded after a conflict.
+        if (Loaded(aggregate.Id) is not { State: not EntityState.Added } entry || Version(entry).OriginalValue != version)
+        {
+            return new Error.Conflict($"This {typeof(TAggregate).Name} was changed while it was being decided about.");
+        }
+
+        Version(entry).IsModified = true;
+        return Result.Ok;
+    }
 
     protected Task<TRow?> FindRow(TId id, CancellationToken cancellationToken) =>
         Rows.SingleOrDefaultAsync(TMapper.HasId(id), cancellationToken);
+
+    private static PropertyEntry<TRow, long> Version(EntityEntry<TRow> row) => row.Property<long>(nameof(IAggregateRow.Version));
+
+    private TAggregate ToDomain(TRow row)
+    {
+        var aggregate = TMapper.ToDomain(row);
+        _versions[aggregate] = Version(db.Entry(row)).OriginalValue;
+        return aggregate;
+    }
 
     private EntityEntry<TRow>? Loaded(TId id) => db.Set<TRow>().Local.FindEntry(id);
 

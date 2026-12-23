@@ -92,7 +92,9 @@ policy about a state is asked about every aggregate loaded in that state. Leavin
 A feature whose message is called `Query`, or whose verb is `Get`, only reads. It never commits, so it cannot return a
 `Decision` or queue a job.
 
-Every feature also gets an injectable `Handler` class, to call it from code with the same pipeline.
+Every feature also gets an injectable `Handler` class, to call it from code with the same pipeline: from your own endpoint, a
+hosted service or a test. A feature, event handler or job that commits cannot take the `Handler` of another feature that
+does (RYK010), because the inner one would commit in the middle of the outer one. Return a tuple of decisions, or raise an event.
 
 | Error | Status |
 |---|---|
@@ -108,6 +110,10 @@ An anonymous caller also gets 403, not 401. Add ASP.NET Core's own authorization
 A feature or job may return a list of decisions. Each is saved on its own, and one that is rejected or conflicts is logged
 and skipped, not retried. That suits recurring jobs, whose next run finds what is left. An event handler cannot do that,
 because its decisions must commit together with the proof that it ran. It can return a tuple.
+
+Of several decisions about the same aggregate in one list only the first is saved. The others were made without knowing about
+it and would undo it, so they are skipped like a conflict. Jobs that such a handler queues belong to the handler, not to one
+of its decisions. They are saved after the whole list, whatever became of each decision.
 
 ## Consistency
 

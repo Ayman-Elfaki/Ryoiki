@@ -113,7 +113,7 @@ public sealed class PersistenceTests(Postgres postgres)
             var store = scope.ServiceProvider.GetRequiredService<Store>();
             Order[] loaded = [await Find(store, one), await Find(store, two)];
             Assert.True(store.Update(((Order.Draft)loaded.Single(order => order.Id == changed)).Expire()).Succeeded);
-            Array.ForEach(loaded, store.Guard);
+            Assert.All(loaded, order => Assert.True(store.Guard(order).Succeeded));
         }
 
         Assert.True((await UnitOfWork(first.ServiceProvider).Commit(TestContext.Current.CancellationToken)).Succeeded);
@@ -137,7 +137,7 @@ public sealed class PersistenceTests(Postgres postgres)
             await Transition<Order.Draft, Order.Cancelled>(shop, id, order => order.Expire());
 
             store.Add(Draft("A", "B"));
-            store.Guard(original);
+            Assert.True(store.Guard(original).Succeeded);
             Assert.False((await UnitOfWork(services).Commit(TestContext.Current.CancellationToken)).Succeeded);
         });
 
@@ -155,7 +155,7 @@ public sealed class PersistenceTests(Postgres postgres)
         foreach (var scope in new[] { first, second })
         {
             var store = scope.ServiceProvider.GetRequiredService<Store>();
-            store.Guard(await Find(store, id));
+            Assert.True(store.Guard(await Find(store, id)).Succeeded);
         }
 
         shop.Sql.Clear();
@@ -278,7 +278,7 @@ public sealed class PersistenceTests(Postgres postgres)
             await Transition<Order.Draft, Order.Draft>(shop, ids[1], order => order.Add(Line("C")));
 
             await FeatureRuntime.CommitEach(
-                store, UnitOfWork(services), drafts.Select(draft => draft.Expire()),
+                store, UnitOfWork(services), drafts.Select(draft => draft.Expire()), drafts,
                 services.GetRequiredService<ILoggerFactory>(), TestContext.Current.CancellationToken);
         });
 

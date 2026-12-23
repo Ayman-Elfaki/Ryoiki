@@ -13,12 +13,7 @@ partial class AddItem
         public async global::System.Threading.Tasks.Task<global::Ryoiki.Result<global::Ryoiki.Success>> Handle(global::Shop.AddItem.Command message, global::System.Threading.CancellationToken cancellationToken = default)
         {
             global::Ryoiki.Next<global::Ryoiki.Success> run = () => Execute(message, cancellationToken);
-            var result = await global::Ryoiki.FeatureRuntime.Run("shop", "AddItem", run);
-            if (!result.Succeeded)
-            {
-                global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop").Discard();
-            }
-            return result;
+            return await global::Ryoiki.FeatureRuntime.Run("shop", "AddItem", global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop"), run);
         }
 
         private async global::System.Threading.Tasks.Task<global::Ryoiki.Result<global::Ryoiki.Success>> Execute(global::Shop.AddItem.Command message, global::System.Threading.CancellationToken cancellationToken)
@@ -43,7 +38,10 @@ partial class AddItem
                 return error;
             }
             staged.TryGetValue(out global::Shop.Cart.Open? state);
-            global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IAggregateStore<global::Shop.Cart, global::Shop.CartId>>(services).Guard(loaded_cart!);
+            if (global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IAggregateStore<global::Shop.Cart, global::Shop.CartId>>(services).Guard(loaded_cart!).TryGetValue(out global::Ryoiki.Error? stale_cart))
+            {
+                return stale_cart;
+            }
             var committed = await global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop").Commit(cancellationToken);
             if (committed.TryGetValue(out global::Ryoiki.Error? conflict))
             {
