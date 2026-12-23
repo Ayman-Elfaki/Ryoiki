@@ -1,0 +1,52 @@
+using System.ComponentModel;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
+
+namespace Ryoiki;
+
+/// <summary>
+/// The JSON of events, job arguments and columns. It refuses to restore anything incomplete: a missing or null value is only
+/// accepted where the type allows null or has a default. Used by generated code.
+/// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public static class StoredJson
+{
+    /// <summary>Requires every constructor parameter that is neither nullable nor optional.</summary>
+    public static IJsonTypeInfoResolver Complete { get; } = new DefaultJsonTypeInfoResolver { Modifiers = { Require } };
+
+    public static JsonSerializerOptions Options { get; } = Create();
+
+    private static JsonSerializerOptions Create()
+    {
+        var options = new JsonSerializerOptions
+        {
+            TypeInfoResolver = Complete,
+            RespectNullableAnnotations = true,
+            Converters = { new EnumNameConverter() },
+        };
+        options.MakeReadOnly();
+        return options;
+    }
+
+    private static void Require(JsonTypeInfo type)
+    {
+        foreach (var property in type.Properties)
+        {
+            property.IsRequired |= property.AssociatedParameter is { HasDefaultValue: false, IsNullable: false };
+        }
+    }
+
+    /// <summary>
+    /// Stores names, so that members can be reordered. Numbers can still be read. An enum with a converter of its own keeps
+    /// it, which it would not if the framework's converter were used directly.
+    /// </summary>
+    private sealed class EnumNameConverter : JsonConverterFactory
+    {
+        private readonly JsonStringEnumConverter _names = new();
+
+        public override bool CanConvert(Type type) => type.IsEnum && !type.IsDefined(typeof(JsonConverterAttribute), inherit: false);
+
+        public override JsonConverter? CreateConverter(Type type, JsonSerializerOptions options) => _names.CreateConverter(type, options);
+    }
+}

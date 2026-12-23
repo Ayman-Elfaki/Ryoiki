@@ -13,20 +13,33 @@ public sealed class IdConverter<TId>() : ValueConverter<TId, Guid>(id => id.Valu
 }
 
 public sealed class ValueObjectConverter<TValue, TPrimitive>()
-    : ValueConverter<TValue, TPrimitive>(value => value.Value, value => Restore(value))
+    : ValueConverter<TValue, TPrimitive>(value => Store(value.Value), value => Restore(value))
     where TValue : class, IValue<TValue, TPrimitive>
     where TPrimitive : notnull
 {
+    /// <summary>Instants in UTC, for the same reason as in <see cref="UtcConverter"/>, which only sees plain properties.</summary>
+    private static TPrimitive Store(TPrimitive value) =>
+        value is DateTimeOffset instant ? (TPrimitive)(object)instant.ToUniversalTime() : value;
+
     private static TValue Restore(TPrimitive value) => TValue.Rehydrate(value);
 }
 
 /// <summary>Stores immutable values without an identity as one JSON column.</summary>
 public sealed class JsonColumnConverter<T>() : ValueConverter<T, string>(value => Write(value), json => Read(json))
 {
-    internal static string Write(T value) => JsonSerializer.Serialize(value);
+    internal static string Write(T value) => JsonSerializer.Serialize(value, StoredJson.Options);
 
-    private static T Read(string json) =>
-        JsonSerializer.Deserialize<T>(json) ?? throw new CorruptStateException(typeof(T).Name, "the JSON is null.");
+    private static T Read(string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<T>(json, StoredJson.Options) ?? throw new CorruptStateException(typeof(T).Name, "the JSON is null.");
+        }
+        catch (JsonException exception)
+        {
+            throw new CorruptStateException(typeof(T).Name, exception.Message);
+        }
+    }
 }
 
 public sealed class JsonColumnComparer<T>() : ValueComparer<T>(

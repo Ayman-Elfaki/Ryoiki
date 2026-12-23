@@ -126,6 +126,7 @@ internal enum WireKind
     Value,
     Scalar,
     List,
+    Collection,
     NonEmpty,
     Object,
     Json,

@@ -56,7 +56,7 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
         Id = NextId(at),
         Name = @event.EventName,
         EventVersion = @event.EventVersion,
-        Payload = JsonSerializer.Serialize(@event, @event.GetType()),
+        Payload = JsonSerializer.Serialize(@event, @event.GetType(), StoredJson.Options),
         TraceParent = Telemetry.TraceParent,
         CreatedAt = at,
         DueAt = at,
@@ -66,7 +66,7 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
     {
         Id = NextId(at),
         Name = job,
-        Args = args is null ? null : JsonSerializer.Serialize(args, args.GetType()),
+        Args = args is null ? null : JsonSerializer.Serialize(args, args.GetType(), StoredJson.Options),
         TraceParent = Telemetry.TraceParent,
         CreatedAt = at,
         DueAt = due,

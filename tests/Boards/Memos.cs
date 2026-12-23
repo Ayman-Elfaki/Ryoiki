@@ -1,0 +1,77 @@
+using System.Collections.Immutable;
+using Ryoiki;
+
+namespace Boards;
+
+public enum Mood
+{
+    Calm,
+    Tense,
+}
+
+[Id]
+public readonly partial record struct MemoId;
+
+[Value<DateTimeOffset>]
+public sealed partial record Moment;
+
+[Value<string>(MaxLength = 100)]
+public sealed partial record Phrase;
+
+[Value<string>(Pattern = "^(a+)+$")]
+public sealed partial record Slow;
+
+/// <summary>Stored as JSON.</summary>
+public sealed record Detail(string Text, Mood Mood, int? Number = null, string Kind = "plain", string? Remark = null);
+
+[Aggregate]
+public closed partial record Memo(MemoId Id)
+{
+    public static Decision<Written> Write(MemoId id, Moment at, Detail detail, string text = "") => new Written(id, at, detail, text);
+
+    public sealed partial record Written(MemoId Id, Moment At, Detail Detail, string Text) : Memo(Id);
+}
+
+/// <summary>Reads every kind of list from a request and says what arrived.</summary>
+[Feature(Verb.Post, "/survey"), Public]
+public static partial class Survey
+{
+    public sealed record Part(CardId Id, Phrase Phrase);
+
+    public sealed record Query(
+        string[] Names,
+        List<Part>? Parts,
+        ImmutableArray<CardId> Cards,
+        ImmutableArray<int>? Numbers,
+        List<List<int>>? Grid,
+        IReadOnlyList<Part[]>? Groups,
+        List<int?>? Gaps,
+        IReadOnlyList<int?>? Holes,
+        HashSet<Phrase>? Phrases,
+        byte[]? Bytes,
+        Dictionary<string, Part>? More,
+        Slow? Slow,
+        Dictionary<string, string>? Labels,
+        List<string?>? Notes);
+
+    static string Handle(Query query) => string.Join(' ',
+        query.Names.Sum(name => name.Length),
+        query.Parts?.Sum(part => part.Phrase.Value.Length),
+        query.Cards.Count(card => card.Value != Guid.Empty),
+        query.Numbers?.Sum(),
+        query.Grid?.Sum(row => row.Sum()),
+        query.Groups?.Sum(group => group.Sum(part => part.Phrase.Value.Length)),
+        query.Gaps?.Count(gap => gap is null),
+        query.Holes?.Count(hole => hole is null),
+        query.Phrases?.Count,
+        query.Bytes?.Length,
+        query.More?.Sum(part => part.Value.Phrase.Value.Length));
+}
+
+[Feature(Verb.Get, "/survey"), Public]
+public static partial class Tally
+{
+    public sealed record Query(int[] Numbers, List<Mood>? Moods);
+
+    static int Handle(Query query) => query.Numbers.Sum() + (query.Moods?.Count ?? 0);
+}

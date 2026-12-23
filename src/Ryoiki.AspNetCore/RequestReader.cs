@@ -136,7 +136,7 @@ public sealed class RequestReader
         {
             foreach (var property in json.EnumerateObject())
             {
-                if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+                if (string.Equals(NameOf(property), name, StringComparison.OrdinalIgnoreCase))
                 {
                     return new WireNode(path, property.Value, default, _violations);
                 }
@@ -144,6 +144,19 @@ public sealed class RequestReader
         }
 
         return new WireNode(path, null, _query?[name] ?? default, _violations);
+    }
+
+    /// <summary>JSON can escape half a character. No property of a message has such a name.</summary>
+    private static string? NameOf(JsonProperty property)
+    {
+        try
+        {
+            return property.Name;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Looks at the body itself, because a request without one need not say so in its headers.</summary>
@@ -164,9 +177,12 @@ public sealed class RequestReader
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class WireReaders
 {
+    /// <summary>For what generated code does not take apart. As strict about missing values as the generated code is.</summary>
     internal static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
-        Converters = { new JsonStringEnumConverter(allowIntegerValues: false), new ParsingConverterFactory() },
+        TypeInfoResolver = StoredJson.Complete,
+        RespectNullableAnnotations = true,
+        Converters = { new JsonStringEnumConverter(allowIntegerValues: false), new ParsingConverterFactory(), new TextConverter() },
     };
 
     public static bool Id<TId>(WireNode node, out TId value) where TId : struct, IId<TId>
@@ -200,10 +216,13 @@ public static class WireReaders
         return parsed.TryGetValue(out Error? error) ? node.Fail(error) : parsed.TryGetValue(out value);
     }
 
-    public static bool Scalar<T>(WireNode node, [MaybeNullWhen(false)] out T value) =>
-        node.Json is not null ? Json(node, out value)
-        : node.Text is [{ } text] && TextParser<T>.TryParse(text, out value) ? true
-        : Fail(node, out value);
+    public static bool Scalar<T>(WireNode node, [MaybeNullWhen(false)] out T value)
+    {
+        var succeeded = node.Json is not null ? Json(node, out value)
+            : node.Text is [{ } text] && TextParser<T>.TryParse(text, out value) ? true
+            : Fail(node, out value);
+        return succeeded && value is string read && read.Contains('\0') ? node.Fail(ValueRules.NullCharacter) : succeeded;
+    }
 
     public static bool Json<T>(WireNode node, [MaybeNullWhen(false)] out T value)
     {
@@ -256,6 +275,18 @@ public static class WireReaders
             value = items;
             return succeeded;
         };
+
+    /// <summary>A list of any other type, such as an array.</summary>
+    public static WireReader<TList> Collection<T, TList>(WireReader<T> read, Func<IReadOnlyList<T>, TList> create) where TList : notnull
+    {
+        var list = List(read);
+        return (WireNode node, [MaybeNullWhen(false)] out TList value) =>
+        {
+            var succeeded = list(node, out var items);
+            value = succeeded ? create(items!) : default;
+            return succeeded;
+        };
+    }
 
     public static WireReader<NonEmpty<T>> NonEmpty<T>(WireReader<T> read)
     {
@@ -369,6 +400,21 @@ internal sealed class ParsingConverter<TValue, TPrimitive> : JsonConverter<TValu
 
     public override void Write(Utf8JsonWriter writer, TValue value, JsonSerializerOptions options) =>
         JsonSerializer.Serialize(writer, value.Value, options);
+}
+
+/// <summary>Refuses what a database could not store, wherever it is in the input.</summary>
+internal sealed class TextConverter : JsonConverter<string>
+{
+    public override string? Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) => Check(reader.GetString());
+
+    public override string ReadAsPropertyName(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) => Check(reader.GetString())!;
+
+    private static string? Check(string? text) =>
+        text?.Contains('\0') == true ? throw new InvalidValueException(ValueRules.NullCharacter) : text;
+
+    public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options) => writer.WriteStringValue(value);
+
+    public override void WriteAsPropertyName(Utf8JsonWriter writer, string value, JsonSerializerOptions options) => writer.WritePropertyName(value);
 }
 
 internal sealed class InvalidValueException(string message) : Exception(message);

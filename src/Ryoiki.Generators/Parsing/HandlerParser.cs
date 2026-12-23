@@ -476,7 +476,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
 
     private static bool IsNested(WireModel wire) =>
         wire.Kind is WireKind.Object or WireKind.Json
-        || (wire.Kind is WireKind.List or WireKind.NonEmpty && wire.Children.Any(IsNested));
+        || (wire.Kind is WireKind.List or WireKind.Collection or WireKind.NonEmpty && wire.Children.Any(IsNested));
 
     private HandlerModel? Fail(ISymbol symbol, string problem)
     {
@@ -521,19 +521,22 @@ internal static class WireParser
             return model with { Kind = WireKind.Scalar };
         }
 
-        if (depth >= MaxDepth || type is not INamedTypeSymbol named)
+        if (depth >= MaxDepth)
         {
             return model;
         }
 
-        if (named is { TypeArguments: [var item] }
-            && (named.Name is "IReadOnlyList" or "IReadOnlyCollection" or "IEnumerable" || named.IsRyoiki("NonEmpty`1")))
+        if (List(type) is var (kind, item))
         {
-            return model with
-            {
-                Kind = named.Name == "NonEmpty" ? WireKind.NonEmpty : WireKind.List,
-                Children = new[] { Property("", item, depth + 1) }.ToEquatable(),
-            };
+            // The readers refuse null items, so a list that wants them is left to the serializer.
+            return item.Unwrap().Nullable && (kind == WireKind.Collection || item.IsValueType)
+                ? model
+                : model with { Kind = kind, Children = new[] { Property("", item, depth + 1) }.ToEquatable() };
+        }
+
+        if (type is not INamedTypeSymbol named)
+        {
+            return model;
         }
 
         var parameters = named is { IsRecord: true, IsAbstract: false, IsValueType: false } ? named.PrimaryParameters() : [];
@@ -545,4 +548,20 @@ internal static class WireParser
                 Children = parameters.Select(parameter => Property(parameter.Name, parameter.Type, depth + 1)).ToEquatable(),
             };
     }
+
+    /// <summary>A collection is anything that a collection expression can create. JSON has a format of its own for bytes.</summary>
+    private static (WireKind Kind, ITypeSymbol Item)? List(ITypeSymbol type) => type switch
+    {
+        IArrayTypeSymbol { Rank: 1, ElementType: { SpecialType: not SpecialType.System_Byte } item } => (WireKind.Collection, item),
+        INamedTypeSymbol { TypeArguments: [var item] } when type.IsRyoiki("NonEmpty`1") => (WireKind.NonEmpty, item),
+        INamedTypeSymbol { TypeArguments: [var item] }
+            when type.ContainingNamespace.ToDisplayString() is "System.Collections.Generic" or "System.Collections.Immutable" => type.Name switch
+            {
+                "IReadOnlyList" => (WireKind.List, item),
+                "IReadOnlyCollection" or "IEnumerable" or "ICollection" or "IList" or "List" or "HashSet"
+                    or "ImmutableArray" or "ImmutableList" or "ImmutableHashSet" => (WireKind.Collection, item),
+                _ => null,
+            },
+        _ => null,
+    };
 }

@@ -137,6 +137,14 @@ public sealed class CoreTests
         Assert.DoesNotContain("EventName", json);
     }
 
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("null")]
+    [InlineData("""{"OrderId":"0198c0de-0000-7000-8000-000000000001","Customer":"0198c0de-0000-7000-8000-000000000002","Total":1,"At":"2027-01-01T00:00:00Z"}""")]
+    [InlineData("""{"OrderId":"0198c0de-0000-7000-8000-000000000001","Customer":"0198c0de-0000-7000-8000-000000000002","Total":null,"Products":[{"Sku":"A","Quantity":1}],"At":"2027-01-01T00:00:00Z"}""")]
+    public void An_event_that_lacks_something_is_not_handled_with_nulls(string payload) =>
+        Assert.Throws<JsonException>(() => new EventEnvelope(Guid.NewGuid(), "orders.placed", 1, payload, Now).Read<OrderPlaced>());
+
     [Fact]
     public async Task An_event_for_a_later_state_waits_and_one_for_an_earlier_state_does_not()
     {

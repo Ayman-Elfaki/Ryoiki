@@ -132,7 +132,7 @@ internal static class HandlerEmitter
             {
                 if (model.Message is not null)
                 {
-                    code.Line($"var message = global::System.Text.Json.JsonSerializer.Deserialize<{model.Message}>(args ?? \"null\")");
+                    code.Line($"var message = global::System.Text.Json.JsonSerializer.Deserialize<{model.Message}>(args ?? \"null\", global::Ryoiki.StoredJson.Options)");
                     code.Line($"    ?? throw new global::System.Text.Json.JsonException(\"The job {model.JobName} was queued without arguments.\");");
                 }
 
@@ -190,7 +190,7 @@ internal static class HandlerEmitter
                 Separate();
                 using (code.Block($"internal static async {TaskOf}<{Delivery}> {TimeoutMethod(handler)}(global::System.IServiceProvider services, string? args, {Token})"))
                 {
-                    code.Line("var timeout = global::System.Text.Json.JsonSerializer.Deserialize<global::Ryoiki.TimeoutArgs>(args ?? \"null\")!;");
+                    code.Line("var timeout = global::System.Text.Json.JsonSerializer.Deserialize<global::Ryoiki.TimeoutArgs>(args ?? \"null\", global::Ryoiki.StoredJson.Options)!;");
                     code.Line($"var delivery = await global::Ryoiki.WorkflowRuntime.Expire<{workflow}, {id}, {handler.StateType}>({store}, timeout, static state => state.{handler.Method}().As<{workflow}>(), cancellationToken);");
                     code.Line($"return delivery is {Delivery}.Done ? {Delivery}.From(await {UnitOfWork(module)}.Commit(cancellationToken)) : delivery;");
                 }
@@ -253,12 +253,8 @@ internal static class HandlerEmitter
     private static string Read(WireModel wire)
     {
         var method = !wire.Nullable ? "Required" : wire.IsStruct ? "OptionalStruct" : "Optional";
-        return $"reader.{method}<{ReadType(wire)}>({CamelCase(wire.Name).Literal()}, {Reader(wire)})";
+        return $"reader.{method}<{wire.Type}>({CamelCase(wire.Name).Literal()}, {Reader(wire)})";
     }
-
-    private static string ReadType(WireModel wire) => wire.Kind == WireKind.List
-        ? $"global::System.Collections.Generic.IReadOnlyList<{wire.Children[0].Type}>"
-        : wire.Type;
 
     private static string Reader(WireModel wire)
     {
@@ -268,8 +264,9 @@ internal static class HandlerEmitter
             WireKind.Id => $"{Readers}.Id<{wire.Type}>",
             WireKind.Value => $"{Readers}.Value<{wire.Type}, {wire.Primitive}>",
             WireKind.Scalar => $"{Readers}.Scalar<{wire.Type}>",
-            WireKind.List => $"{Readers}.List<{ReadType(wire.Children[0])}>({Reader(wire.Children[0])})",
-            WireKind.NonEmpty => $"{Readers}.NonEmpty<{ReadType(wire.Children[0])}>({Reader(wire.Children[0])})",
+            WireKind.List => $"{Readers}.List<{wire.Children[0].Type}>({Reader(wire.Children[0])})",
+            WireKind.Collection => $"{Readers}.Collection<{wire.Children[0].Type}, {wire.Type}>({Reader(wire.Children[0])}, static items => [.. items])",
+            WireKind.NonEmpty => $"{Readers}.NonEmpty<{wire.Children[0].Type}>({Reader(wire.Children[0])})",
             WireKind.Object => Object(),
             _ => $"{Readers}.Json<{wire.Type}>",
         };
