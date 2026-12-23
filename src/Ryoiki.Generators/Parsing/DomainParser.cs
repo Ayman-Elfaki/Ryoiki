@@ -136,16 +136,38 @@ internal static class WorkflowParser
     public static IEnumerable<WorkflowHandler> Handlers(
         INamedTypeSymbol workflow, INamedTypeSymbol id, Action<ISymbol, string>? report)
     {
+        var handlers = new List<WorkflowHandler>();
         foreach (var type in workflow.States().Prepend(workflow))
         {
             foreach (var method in type.GetMembers().OfType<IMethodSymbol>())
             {
-                if (method.Attribute("OnAttribute") is { } on && Handler(workflow, type, method, on, id, report) is { } handler)
+                if (method.Attribute("OnAttribute") is not { } on || Handler(workflow, type, method, on, id, report) is not { } handler)
                 {
-                    yield return handler;
+                    continue;
                 }
+
+                if (Clash(handlers, handler) is { } problem)
+                {
+                    report?.Invoke(method, $"{workflow.Name}.{method.Name} {problem}");
+                    continue;
+                }
+
+                handlers.Add(handler);
             }
         }
+
+        return handlers;
+    }
+
+    /// <summary>Of two handlers for an event in one state only one could be called, and its workflow is found before its state is known.</summary>
+    private static string? Clash(List<WorkflowHandler> handlers, WorkflowHandler added)
+    {
+        var others = handlers.Where(handler => handler.Event is not null && handler.Event == added.Event).ToList();
+        return others.FirstOrDefault(handler => handler.State == added.State) is { } same
+                ? $"handles the same event as {same.Method}{(added.State is null ? ", which already starts the workflow" : " in the same state")}. Combine them"
+            : others.FirstOrDefault(handler => handler.Key != added.Key) is { } other
+                ? $"finds the workflow by {added.Key}, but {other.Method} finds it by {other.Key} for the same event. Use one Key"
+            : null;
     }
 
     private static WorkflowHandler? Handler(

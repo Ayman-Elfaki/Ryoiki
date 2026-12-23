@@ -108,6 +108,16 @@ public sealed class GeneratorTests
     }
 
     [Fact]
+    public async Task A_workflow_can_handle_two_events_of_the_same_simple_name()
+    {
+        var compilation = Compiler.Compile(Sources.Everything.Replace(
+            "[On] public Decision<Packed> Pack(",
+            "[On] public Decision<Over> Shut(Elsewhere.Closed closed) => new Over(Id);\n[On] public Decision<Packed> Pack(", StringComparison.Ordinal)
+            + "\npublic static partial class Elsewhere { [Event(\"else.closed\")] public sealed partial record Closed(CartId CartId); }");
+        Assert.Empty(await Compiler.Errors(compilation));
+    }
+
+    [Fact]
     public async Task Events_and_jobs_can_decide_about_several_aggregates_at_once()
     {
         var compilation = Compiler.Compile(Sources.Everything + """

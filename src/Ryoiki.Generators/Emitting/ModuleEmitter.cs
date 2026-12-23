@@ -177,7 +177,7 @@ internal static class ModuleEmitter
         {
             Subscription(
                 code, group.Key.EventName, group.Key.EventVersion, $"{module}.{workflow.Type.LocalName}",
-                $"{runtime}.{HandlerEmitter.EventMethod(group.Key.Event)}");
+                $"{runtime}.{HandlerEmitter.EventMethod(workflow, group.Key.Event)}");
         }
 
         foreach (var handler in workflow.Handlers.Where(handler => handler.AfterTicks > 0))

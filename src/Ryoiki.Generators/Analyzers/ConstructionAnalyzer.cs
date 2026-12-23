@@ -35,6 +35,7 @@ public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
         context.RegisterOperationAction(With, OperationKind.With);
         context.RegisterOperationAction(Conversion, OperationKind.Conversion);
         context.RegisterOperationAction(Invocation, OperationKind.Invocation);
+        context.RegisterOperationAction(MethodReference, OperationKind.MethodReference);
         context.RegisterOperationAction(Property, OperationKind.PropertyReference);
         context.RegisterOperationAction(Default, OperationKind.DefaultValue);
         context.RegisterOperationAction(
@@ -58,9 +59,9 @@ public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
         {
             Report(context, Rules.Writes, $"{type.Name} is written by generated code only. Change the aggregate and save its decision");
         }
-        else if (type is { Name: "Accepted", ContainingType: var decision } && decision.IsRyoiki("Decision`1"))
+        else if (IsAccepted(type, out var state))
         {
-            Wrapping(context, decision!.TypeArguments[0]);
+            Wrapping(context, state!);
         }
         else
         {
@@ -70,10 +71,25 @@ public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
 
     private static void With(OperationAnalysisContext context)
     {
-        if (((IWithOperation)context.Operation).Operand.Type is { } type)
+        if (((IWithOperation)context.Operation).Operand.Type is not { } type)
+        {
+            return;
+        }
+
+        if (IsAccepted(type, out var state))
+        {
+            Wrapping(context, state!, "Changing a decision about");
+        }
+        else
         {
             Domain(context, type, "Changing");
         }
+    }
+
+    private static bool IsAccepted(ITypeSymbol type, out ITypeSymbol? state)
+    {
+        state = type is { Name: "Accepted", ContainingType: { } decision } && decision.IsRyoiki("Decision`1") ? decision.TypeArguments[0] : null;
+        return state is not null;
     }
 
     private static void Conversion(OperationAnalysisContext context)
@@ -103,11 +119,8 @@ public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
         var method = invocation.TargetMethod;
         switch (method.Name)
         {
-            case "Raise" when method.ContainingType.IsRyoiki("DecisionExtensions"):
-                Wrapping(context, method.TypeArguments[0]);
-                break;
-            case "Rehydrate" when method.ContainingType.Has("ValueAttribute`1") && !IsInside(context, method.ContainingType):
-                Report(context, Rules.Construction, $"{method.ContainingType.Name}.Rehydrate skips validation and is for stored data only. Use {method.ContainingType.Name}.Parse");
+            case "Raise" or "Rehydrate":
+                Bypass(context, method);
                 break;
             case "SaveChanges" or "SaveChangesAsync" when invocation.Instance?.Type is { } instance && IsModuleDatabase(instance):
                 Report(context, Rules.Writes, "The generated pipeline saves changes after the handler. Return a decision instead");
@@ -127,6 +140,22 @@ public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
                 && invocation.Instance is IPropertyReferenceOperation { Property: { ContainingType: { } owner } list } && IsRow(owner):
                 Report(context, Rules.Writes, $"{owner.Name}.{list.Name} is written by generated code only. Change the aggregate and save its decision");
                 break;
+        }
+    }
+
+    /// <summary>Handing a method to something else that calls it is no different from calling it.</summary>
+    private static void MethodReference(OperationAnalysisContext context) =>
+        Bypass(context, ((IMethodReferenceOperation)context.Operation).Method);
+
+    private static void Bypass(OperationAnalysisContext context, IMethodSymbol method)
+    {
+        if (method.Name == "Raise" && method.ContainingType.IsRyoiki("DecisionExtensions"))
+        {
+            Wrapping(context, method.TypeArguments[0]);
+        }
+        else if (method.Name == "Rehydrate" && method.ContainingType.Has("ValueAttribute`1") && !IsInside(context, method.ContainingType))
+        {
+            Report(context, Rules.Construction, $"{method.ContainingType.Name}.Rehydrate skips validation and is for stored data only. Use {method.ContainingType.Name}.Parse");
         }
     }
 
@@ -199,11 +228,11 @@ public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    private static void Wrapping(OperationAnalysisContext context, ITypeSymbol state)
+    private static void Wrapping(OperationAnalysisContext context, ITypeSymbol state, string? action = null)
     {
         if (state.AggregateOf() is { } aggregate && !IsInside(context, aggregate))
         {
-            Report(context, Rules.Construction, $"Turning a {state.Name} into a decision outside {aggregate.Name} could lose events. Return the decision the aggregate made");
+            Report(context, Rules.Construction, $"{(action is null ? $"Turning a {state.Name} into a decision" : $"{action} {state.Name}")} outside {aggregate.Name} could lose events. Return the decision the aggregate made");
         }
     }
 

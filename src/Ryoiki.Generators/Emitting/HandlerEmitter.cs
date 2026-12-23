@@ -160,7 +160,7 @@ internal static class HandlerEmitter
                 Separate();
                 var start = group.FirstOrDefault(handler => handler.State is null);
                 var advances = group.Where(handler => handler.State is not null).ToList();
-                using (code.Block($"internal static {TaskOf}<{Delivery}> {EventMethod(group.Key.Event)}(global::System.IServiceProvider services, global::Ryoiki.EventEnvelope envelope, string handler, {Token})"))
+                using (code.Block($"internal static {TaskOf}<{Delivery}> {EventMethod(model, group.Key.Event)}(global::System.IServiceProvider services, global::Ryoiki.EventEnvelope envelope, string handler, {Token})"))
                 {
                     code.Line($"var message = envelope.Read<{group.Key.Event}>();");
                     code.Line($"global::System.Func<{workflow}, global::Ryoiki.Decision<{workflow}>?> advance = current => current switch");
@@ -214,7 +214,15 @@ internal static class HandlerEmitter
         model.Handlers.Where(handler => handler.Event is not null)
             .GroupBy(handler => (handler.Event!, handler.EventName, handler.EventVersion));
 
-    public static string EventMethod(string @event) => "On" + @event.Substring(@event.LastIndexOf('.') + 1);
+    /// <summary>Named after the event, with its namespace only if the workflow handles another one of the same name.</summary>
+    public static string EventMethod(AggregateModel model, string @event)
+    {
+        return "On" + (EventGroups(model).Count(group => Simple(group.Key.Event) == Simple(@event)) == 1
+            ? Simple(@event)
+            : @event.Replace("global::", "").Replace('.', '_'));
+
+        static string Simple(string name) => name.Substring(name.LastIndexOfAny(['.', ':']) + 1);
+    }
 
     public static string TimeoutMethod(WorkflowHandler handler) => $"{handler.State}{handler.Method}";
 

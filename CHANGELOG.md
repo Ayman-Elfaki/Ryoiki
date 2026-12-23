@@ -25,6 +25,13 @@ Nothing has been published yet. Until 1.0, any version may break.
 - A `[Job]`, or a handler that takes an `IJobScheduler`, needs a database class in its module (RYK009). Without one it compiled
   but never ran.
 - `ConfigureWorkers` throws for values that cannot work, such as a `BatchSize` of 0.
+- More mistakes that used to compile are errors now:
+  - two tables of the same name in a module, including `outbox`, `jobs` and `inbox` (RYK008);
+  - two modules, events or endpoints of the same name on one host (RYK009);
+  - a workflow with two handlers for one event in one state, or with different keys for one event (RYK010);
+  - a `Respond` that returns a task, a `Result` or a `Decision` (RYK010);
+  - a cron expression for a day that none of its months has, or with `L`, `W` or `#` in a list (RYK010);
+  - `with` on an accepted decision, and passing `Rehydrate` or `Raise` as a method (RYK001).
 - A 409 from `[Load]` no longer names the state of the aggregate. The log does.
 - `IAggregateStore` has new methods `Save` and `Guard`, and `IModulePump` a new method `GetStatus`. Own implementations need them.
 
@@ -49,6 +56,7 @@ Nothing has been published yet. Until 1.0, any version may break.
   attempt is given back now, and the lease is released.
 - A job that a host did not know was dead at once, even if it came from a newer version that was just being rolled out. It is
   retried now.
+- A workflow that handled two events with the same simple name did not compile.
 - What a feature had staged before it threw was saved by the next commit in the same scope.
 - A tuple of states could be turned into decisions outside their aggregate (RYK001).
 - Two decisions that each loaded what the other changed could both commit, although either ruled the other out.

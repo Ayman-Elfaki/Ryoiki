@@ -13,6 +13,7 @@ internal static class Rules
     public static readonly DiagnosticDescriptor Writes = Rule("RYK006", "Only generated code writes rows");
     public static readonly DiagnosticDescriptor ModuleBoundary = Rule("RYK007", "Modules only see each other's contracts", atEnd: true);
     public static readonly DiagnosticDescriptor Storage = Rule("RYK008", "Every property has one way to be stored");
+    public static readonly DiagnosticDescriptor StorageNames = Rule("RYK008", "Every property has one way to be stored", atEnd: true);
     public static readonly DiagnosticDescriptor ModuleShape = Rule("RYK009", "One module and one database per assembly", atEnd: true);
     public static readonly DiagnosticDescriptor Handler = Rule("RYK010", "Handlers have a shape that can be wired up");
     public static readonly DiagnosticDescriptor HandlerNames = Rule("RYK010", "Handlers have a shape that can be wired up", atEnd: true);

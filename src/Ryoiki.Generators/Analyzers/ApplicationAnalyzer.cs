@@ -5,21 +5,25 @@ using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Ryoiki.Generators.Emitting;
 using Ryoiki.Generators.Models;
 using Ryoiki.Generators.Parsing;
 using Ryoiki.Generators.Support;
 
 namespace Ryoiki.Generators.Analyzers;
 
-/// <summary>RYK007, RYK009, RYK010 and RYK012: modules and handlers. Handlers are checked by the generator's own parser.</summary>
+/// <summary>RYK007, RYK009, RYK010 and RYK012, and RYK008 for table names: modules and handlers. Handlers are checked by the generator's own parser.</summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
 {
     private static readonly string[] ModuleContent =
         ["AggregateAttribute", "WorkflowAttribute", "FeatureAttribute", "JobAttribute", "OnAttribute"];
 
+    /// <summary>The tables of the queues, which ModuleDbContext configures.</summary>
+    private static readonly string[] ModuleTables = ["table outbox", "table jobs", "table inbox"];
+
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-        [Rules.ModuleBoundary, Rules.ModuleShape, Rules.Handler, Rules.HandlerNames, Rules.Access];
+        [Rules.ModuleBoundary, Rules.ModuleShape, Rules.StorageNames, Rules.Handler, Rules.HandlerNames, Rules.Access];
 
     public override void Initialize(AnalysisContext context)
     {
@@ -91,6 +95,14 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             found.Names.Add(($"event named {@event.ConstructorArguments[0].Value} in version {DomainParser.Version(@event)}", type));
         }
 
+        if (type.IsAggregate() && DomainParser.Aggregate(type) is { } aggregate)
+        {
+            foreach (var name in PersistenceEmitter.Names(aggregate))
+            {
+                found.Tables.Add((name, type));
+            }
+        }
+
         if (type.Has("WorkflowAttribute"))
         {
             found.Stored.Add(type);
@@ -146,6 +158,15 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             }
         }
 
+        foreach (var same in found.Databases.IsEmpty ? [] : found.Tables.GroupBy(entry => entry.Name))
+        {
+            var types = InOrder(same.Select(entry => entry.Type));
+            foreach (var extra in types.Skip(ModuleTables.Contains(same.Key) ? 0 : 1))
+            {
+                Report(Rules.StorageNames, extra, $"{extra.Name} would be stored in the {same.Key}, which {(ModuleTables.Contains(same.Key) ? "every module has for its own work" : $"{types[0].Name} also needs")}. Choose another name");
+            }
+        }
+
         if (modules.Count == 0 && InOrder(found.Content).FirstOrDefault() is { } orphan)
         {
             Report(Rules.ModuleShape, orphan, $"{orphan.Name} needs a module. Add [Module(\"name\")] public static partial class to this assembly");
@@ -162,7 +183,18 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             Report(Rules.HandlerNames, outer, $"{outer.Name} calls the feature {inner.Name}, which would commit on its own in the middle of this one. Return a tuple of decisions, or raise an event");
         }
 
-        if (modules.Count == 0 || context.Compilation.Assembly.Has("RyoikiHostAttribute"))
+        if (context.Compilation.Assembly.Attribute("RyoikiHostAttribute") is { } host)
+        {
+            foreach (var problem in HostParser.Problems(context.Compilation, context.CancellationToken))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(
+                    Rules.ModuleShape, host.ApplicationSyntaxReference?.GetSyntax(context.CancellationToken).GetLocation(), problem));
+            }
+
+            return;
+        }
+
+        if (modules.Count == 0)
         {
             return;
         }
@@ -194,6 +226,8 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         public ConcurrentBag<INamedTypeSymbol> Stored { get; } = [];
 
         public ConcurrentBag<(string Name, INamedTypeSymbol Type)> Names { get; } = [];
+
+        public ConcurrentBag<(string Name, INamedTypeSymbol Type)> Tables { get; } = [];
 
         public ConcurrentBag<(INamedTypeSymbol Outer, INamedTypeSymbol Inner)> Nested { get; } = [];
     }
