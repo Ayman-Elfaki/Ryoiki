@@ -37,6 +37,7 @@ an EF Core update of only the changed columns, optimistic concurrency, and the o
 - A placed order without lines cannot exist: `NonEmpty` has no empty value.
 - An event cannot be lost: it travels inside the `Decision` and is saved with the new state.
 - A decision cannot rest on old data: if anything it loaded has changed by the time it is saved, it is a conflict.
+- Two aggregates that must change together do: a handler returns both decisions, and both are saved or neither.
 - Forgetting a state or an error in a `switch` is a compile error.
 
 ## Requirements
@@ -88,7 +89,7 @@ app.MapRyoiki();
 | `[Specification]` | record | A named rule that works in SQL and in memory |
 | `[Module(name)]` | static class | One assembly, one schema |
 | `[Feature]`, `[Feature(Verb.Get, "/route")]` | static class | A use case, with or without an endpoint |
-| `[Load]`, `[Load<TSpecification>]` | parameter | Load by ID or by rule |
+| `[Load]`, `[Load<TSpecification>]` | parameter | Load by ID or by rule. The commit fails if it changed in the meantime |
 | `[Require<TPolicy>]`, `[Public]` | feature | Who may call it. An endpoint needs one of them |
 | `[Service]` | class | Pure domain service, or a service in the container |
 | `[On]` | class or workflow method | React to an event, or to time passing |

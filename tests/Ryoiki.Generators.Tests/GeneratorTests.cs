@@ -108,6 +108,31 @@ public sealed class GeneratorTests
     }
 
     [Fact]
+    public async Task Events_and_jobs_can_decide_about_several_aggregates_at_once()
+    {
+        var compilation = Compiler.Compile(Sources.Everything + """
+
+            [On] public static partial class Follow
+            {
+                static async Task<(Decision<Cart.Open>, Decision<Shipping.Waiting>)> Handle(Closed closed)
+                {
+                    await Task.Yield();
+                    return (Cart.Start(CartId.New()), Shipping.Begin(closed));
+                }
+            }
+            [Job("pair", Every = "01:00:00")] public static partial class Pair
+            {
+                static (Decision<Cart.Open>, Decision<Cart.Open>) Handle() => (Cart.Start(CartId.New()), Cart.Start(CartId.New()));
+            }
+            """);
+        Assert.Empty(await Compiler.Errors(compilation));
+
+        // Only two of a kind can be the same one.
+        Assert.DoesNotContain("state1!.Id == state2!.Id", Generated(compilation, "Shop.Follow.Handler.g.cs"));
+        Assert.Contains("state1!.Id == state2!.Id", Generated(compilation, "Shop.Pair.Handler.g.cs"));
+    }
+
+    [Fact]
     public async Task A_contracts_project_needs_no_module()
     {
         Assert.Empty(await Compiler.Errors("""

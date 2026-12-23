@@ -45,6 +45,13 @@ public closed partial record Order(OrderId Id)
 
         public Decision<Draft> Remove(Sku sku) => this with { Lines = [.. Lines.Where(line => line.Sku != sku)] };
 
+        /// <summary>Adds the lines of another draft, as new ones, because the old ones belong to the other.</summary>
+        public Decision<Draft> Take(Draft other) => other.Lines.Aggregate(
+            (Decision<Draft>)this,
+            (decision, line) => decision.Then(next => next.Add(OrderLine.Create(OrderLineId.New(), line.Sku, line.Quantity, line.Price))));
+
+        public Decision<Cancelled> Merge() => new Cancelled(Id, Customer, "merged");
+
         public Decision<Placed> Place(DateTimeOffset at) => NonEmpty.From(Lines) is { } lines
             ? new Placed(Id, Customer, lines, ShipTo, at).Raise(new OrderPlaced(Id, Customer, Pricing.Total(lines), at))
             : OrderErrors.Empty;

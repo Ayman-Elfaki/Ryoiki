@@ -76,10 +76,13 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         }
 
         var respond = type.GetMembers("Respond").OfType<IMethodSymbol>().FirstOrDefault(method =>
-            method is { IsStatic: true, Parameters.Length: 1 });
-        if (model.Outcome == Outcome.Decision && respond is null && type.GetTypeMembers("Response").Any())
+            method.IsStatic && method.Parameters.Length == model.Decided.Count);
+        if (model.Outcome == Outcome.Decision && respond is null
+            && (type.GetTypeMembers("Response").Any() || type.GetMembers("Respond").Any()))
         {
-            return Fail(type, "declares a Response but no static Respond method to create it from the new state");
+            return Fail(type, model.Decided.Count == 1
+                ? "needs a static Respond method that creates its response from the new state"
+                : $"needs a static Respond method that creates its response from the {model.Decided.Count} new states, in the order they are returned");
         }
 
         var validate = type.GetMembers("Validate").OfType<IMethodSymbol>().FirstOrDefault();
@@ -125,7 +128,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         var attribute = @event.Attribute("EventAttribute")!;
         return Background(Handle()) is { } model
             ? model.Outcome == Outcome.Decisions
-                ? Fail(type, "handles an event, so it can decide about one aggregate only. Queue a job to change several")
+                ? Fail(type, "handles an event, so everything it decides must commit together. Return a tuple of decisions, or queue a job for each")
                 : model with
                 {
                     Kind = HandlerKind.Event,
@@ -232,22 +235,23 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         var returned = Returned(out var isAsync);
         var (outcome, decided) = returned switch
         {
-            null => (Outcome.Nothing, null),
-            INamedTypeSymbol { TypeArguments: [var state] } decision when decision.IsRyoiki("Decision`1") => (Outcome.Decision, state),
+            null => (Outcome.Nothing, []),
+            INamedTypeSymbol { TypeArguments: [var state] } decision when decision.IsRyoiki("Decision`1") => (Outcome.Decision, [state]),
+            INamedTypeSymbol { IsTupleType: true } tuple when tuple.TupleElements.All(element => element.Type.IsRyoiki("Decision`1")) =>
+                (Outcome.Decision, [.. tuple.TupleElements.Select(element => ((INamedTypeSymbol)element.Type).TypeArguments[0])]),
             INamedTypeSymbol
             {
                 Name: "IEnumerable" or "IReadOnlyList" or "IReadOnlyCollection" or "List",
                 TypeArguments: [INamedTypeSymbol { TypeArguments: [var state] } decision],
-            } when decision.IsRyoiki("Decision`1") => (Outcome.Decisions, state),
-            _ when returned.IsRyoiki("Result") => (Outcome.Result, null),
-            _ when returned.IsRyoiki("Result`1") => (Outcome.ResultOfValue, null),
-            _ => (Outcome.Value, (ITypeSymbol?)null),
+            } when decision.IsRyoiki("Decision`1") => (Outcome.Decisions, [state]),
+            _ when returned.IsRyoiki("Result") => (Outcome.Result, []),
+            _ when returned.IsRyoiki("Result`1") => (Outcome.ResultOfValue, []),
+            _ => (Outcome.Value, (ITypeSymbol[])[]),
         };
 
-        var aggregate = decided?.AggregateOf();
-        if (decided is not null && aggregate?.IdType() is null)
+        if (decided.FirstOrDefault(state => state.AggregateOf()?.IdType() is null) is { } unknown)
         {
-            return Fail(method, $"returns a Decision about {decided.Name}, which is not an aggregate or one of its states");
+            return Fail(method, $"returns a Decision about {unknown.Name}, which is not an aggregate or one of its states");
         }
 
         if (outcome is Outcome.Value or Outcome.ResultOfValue && HoldsState(returned!))
@@ -257,7 +261,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
 
         if (outcome == Outcome.Decisions && _arguments.FirstOrDefault(argument => argument.Load is { IsList: false }) is { } single)
         {
-            return Fail(method, $"returns a list of decisions, which commit one by one, so '{single.Name}' could change in between. Return one decision, or queue a job for each");
+            return Fail(method, $"returns a list of decisions, which commit one by one, so '{single.Name}' could change in between. Return one decision or a tuple of them, or queue a job for each");
         }
 
         return new HandlerModel(
@@ -267,9 +271,8 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             _arguments.ToEquatable(),
             outcome,
             isAsync,
-            decided?.FullName(),
-            aggregate?.FullName(),
-            aggregate?.IdType()?.FullName());
+            decided.Select(state => new DecidedModel(
+                state.FullName(), state.AggregateOf()!.FullName(), state.AggregateOf()!.IdType()!.FullName())).ToEquatable());
     }
 
     private static bool HoldsState(ITypeSymbol type) =>
@@ -319,10 +322,14 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 return FailLoad(parameter, "loads a list, which needs a specification: [Load<TSpecification>(Max = ...)]");
             }
 
-            var ids = properties.Where(property => SymbolEqualityComparer.Default.Equals(property.Type, id)).ToList();
+            var key = attribute.Named<string>("Key");
+            var ids = properties.Where(property =>
+                SymbolEqualityComparer.Default.Equals(property.Type, id) && (key is null || property.Name == key)).ToList();
             return ids is [var single]
                 ? Model(byId: true, $"message.{single.Name}", null, [])
-                : FailLoad(parameter, $"needs exactly one {id.Name} property on the message to load by, but there are {ids.Count}");
+                : FailLoad(parameter, ids.Count == 0
+                    ? $"needs {(key is null ? "a" : $"the {key}")} property of type {id.Name} on the message to load by"
+                    : $"could be loaded by any of {ids.Count} {id.Name} properties; choose one with Key");
         }
 
         if (isList != max > 0)

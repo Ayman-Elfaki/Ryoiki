@@ -37,13 +37,17 @@ public static partial class AddLines
     static OrderLine Create(Line line) => OrderLine.Create(OrderLineId.New(), line.Sku, line.Quantity, line.Price);
 }
 
-/// <summary>A policy about the loaded state. One class can serve several features.</summary>
-public sealed class OwnsOrder : IPolicy<PlaceOrder.Command, Order.Draft>, IPolicy<RemoveLine.Command, Order.Draft>
+/// <summary>A policy about the loaded state. One class can serve several features, and is asked about every order they load.</summary>
+public sealed class OwnsOrder
+    : IPolicy<PlaceOrder.Command, Order.Draft>, IPolicy<RemoveLine.Command, Order.Draft>, IPolicy<MergeOrders.Command, Order.Draft>
 {
     public ValueTask<bool> Allows(ICurrentUser user, PlaceOrder.Command message, Order.Draft state, CancellationToken cancellationToken) =>
         Owns(user, state);
 
     public ValueTask<bool> Allows(ICurrentUser user, RemoveLine.Command message, Order.Draft state, CancellationToken cancellationToken) =>
+        Owns(user, state);
+
+    public ValueTask<bool> Allows(ICurrentUser user, MergeOrders.Command message, Order.Draft state, CancellationToken cancellationToken) =>
         Owns(user, state);
 
     private static ValueTask<bool> Owns(ICurrentUser user, Order.Draft order) =>
@@ -91,6 +95,20 @@ public static partial class RepeatOrder
             (decision, line) => decision.Then(draft => draft.Add(OrderLine.Create(OrderLineId.New(), line.Sku, line.Quantity, line.Price))));
 
     static Response Respond(Order.Draft order) => new(order.Id);
+}
+
+/// <summary>Changes two orders in one commit: both or neither.</summary>
+[Feature(Verb.Post, "/orders/{id}/merge"), Require<OwnsOrder>]
+public static partial class MergeOrders
+{
+    public sealed partial record Command(OrderId Id, OrderId From);
+
+    static IEnumerable<Violation> Validate(Command command) =>
+        command.From == command.Id ? [new Violation("from", "Must be another order.")] : [];
+
+    static (Decision<Order.Cancelled>, Decision<Order.Draft>) Handle(
+        Command command, [Load(Key = nameof(Command.Id))] Order.Draft order, [Load(Key = nameof(Command.From))] Order.Draft other) =>
+        (other.Merge(), order.Take(other));
 }
 
 [Feature(Verb.Get, "/orders/{id}"), Require<SignedIn>]

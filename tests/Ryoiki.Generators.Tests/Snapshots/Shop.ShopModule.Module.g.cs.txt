@@ -22,8 +22,10 @@ partial class ShopModule
         services.AddScoped<global::Ryoiki.IAggregateStore<global::Shop.Shipping, global::Shop.CartId>>(static provider => provider.GetRequiredService<global::Ryoiki.IWorkflowStore<global::Shop.Shipping, global::Shop.CartId>>());
         services.AddScoped<global::Shop.ClockFace>();
         services.AddScoped<global::Shop.IClockFace>(static provider => provider.GetRequiredService<global::Shop.ClockFace>());
+        services.TryAddScoped<global::Shop.MayAbsorb>();
         services.TryAddScoped<global::Ryoiki.SignedIn>();
         services.TryAddScoped<global::Shop.MayClose>();
+        services.AddScoped<global::Shop.AbsorbCart.Handler>();
         services.AddScoped<global::Shop.AddItem.Handler>();
         services.AddSingleton(new global::Ryoiki.EventSubscription("shop.closed", 1, "shop.Announce", static (provider, envelope, cancellationToken) => global::Shop.Announce.Deliver(provider, envelope, "shop.Announce", cancellationToken)));
         services.AddSingleton(new global::Ryoiki.JobDefinition("shop", "limits", null, global::System.TimeSpan.FromTicks(36000000000L), global::Shop.CheckLimits.Run));
@@ -44,6 +46,7 @@ partial class ShopModule
     /// <summary>Maps every feature that has a route. Called by the host.</summary>
     public static void MapEndpoints(global::Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints)
     {
+        global::Shop.AbsorbCart.MapEndpoint(endpoints);
         global::Shop.AddItem.MapEndpoint(endpoints);
         global::Shop.CloseCart.MapEndpoint(endpoints);
         global::Shop.GetCart.MapEndpoint(endpoints);
