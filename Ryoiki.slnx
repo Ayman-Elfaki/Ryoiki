@@ -23,6 +23,7 @@
     <Project Path="src/Ryoiki.Testing/Ryoiki.Testing.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Boards/Boards.csproj" />
     <Project Path="tests/Ryoiki.Tests/Ryoiki.Tests.csproj" />
     <Project Path="tests/Ryoiki.Generators.Tests/Ryoiki.Generators.Tests.csproj" />
     <Project Path="tests/Ryoiki.Integration.Tests/Ryoiki.Integration.Tests.csproj" />

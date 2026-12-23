@@ -46,16 +46,7 @@ internal static class HandlerEmitter
                         code.Line($"run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<{behaviors[i]}<{message}, {feature.Response}>>(services).Handle(message, next{i}, cancellationToken);");
                     }
 
-                    code.Line($"var result = await global::Ryoiki.FeatureRuntime.Run({module.Name.Literal()}, {model.Type.Name.Literal()}, run);");
-                    if (commits)
-                    {
-                        using (code.Block("if (!result.Succeeded)"))
-                        {
-                            code.Line($"{UnitOfWork(module)}.Discard();");
-                        }
-                    }
-
-                    code.Line("return result;");
+                    code.Line($"return await global::Ryoiki.FeatureRuntime.Run({module.Name.Literal()}, {model.Type.Name.Literal()}, {(commits ? $"{UnitOfWork(module)}, " : "")}run);");
                 }
 
                 code.Line();
@@ -294,7 +285,15 @@ internal static class HandlerEmitter
 
         Policies(code, policies);
 
-        var call = $"{(model.IsAsync ? "await " : "")}{model.Type.FullName}.Handle({string.Join(", ", model.Arguments.Select(argument => Value(argument, module)))})";
+        var holdsJobs = model.Outcome == Outcome.Decisions && model.Arguments.Any(argument => argument.Kind == ArgumentKind.JobScheduler);
+        if (holdsJobs)
+        {
+            code.Line("var queued = new global::Ryoiki.QueuedJobs();");
+        }
+
+        var values = model.Arguments.Select(argument =>
+            holdsJobs && argument.Kind == ArgumentKind.JobScheduler ? "queued" : Value(argument, module));
+        var call = $"{(model.IsAsync ? "await " : "")}{model.Type.FullName}.Handle({string.Join(", ", values)})";
         code.Line(model.Outcome == Outcome.Nothing ? $"{call};" : $"var outcome = {call};");
 
         switch (model.Outcome)
@@ -308,15 +307,21 @@ internal static class HandlerEmitter
                 break;
             case Outcome.Decisions:
                 code.Line("await global::Ryoiki.FeatureRuntime.CommitEach(");
-                code.Line($"    {Store(model.Decided[0].Aggregate, model.Decided[0].IdType)}, {UnitOfWork(module)}, outcome,");
+                var loaded = model.Arguments.Where(argument => argument.Load?.Aggregate == model.Decided[0].Aggregate).Select(argument => $".. loaded_{argument.Name}");
+                code.Line($"    {Store(model.Decided[0].Aggregate, model.Decided[0].IdType)}, {UnitOfWork(module)}, outcome, [{string.Join(", ", loaded)}],");
                 code.Line($"    {Resolve("global::Microsoft.Extensions.Logging.ILoggerFactory")}, cancellationToken);");
+                if (holdsJobs)
+                {
+                    code.Line($"queued.MoveTo({JobScheduler(module)});");
+                }
+
                 break;
         }
 
         // A list of decisions has already been committed, one by one.
         if (commits && model.Outcome != Outcome.Decisions)
         {
-            Guards(code, model);
+            Guards(code, model, fail);
         }
     }
 
@@ -349,20 +354,20 @@ internal static class HandlerEmitter
         model.Decided.Count == 1 ? "" : (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>What was decided rests on everything that was loaded, so all of it must still be true at the commit.</summary>
-    private static void Guards(CodeWriter code, HandlerModel model)
+    private static void Guards(CodeWriter code, HandlerModel model, System.Func<string, string> fail)
     {
         foreach (var argument in model.Arguments.Where(argument => argument.Load is not null))
         {
             var store = Store(argument.Load!.Aggregate, argument.Load.IdType);
             if (!argument.Load.IsList)
             {
-                code.Line($"{store}.Guard(loaded_{argument.Name}!);");
+                ReturnIfFailed(code, $"{store}.Guard(loaded_{argument.Name}!)", $"stale_{argument.Name}", fail);
                 continue;
             }
 
             using (code.Block($"foreach (var item in loaded_{argument.Name})"))
             {
-                code.Line($"{store}.Guard(item);");
+                ReturnIfFailed(code, $"{store}.Guard(item)", $"stale_{argument.Name}", fail);
             }
         }
     }
@@ -416,7 +421,7 @@ internal static class HandlerEmitter
         ArgumentKind.Message => "message",
         ArgumentKind.Token => "cancellationToken",
         ArgumentKind.Loaded => $"loaded_{argument.Name}{(argument.Load!.IsList ? "" : "!")}",
-        ArgumentKind.JobScheduler => $"{KeyedDi}.GetRequiredKeyedService<global::Ryoiki.IJobScheduler>(services, {module.Name.Literal()})",
+        ArgumentKind.JobScheduler => JobScheduler(module),
         ArgumentKind.UnitOfWork => UnitOfWork(module),
         _ => Resolve(argument.Type),
     };
@@ -424,6 +429,9 @@ internal static class HandlerEmitter
     private static string Once(ModuleContext module, string run) => module.Database is null
         ? $"return {run};"
         : $"return global::Ryoiki.EntityFrameworkCore.Inbox.Once({Resolve(module.Database.FullName)}, envelope, handler, {Resolve("global::System.TimeProvider")}, () => {run}, cancellationToken);";
+
+    private static string JobScheduler(ModuleContext module) =>
+        $"{KeyedDi}.GetRequiredKeyedService<global::Ryoiki.IJobScheduler>(services, {module.Name.Literal()})";
 
     private static string UnitOfWork(ModuleContext module) =>
         $"{KeyedDi}.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, {module.Name.Literal()})";

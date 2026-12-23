@@ -13,8 +13,7 @@ partial class GetCart
         public async global::System.Threading.Tasks.Task<global::Ryoiki.Result<global::Shop.GetCart.Response>> Handle(global::Shop.GetCart.Query message, global::System.Threading.CancellationToken cancellationToken = default)
         {
             global::Ryoiki.Next<global::Shop.GetCart.Response> run = () => Execute(message, cancellationToken);
-            var result = await global::Ryoiki.FeatureRuntime.Run("shop", "GetCart", run);
-            return result;
+            return await global::Ryoiki.FeatureRuntime.Run("shop", "GetCart", run);
         }
 
         private async global::System.Threading.Tasks.Task<global::Ryoiki.Result<global::Shop.GetCart.Response>> Execute(global::Shop.GetCart.Query message, global::System.Threading.CancellationToken cancellationToken)

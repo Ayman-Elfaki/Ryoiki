@@ -63,6 +63,11 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             found.Stored.Add(type);
         }
 
+        if (handler is not null and not { Feature.Reads: true } && CalledFeature(type) is { } called)
+        {
+            found.Nested.Add((type, called));
+        }
+
         // These names identify work in the database, so two of the same would silently pass for one.
         if (handler?.Kind == HandlerKind.Event || type.Has("WorkflowAttribute"))
         {
@@ -96,6 +101,12 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         void Report(ISymbol symbol, string message) => context.ReportDiagnostic(
             Diagnostic.Create(Rules.Handler, symbol.Locations.FirstOrDefault(), message));
     }
+
+    /// <summary>A feature that commits and that this handler gets injected. Its <c>Handler</c> is generated, so only the analyzer sees it.</summary>
+    private static INamedTypeSymbol? CalledFeature(INamedTypeSymbol type) => type.GetMembers("Handle").OfType<IMethodSymbol>()
+        .SelectMany(method => method.Parameters)
+        .Select(parameter => parameter.Type is { Name: "Handler" } ? parameter.Type.ContainingType : null)
+        .FirstOrDefault(feature => feature?.Attribute("FeatureAttribute") is { } attribute && !HandlerParser.Reads(feature, attribute));
 
     /// <summary>A forgotten policy looks like any other feature, so leaving an endpoint open has to be said.</summary>
     private static void Access(SymbolAnalysisContext context, INamedTypeSymbol type)
@@ -143,6 +154,12 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             Report(Rules.ModuleShape, stored, $"{stored.Name} loads or saves aggregates, but {modules[0].Name} has no class deriving from ModuleDbContext");
         }
 
+        // Without a database nothing is committed, so nothing can be lost.
+        foreach (var (outer, inner) in found.Databases.IsEmpty ? [] : found.Nested)
+        {
+            Report(Rules.HandlerNames, outer, $"{outer.Name} calls the feature {inner.Name}, which would commit on its own in the middle of this one. Return a tuple of decisions, or raise an event");
+        }
+
         if (modules.Count == 0 || context.Compilation.Assembly.Has("RyoikiHostAttribute"))
         {
             return;
@@ -175,5 +192,7 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         public ConcurrentBag<INamedTypeSymbol> Stored { get; } = [];
 
         public ConcurrentBag<(string Name, INamedTypeSymbol Type)> Names { get; } = [];
+
+        public ConcurrentBag<(INamedTypeSymbol Outer, INamedTypeSymbol Inner)> Nested { get; } = [];
     }
 }

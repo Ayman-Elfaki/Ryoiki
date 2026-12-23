@@ -33,9 +33,10 @@ public interface IAggregateStore<TAggregate, TId>
 
     /// <summary>
     /// Stages a check that an aggregate loaded in this unit of work is still as it was. If someone changed it in the
-    /// meantime, the commit is a conflict, because what was decided rests on it.
+    /// meantime, the commit is a conflict, because what was decided rests on it. If it changed within this unit of work,
+    /// for example because another feature was called, that is already known and the result is a conflict.
     /// </summary>
-    void Guard(TAggregate aggregate);
+    Result Guard(TAggregate aggregate);
 }
 
 /// <summary>Also knows how long a workflow has been in its state, so late timeouts can be ignored.</summary>

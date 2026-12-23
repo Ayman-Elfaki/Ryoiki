@@ -22,7 +22,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
 
     public HandlerModel? Feature(AttributeData attribute)
     {
-        _message = type.GetTypeMembers().FirstOrDefault(nested => nested.Name is "Command" or "Query");
+        _message = Message(type);
         if (Handle() is not { } model)
         {
             return null;
@@ -38,7 +38,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         }
 
         // Reads never commit, so whatever they decide or queue would be lost.
-        var reads = verb == "GET" || _message?.Name == "Query";
+        var reads = Reads(type, attribute);
         var kind = verb == "GET" ? "Verb.Get feature" : "feature with a Query";
         if (reads && model.Outcome is Outcome.Decision or Outcome.Decisions)
         {
@@ -115,6 +115,13 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 wire.ToEquatable()),
         };
     }
+
+    /// <summary>Whether a feature only reads. Every other one commits.</summary>
+    public static bool Reads(INamedTypeSymbol feature, AttributeData attribute) =>
+        attribute.ConstructorArguments is [{ Value: 0 }, _] || Message(feature)?.Name == "Query";
+
+    private static INamedTypeSymbol? Message(INamedTypeSymbol feature) =>
+        feature.GetTypeMembers().FirstOrDefault(nested => nested.Name is "Command" or "Query");
 
     public HandlerModel? Event()
     {

@@ -104,6 +104,9 @@ public sealed class IllegalCodeTests
     [InlineData("RYK010", "Respond(Cart.Open cart, Cart.Done other) => new(cart.Id, other.At)", "Respond(Cart.Open cart) => new(cart.Id, default)")]
     // Decisions of a list commit one by one, and the cart could change in between.
     [InlineData("RYK010", "static Decision<Cart.Open> Handle(Command command, [Load] Cart.Open cart) =>\n        command.Amount is { } amount ? cart.Add(Item.Create(command.Name, amount)) : new DomainError(\"none\", \"None.\");", "static IEnumerable<Decision<Cart.Open>> Handle(Command command, [Load] Cart.Open cart) => [];")]
+    // The other feature would commit on its own, in the middle of this one.
+    [InlineData("RYK010", "static Decision<Cart.Open> Handle() =>", "static Decision<Cart.Open> Handle(AddItem.Handler other) =>")]
+    [InlineData("RYK010", "IClockFace face, IJobScheduler jobs)", "IClockFace face, AddItem.Handler other)")]
     // The policy would see the one cart, but not those in the list.
     [InlineData("RYK010", "[Load<Holding>] Cart.Open cart, TimeProvider clock", "[Load<Holding>] Cart.Open cart, [Load<Limited>(Max = 5)] IReadOnlyList<Cart.Open> others, TimeProvider clock", "record Command(CartId Id, Name Name);", "record Command(CartId Id, Name Name, int Least);")]
     [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; public static class Elsewhere { [On] public static partial class Announce { static void Handle(Closed closed) { } } }")]

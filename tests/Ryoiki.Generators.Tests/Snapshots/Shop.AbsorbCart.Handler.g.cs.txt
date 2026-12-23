@@ -13,12 +13,7 @@ partial class AbsorbCart
         public async global::System.Threading.Tasks.Task<global::Ryoiki.Result<global::Shop.AbsorbCart.Response>> Handle(global::Shop.AbsorbCart.Command message, global::System.Threading.CancellationToken cancellationToken = default)
         {
             global::Ryoiki.Next<global::Shop.AbsorbCart.Response> run = () => Execute(message, cancellationToken);
-            var result = await global::Ryoiki.FeatureRuntime.Run("shop", "AbsorbCart", run);
-            if (!result.Succeeded)
-            {
-                global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop").Discard();
-            }
-            return result;
+            return await global::Ryoiki.FeatureRuntime.Run("shop", "AbsorbCart", global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop"), run);
         }
 
         private async global::System.Threading.Tasks.Task<global::Ryoiki.Result<global::Shop.AbsorbCart.Response>> Execute(global::Shop.AbsorbCart.Command message, global::System.Threading.CancellationToken cancellationToken)
@@ -64,8 +59,14 @@ partial class AbsorbCart
             {
                 return new global::Ryoiki.Error.Conflict("The same Cart cannot be changed twice at once.");
             }
-            global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IAggregateStore<global::Shop.Cart, global::Shop.CartId>>(services).Guard(loaded_cart!);
-            global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IAggregateStore<global::Shop.Cart, global::Shop.CartId>>(services).Guard(loaded_other!);
+            if (global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IAggregateStore<global::Shop.Cart, global::Shop.CartId>>(services).Guard(loaded_cart!).TryGetValue(out global::Ryoiki.Error? stale_cart))
+            {
+                return stale_cart;
+            }
+            if (global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IAggregateStore<global::Shop.Cart, global::Shop.CartId>>(services).Guard(loaded_other!).TryGetValue(out global::Ryoiki.Error? stale_other))
+            {
+                return stale_other;
+            }
             var committed = await global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop").Commit(cancellationToken);
             if (committed.TryGetValue(out global::Ryoiki.Error? conflict))
             {

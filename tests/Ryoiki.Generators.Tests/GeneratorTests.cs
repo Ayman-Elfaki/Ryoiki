@@ -98,9 +98,9 @@ public sealed class GeneratorTests
         Assert.Empty(await Compiler.Errors(compilation));
 
         var handler = Generated(compilation, "Shop.Fill.Handler.g.cs");
-        Assert.Contains(".Guard(loaded_cart!);", handler);
+        Assert.Contains(".Guard(loaded_cart!).TryGetValue(", handler);
         Assert.Contains("foreach (var item in loaded_others)", handler);
-        Assert.Contains(".Guard(item);", handler);
+        Assert.Contains(".Guard(item).TryGetValue(", handler);
 
         // Neither reads nor batches, which commit one by one, have a commit that a guard could belong to.
         Assert.DoesNotContain("Guard", Generated(compilation, "Shop.Look.Handler.g.cs"));
