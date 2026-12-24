@@ -26,6 +26,7 @@ public sealed class ChildRows
 
         // A row that left its parent may still find a new one before everything is saved.
         db.ChangeTracker.DeleteOrphansTiming = CascadeTiming.OnSaveChanges;
+        db.ChangeTracker.CascadeDeleteTiming = CascadeTiming.OnSaveChanges;
     }
 
     /// <summary>The row of an entity that had another parent until now, or null when the entity is new.</summary>

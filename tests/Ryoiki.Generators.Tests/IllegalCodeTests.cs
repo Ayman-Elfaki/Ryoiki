@@ -30,6 +30,11 @@ public sealed class IllegalCodeTests
     [InlineData("RYK002", "static CartId Bad() => new();")]
     // The new state would be thrown away.
     [InlineData("RYK014", "static Result Bad(Cart.Open cart, Item item) { cart.Add(item); return Result.Ok; }")]
+    // Only the aggregate itself decides that it is removed.
+    [InlineData("RYK001", "static Decision<Removed<Cart.Open>> Bad(Cart.Open cart) => cart.AsRemoved();")]
+    [InlineData("RYK001", "static Func<Decision<Removed<Cart.Open>>> Bad(Cart.Open cart) => cart.AsRemoved;")]
+    [InlineData("RYK001", "static Decision<Removed<Cart.Open>> Bad(Removed<Cart.Open> cart) => cart;")]
+    [InlineData("RYK001", "static Decision<Removed<Cart.Open>> Bad(Removed<Cart.Open> cart) => new Decision<Removed<Cart.Open>>.Accepted(cart, []);")]
     [InlineData("RYK014", "static void Bad(Cart.Open cart, Item item) => new[] { cart.Add(item) }.AllOrNothing();")]
     [InlineData("RYK014", "static void Bad(Cart.Open? cart, Item item) => cart?.Add(item);")]
     [InlineData("RYK014", "static async Task Bad(Task<Decision<Cart.Open>> cart) => await cart;")]
@@ -76,6 +81,9 @@ public sealed class IllegalCodeTests
     [InlineData("RYK005", "public closed partial record Cart(CartId Id)\n{", "public closed partial record Cart(CartId Id)\n{ public sealed partial record Lost(CartId Id) : Cart(Id);")]
     [InlineData("RYK005", "public closed partial record Cart(CartId Id)\n{", "public closed partial record Cart(CartId Id)\n{ public static Open Leak(CartId id) => new(id, [], [], null);")]
     [InlineData("RYK005", "public static Decision<Open> Start(", "private static Decision<Open> Start(")]
+    [InlineData("RYK005", "public closed partial record Cart(CartId Id)\n{", "public closed partial record Cart(CartId Id)\n{ public static Decision<Removed<Shipping.Waiting>> Drop(Shipping.Waiting other) => new Error.NotFound(\"it\");")]
+    // Something could still happen to it, and that would start it again.
+    [InlineData("RYK005", "[On] public Decision<Packed> Pack(", "public Decision<Removed<Waiting>> Forget() => this.AsRemoved();\n[On] public Decision<Packed> Pack(")]
     [InlineData("RYK008", "NonEmpty<Item> Items, DateTimeOffset At)", "NonEmpty<Item> Items, DateTimeOffset At, string Limit)", "items, at)", "items, at, \"\")")]
     [InlineData("RYK008", "NonEmpty<Item> Items, DateTimeOffset At)", "NonEmpty<Item> Items, DateTimeOffset At, int Version)", "items, at)", "items, at, 1)")]
     // JSON would drop what a derived record adds, and could not create an abstract one again.

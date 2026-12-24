@@ -77,6 +77,22 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
             ? Update(decision)
             : Add(decision);
 
+    public Result<Removed<TState>> Remove<TState>(Decision<Removed<TState>> decision) where TState : class, TAggregate
+    {
+        if (decision is not Decision<Removed<TState>>.Accepted accepted)
+        {
+            return ((Decision<Removed<TState>>.Rejected)decision).Error;
+        }
+
+        var id = accepted.State.State.Id;
+        var row = Loaded(id)?.Entity ?? throw new InvalidOperationException(
+            $"{typeof(TAggregate).Name} {id} was not loaded in this unit of work, so it cannot be removed.");
+        TMapper.Release(row, db.Children);
+        db.Set<TRow>().Remove(row);
+        Publish(accepted.Events, clock.GetUtcNow());
+        return accepted.State;
+    }
+
     /// <remarks>
     /// Writes the version that is already there, but only where it still is. That finds a change by someone else, and
     /// two decisions that only read the aggregate do not get in each other's way. If it is saved as well, nothing is added.
@@ -92,7 +108,12 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
             return new Error.Conflict($"This {typeof(TAggregate).Name} was changed while it was being decided about.");
         }
 
-        Version(entry).IsModified = true;
+        // Deleting a row checks its version anyway.
+        if (entry.State != EntityState.Deleted)
+        {
+            Version(entry).IsModified = true;
+        }
+
         return Result.Ok;
     }
 
@@ -181,12 +202,16 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
             }
         }
 
-        foreach (var @event in decision.Events)
+        Publish(decision.Events, now);
+        return decision.State;
+    }
+
+    private void Publish(IReadOnlyList<IEvent> events, DateTimeOffset now)
+    {
+        foreach (var @event in events)
         {
             db.Publish(@event, now);
         }
-
-        return decision.State;
     }
 }
 

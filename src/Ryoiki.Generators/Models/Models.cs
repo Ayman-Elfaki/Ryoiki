@@ -94,7 +94,8 @@ internal enum Outcome
 
 /// <summary>One aggregate that a handler decides about.</summary>
 /// <param name="IsMany">Whether there are any number of them, which commit together.</param>
-internal sealed record DecidedModel(string State, string Aggregate, string IdType, bool IsMany);
+/// <param name="IsRemoved">Whether it is deleted.</param>
+internal sealed record DecidedModel(string State, string Aggregate, string IdType, bool IsMany, bool IsRemoved);
 
 internal enum HandlerKind
 {

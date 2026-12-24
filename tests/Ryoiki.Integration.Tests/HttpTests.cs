@@ -350,4 +350,6 @@ file sealed class OnlyOne<TAggregate, TId>(IAggregateStore<TAggregate, TId> stor
     public Result Guard(TAggregate aggregate) => store.Guard(aggregate);
 
     public bool IsAt(TAggregate aggregate, long version) => store.IsAt(aggregate, version);
+
+    public Result<Removed<TState>> Remove<TState>(Decision<Removed<TState>> decision) where TState : class, TAggregate => store.Remove(decision);
 }

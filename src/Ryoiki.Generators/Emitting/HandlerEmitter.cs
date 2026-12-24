@@ -326,7 +326,7 @@ internal static class HandlerEmitter
                 Stage(code, model, fail);
                 break;
             case Outcome.Decisions:
-                code.Line("await global::Ryoiki.FeatureRuntime.CommitEach(");
+                code.Line($"await global::Ryoiki.FeatureRuntime.{(model.Decided[0].IsRemoved ? "RemoveEach" : "CommitEach")}(");
                 var loaded = model.Arguments.Where(argument => argument.Load?.Aggregate == model.Decided[0].Aggregate).Select(argument => $".. loaded_{argument.Name}");
                 code.Line($"    {Store(model.Decided[0].Aggregate, model.Decided[0].IdType)}, {UnitOfWork(module)}, outcome, [{string.Join(", ", loaded)}],");
                 code.Line($"    {Resolve("global::Microsoft.Extensions.Logging.ILoggerFactory")}, cancellationToken);");
@@ -352,14 +352,15 @@ internal static class HandlerEmitter
         {
             var (decided, suffix) = (model.Decided[i], Suffix(model, i));
             var (store, outcome) = (Store(decided.Aggregate, decided.IdType), $"outcome{(suffix.Length > 0 ? $".Item{suffix}" : "")}");
-            code.Line($"var staged{suffix} = {(decided.IsMany ? $"global::Ryoiki.FeatureRuntime.SaveAll({store}, {outcome})" : $"{store}.Save({outcome})")};");
+            var verb = decided.IsRemoved ? "Remove" : "Save";
+            code.Line($"var staged{suffix} = {(decided.IsMany ? $"global::Ryoiki.FeatureRuntime.{verb}All({store}, {outcome})" : $"{store}.{verb}({outcome})")};");
             ReturnIfFailed(code, $"staged{suffix}", $"error{suffix}", fail);
             code.Line($"staged{suffix}.TryGetValue(out {(decided.IsMany ? $"global::System.Collections.Generic.IReadOnlyList<{decided.State}>" : decided.State)}? state{suffix});");
 
             // Both would start from the same state, so the later one would undo the earlier.
             for (var j = 0; j < i; j++)
             {
-                if (model.Decided[j].Aggregate == decided.Aggregate && (decided.IsMany || model.Decided[j].IsMany))
+                if (model.Decided[j].Aggregate == decided.Aggregate && (decided.IsMany || decided.IsRemoved || model.Decided[j].IsMany || model.Decided[j].IsRemoved))
                 {
                     ReturnIfFailed(
                         code, $"global::Ryoiki.FeatureRuntime.CheckDistinct<{decided.Aggregate}, {decided.IdType}>([{States(j)}, {States(i)}])",
@@ -376,7 +377,13 @@ internal static class HandlerEmitter
             }
         }
 
-        string States(int index) => $"{(model.Decided[index].IsMany ? ".. " : "")}state{Suffix(model, index)}!";
+        string States(int index) => (model.Decided[index], $"state{Suffix(model, index)}!") switch
+        {
+            ({ IsMany: true, IsRemoved: true }, var states) => $".. global::System.Linq.Enumerable.Select({states}, removed => removed.State)",
+            ({ IsMany: true }, var states) => $".. {states}",
+            ({ IsRemoved: true }, var state) => $"{state}.State",
+            (_, var state) => state,
+        };
     }
 
     private static string Suffix(HandlerModel model, int index) =>

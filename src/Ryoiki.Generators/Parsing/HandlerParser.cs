@@ -325,7 +325,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             _ => (Outcome.Value, (INamedTypeSymbol[])[]),
         };
 
-        if (decided.Select(decision => decision.TypeArguments[0]).FirstOrDefault(state => state.AggregateOf()?.IdType() is null) is { } unknown)
+        if (decided.Select(decision => decision.TypeArguments[0].Subject()).FirstOrDefault(state => state.AggregateOf()?.IdType() is null) is { } unknown)
         {
             return Fail(method, $"returns a Decision about {unknown.Name}, which is not an aggregate or one of its states");
         }
@@ -350,8 +350,10 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             decided.Select(decision =>
             {
                 var state = decision.TypeArguments[0];
-                var aggregate = state.AggregateOf()!;
-                return new DecidedModel(state.FullName(), aggregate.FullName(), aggregate.IdType()!.FullName(), decision.IsRyoiki("AllOrNothing`1"));
+                var aggregate = state.Subject().AggregateOf()!;
+                return new DecidedModel(
+                    state.FullName(), aggregate.FullName(), aggregate.IdType()!.FullName(),
+                    decision.IsRyoiki("AllOrNothing`1"), state.IsRyoiki("Removed`1"));
             }).ToEquatable());
     }
 

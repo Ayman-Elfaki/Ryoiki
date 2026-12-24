@@ -163,6 +163,15 @@ public static partial class Restock
     };
 }
 
+/// <summary>Deletes the row, where <see cref="DiscontinueProduct"/> leads to a state that remembers the product.</summary>
+[Feature(Verb.Post, "/products/{id}/remove"), Require<Staff>]
+public static partial class RemoveProduct
+{
+    public sealed partial record Command(ProductId Id);
+
+    static Decision<Removed<Product.Listed>> Handle(Command command, [Load] Product.Listed product) => product.Remove();
+}
+
 [Feature(Verb.Delete, "/products/{id}"), Require<Staff>]
 public static partial class DiscontinueProduct
 {

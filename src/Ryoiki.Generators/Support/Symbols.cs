@@ -45,6 +45,10 @@ internal static class Symbols
         _ => null,
     };
 
+    /// <summary>The state that a decision is about, also if it is to be removed.</summary>
+    public static ITypeSymbol Subject(this ITypeSymbol decided) =>
+        decided.IsRyoiki("Removed`1") ? ((INamedTypeSymbol)decided).TypeArguments[0] : decided;
+
     public static IEnumerable<INamedTypeSymbol> States(this INamedTypeSymbol aggregate) =>
         aggregate.GetTypeMembers().Where(type =>
             type.IsRecord && SymbolEqualityComparer.Default.Equals(type.BaseType, aggregate));
