@@ -120,7 +120,8 @@ internal enum PolicyScope
     State,
 }
 
-internal sealed record PolicyModel(string Type, PolicyScope Scope, string? State, string? Argument);
+/// <param name="Contract">The interface to ask through, because one policy can implement several.</param>
+internal sealed record PolicyModel(string Type, string Contract, PolicyScope Scope, string? State, string? Argument);
 
 internal enum WireKind
 {
@@ -143,12 +144,15 @@ internal sealed record WireModel(
 
 internal sealed record ServiceModel(string Type, string Lifetime, EquatableArray<string> Interfaces);
 
-internal sealed record ModuleModel(TypeDeclaration Type, string Name, EquatableArray<string> Behaviors);
+/// <param name="Policies">What every endpoint of the module asks, unless it is public.</param>
+internal sealed record ModuleModel(
+    TypeDeclaration Type, string Name, EquatableArray<string> Behaviors, EquatableArray<PolicyModel> Policies);
 
 /// <summary>What the rest of the assembly offers to a single generated file.</summary>
 /// <param name="Type">The module class; null if there is none.</param>
 internal sealed record ModuleContext(
-    string Name, string? Type, TypeDeclaration? Database, bool HasEntityFramework, bool HasAspNetCore, EquatableArray<string> Behaviors);
+    string Name, string? Type, TypeDeclaration? Database, bool HasEntityFramework, bool HasAspNetCore,
+    EquatableArray<string> Behaviors, EquatableArray<PolicyModel> Policies);
 
 internal sealed record ContributionModel(string Type, bool ConfiguresServices, bool MapsEndpoints);
 

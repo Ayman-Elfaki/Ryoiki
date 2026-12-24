@@ -48,8 +48,9 @@ public sealed class RyoikiGenerator : IIncrementalGenerator
                 Find(context, "Job", static (type, attribute, compilation) => new HandlerParser(type, compilation, null).Job(attribute))));
         var services = Find(context, "Service", static (type, attribute, _) => Service(type, attribute)).Collect();
         var modules = Find(context, "Module", static (type, attribute, _) =>
-            attribute.ConstructorArguments.FirstOrDefault().Value is string name && HandlerParser.Behaviors(type, null) is { } behaviors
-                ? new ModuleModel(type.Declaration(), name, behaviors.ToEquatable())
+            attribute.ConstructorArguments.FirstOrDefault().Value is string name
+                && HandlerParser.Behaviors(type, null) is { } behaviors && HandlerParser.ModulePolicies(type, null) is { } policies
+                ? new ModuleModel(type.Declaration(), name, behaviors.ToEquatable(), policies.ToEquatable())
                 : null).Collect();
         var module = Module(context, modules);
 
@@ -119,7 +120,7 @@ public sealed class RyoikiGenerator : IIncrementalGenerator
             var ((modules, databases), (hasEf, hasAsp)) = all;
             var module = modules.FirstOrDefault();
             return new ModuleContext(
-                module?.Name ?? "", module?.Type.FullName, module is null ? null : databases.FirstOrDefault(), hasEf, hasAsp, module?.Behaviors ?? default);
+                module?.Name ?? "", module?.Type.FullName, module is null ? null : databases.FirstOrDefault(), hasEf, hasAsp, module?.Behaviors ?? default, module?.Policies ?? default);
         }).WithTrackingName(ModelStep);
     }
 

@@ -78,6 +78,8 @@ Nothing has been published yet. Until 1.0, any version may break.
 - `[Load(Key = "...")]` chooses the ID to load by when the message has several of that type.
 - Traces and metrics under `Telemetry.Name`, and a health check: `AddHealthChecks().AddRyoiki()`.
 - `WorkerOptions.KeepDone` deletes finished events and jobs after a while.
+- `[Require<TPolicy>]` on a module covers all of its endpoints that are not `[Public]`. It compiled and did nothing.
+- A policy can be about any message, or about an interface of several: `IPolicy<object, Order.Draft>`.
 - `HasConflict` gives a constraint of the database an error code of its own.
 - `ICurrentUser.Claims` returns every value of a claim.
 - Rows can be limited to a branch or tenant with a query filter. That worked before, but is documented and tested now.

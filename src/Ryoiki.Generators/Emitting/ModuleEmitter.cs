@@ -53,8 +53,8 @@ internal static class ModuleEmitter
                 }
 
                 var ordered = Sorted(handlers, handler => handler.Type.FullName).ToList();
-                foreach (var policy in ordered.Where(handler => handler.Feature is not null)
-                    .SelectMany(handler => handler.Feature!.Policies).Select(policy => policy.Type).Distinct())
+                foreach (var policy in module.Policies.Concat(ordered.Where(handler => handler.Feature is not null)
+                    .SelectMany(handler => handler.Feature!.Policies)).Select(policy => policy.Type).Distinct())
                 {
                     code.Line($"services.TryAddScoped<{policy}>();");
                 }

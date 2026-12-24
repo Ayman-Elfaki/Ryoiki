@@ -63,7 +63,9 @@ internal static class HandlerEmitter
                         code.Line();
                     }
 
-                    Policies(code, feature.Policies.Where(policy => policy.Scope != PolicyScope.State));
+                    // A feature without a route is called by code, often where nobody is signed in.
+                    var shared = feature.Route is null || feature.AllowsAnyone ? [] : module.Policies.Except(feature.Policies);
+                    Policies(code, shared.Concat(feature.Policies.Where(policy => policy.Scope != PolicyScope.State)));
                     Body(code, model, module, commits, error => error, feature.Policies.Where(policy => policy.Scope == PolicyScope.State));
 
                     if (commits)
@@ -408,7 +410,7 @@ internal static class HandlerEmitter
                 PolicyScope.Message => "message, ",
                 _ => $"message, loaded_{policy.Argument}!, ",
             };
-            using (code.Block($"if (!await {Resolve(policy.Type)}.Allows({Resolve("global::Ryoiki.ICurrentUser")}, {arguments}cancellationToken))"))
+            using (code.Block($"if (!await (({policy.Contract}){Resolve(policy.Type)}).Allows({Resolve("global::Ryoiki.ICurrentUser")}, {arguments}cancellationToken))"))
             {
                 code.Line("return new global::Ryoiki.Error.Forbidden();");
             }

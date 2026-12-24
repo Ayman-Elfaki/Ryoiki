@@ -5,7 +5,8 @@ using Shop.Orders.Domain;
 
 namespace Shop.Orders;
 
-[Module("orders")]
+/// <summary>Whoever is not signed in has no business here. Every endpoint of the module asks this first.</summary>
+[Module("orders"), Require<SignedIn>]
 public static partial class OrdersModule;
 
 public sealed partial class OrdersDb(DbContextOptions<OrdersDb> options) : ModuleDbContext(options)
