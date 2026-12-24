@@ -22,6 +22,22 @@ public static class Telemetry
     private static readonly Histogram<double> Work = Meter.CreateHistogram<double>(
         "ryoiki.work.duration", "s", "How long events and jobs take.");
 
+    private static readonly Gauge<int> Waiting = Meter.CreateGauge<int>("ryoiki.queue.waiting", "{item}", "Events and jobs that are due.");
+
+    private static readonly Gauge<int> Dead = Meter.CreateGauge<int>("ryoiki.queue.dead", "{item}", "Events and jobs that were given up.");
+
+    /// <summary>Whether anyone collects the state of queues, which has to be read from the database.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static bool CountsQueues => Waiting.Enabled || Dead.Enabled;
+
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static void Count(QueueStatus status)
+    {
+        KeyValuePair<string, object?>[] tags = [new("ryoiki.module", status.Module), new("ryoiki.queue", status.Queue)];
+        Waiting.Record(status.Waiting, tags);
+        Dead.Record(status.Dead, tags);
+    }
+
     /// <summary>The current trace, to be stored with work that continues it later.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static string? TraceParent => Activity.Current is { IdFormat: ActivityIdFormat.W3C } current ? current.Id : null;

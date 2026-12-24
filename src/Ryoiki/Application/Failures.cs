@@ -24,6 +24,9 @@ public enum Reaction
 /// <param name="Code">The code of the error, or the name of the exception's type.</param>
 public sealed record Failure(string Code, string Message)
 {
+    /// <summary>The code when work was given up and nobody knows more than that.</summary>
+    public const string Unknown = "gave_up";
+
     /// <summary>The first method outside the framework that the exception came through. Null for an error, or if there is none.</summary>
     public string? Origin { get; init; }
 

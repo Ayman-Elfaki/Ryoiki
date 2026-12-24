@@ -53,7 +53,7 @@ In the last column, a name in code is a test class of this repository. **Planned
 | Chaos | `DurabilityChaosRig` | Connections are cut while two hosts work | `DurabilityTests` |
 | Duplicates of one message | `efcore_eager_idempotency_rides_the_handler_transaction` | The inbox | `MessagingTests`, `DurabilityTests` |
 | Duplicates of one intention | `DeduplicationStoreCompliance` | None | **Planned**, for jobs and requests |
-| Dead letters: list, replay, discard, groups | `DeadLetterAdminCompliance`, `DeadLetterFailureGroupCompliance` | Kept with their reason and counted by the health check | `MessagingTests`. Managing them: **planned** |
+| Dead letters: list, replay, discard, groups | `DeadLetterAdminCompliance`, `DeadLetterFailureGroupCompliance` | `IDeadWork` and `MapRyoikiOperations`: list, group, retry, correct, discard. `KeepDead` | `DeadWorkTests`, `OperationsTests` |
 | `Fault<T>` when a message is given up | `DurableFaultPublishingCompliance` | `GaveUp` returns an event, saved together with the end of the work | `FailureTests`, `DurabilityTests` |
 | Leaders, nodes, agents | `LeadershipElectionCompliance`, `NodePersistenceCompliance` | None | Leases need no leader |
 | Actors | `ActorTests` | None | A workflow with order per key does the same work without a place in memory |
@@ -115,7 +115,7 @@ In the last column, a name in code is a test class of this repository. **Planned
 
 | Wolverine | Its tests | Ryoiki | Tests, or why not |
 |---|---|---|---|
-| Traces, metrics | `executing_activity_spans_async_handler` | `Telemetry` | `MessagingTests`. Depth of the queues, audited members: **planned** |
+| Traces, metrics | `executing_activity_spans_async_handler` | `Telemetry` | `MessagingTests`, `DeadWorkTests`. Audited members: **planned** |
 | Health checks | `Wolverine.HealthChecks.Tests` | `AddHealthChecks().AddRyoiki()` | `MessagingTests`, `QueueTests` |
 | Application clock | `scheduling_reads_the_application_clock_6174` | `TimeProvider` everywhere | `MessagingTests` |
 | Graceful shutdown | `buffered_local_queue_shutdown_waits_for_in_flight_5254` | Work is ended or given back | `MessagingTests`, `QueueTests`, `DurabilityTests` |

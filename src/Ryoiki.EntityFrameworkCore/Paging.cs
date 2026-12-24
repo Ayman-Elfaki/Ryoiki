@@ -21,7 +21,7 @@ public static class PagingExtensions
     /// <param name="size">How many items the caller wants. It gets at least one and at most <paramref name="maxSize"/>.</param>
     /// <param name="withTotal">Whether to count the whole list as well, which takes another query.</param>
     /// <returns>The page, or an <see cref="Error.Validation"/> if the cursor belongs to another list or order.</returns>
-    public static async Task<Result<Page<T>>> ToPage<TRow, T>(
+    public static Task<Result<Page<T>>> ToPage<TRow, T>(
         this IOrderedQueryable<TRow> rows,
         Cursor? cursor,
         int size,
@@ -29,7 +29,18 @@ public static class PagingExtensions
         bool withTotal = false,
         int maxSize = 100,
         CancellationToken cancellationToken = default)
-        where TRow : class, IRow
+        where TRow : class, IRow => PageOf(rows, cursor, size, select, withTotal, maxSize, cancellationToken);
+
+    /// <summary>The same for rows that are not generated.</summary>
+    internal static async Task<Result<Page<T>>> PageOf<TRow, T>(
+        IOrderedQueryable<TRow> rows,
+        Cursor? cursor,
+        int size,
+        Expression<Func<TRow, T>> select,
+        bool withTotal,
+        int maxSize,
+        CancellationToken cancellationToken)
+        where TRow : class
     {
         var row = select.Parameters[0];
         var (source, keys) = SortKey.Of(rows, row);
@@ -103,7 +114,7 @@ internal sealed record SortKey(Expression Sorted, Expression Stored, bool IsDesc
 
     /// <summary>Takes the order off a query. The ID ends it, in the direction of what comes before.</summary>
     public static (IQueryable<TRow> Source, IReadOnlyList<SortKey> Keys) Of<TRow>(IOrderedQueryable<TRow> rows, ParameterExpression row)
-        where TRow : class, IRow
+        where TRow : class
     {
         var keys = new List<SortKey>();
         var expression = rows.Expression;

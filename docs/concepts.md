@@ -384,14 +384,15 @@ hosts share the work, so an event can also overtake one that another host is sti
 
 A failed event is retried with growing delays and is kept as dead after 16 attempts, with the reason in the `failure` column and
 its cause in `failure_kind`. That takes about 45 minutes. `WorkerOptions` has the number of attempts and the delay. Each delay
-is up to 20 % longer than that, at random (`Jitter`), so that what failed together does not come back together. Clear `dead_at`
-and `attempts` to try again. Only the handlers that gave the event up get it then. See [When something
-fails](#when-something-fails) for other ways to deal with it.
+is up to 20 % longer than that, at random (`Jitter`), so that what failed together does not come back together. See [When something
+fails](#when-something-fails) for other ways to deal with it, and [Dead work](#dead-work) for what to do afterwards.
 
 Successful rows are kept as well, unless you set `WorkerOptions.KeepDone`. Events and jobs that finished longer ago are then
 deleted, and so is the record of what each handler has processed. Choose a time well above the longest retry, a few days for
-example. Dead rows stay, except those of recurring jobs (see below), but the record of which handlers had already processed a dead event does not. If you try such
-an event again after that time, those handlers run a second time.
+example. Dead rows stay, except those of recurring jobs (see below), unless you set `WorkerOptions.KeepDead`. The record of which
+handlers had already processed a dead event does not stay. If you try such an event again after that time, those handlers run
+a second time. A `KeepDead` shorter than `KeepDone` makes that less likely, but does not rule it out: an event that is tried
+again and given up again starts its time as dead anew, and the record does not.
 
 When you give an event a new version, keep a handler for the old one until its events are gone. An event whose handlers all
 expect another version is retried and then kept as dead. One that nobody handles in any version is simply done.
@@ -502,13 +503,57 @@ It takes the message, the failure, both or neither, and may return null if there
 with the end of the work, so there is neither one without the other. If the method throws, for example because the arguments
 cannot be read, the work is dead without an event, and that is logged.
 
-The `Code` of the failure is that of the error or the name of the exception's type. Two codes are Ryoiki's own: `timed_out` if
-the last attempt did not end within its lease, and `interrupted` if its worker died or its end could not be recorded. No rule
-can be about these two; such work is always tried again until its attempts run out.
+The `Code` of the failure is that of the error or the name of the exception's type. Three codes are Ryoiki's own: `timed_out` if
+the last attempt did not end within its lease, `interrupted` if its worker died or its end could not be recorded, and
+`gave_up` if nothing more is known. No rule can be about them; such work is always tried again until its attempts run out.
 
 Jobs run at least once, and that has an edge here: a job whose worker dies after its last attempt was saved, but before that was
 recorded, is given up although it worked. So let the handler of the event look at the state of things instead of believing it.
 An event handler does not have this problem, because it records what it did in the same commit.
+
+## Dead work
+
+What was given up stays, with its data, until someone deals with it. `IDeadWork` does that, one for the events and one for the
+jobs of each module:
+
+```csharp
+var jobs = work.Single(work => work is { Module: "billing", Type: WorkType.Job }); // IEnumerable<IDeadWork> work
+
+await jobs.Groups(new());                                          // what failed, why and how often
+await jobs.List(new() { Name = "charge-card" }, cursor, size: 50); // one page of it
+await jobs.Retry(new DeadFilter { Kind = "bank.closed" });         // again, with all attempts
+await jobs.Retry(id, """{ "Invoice": "0199…", "Amount": 10 }""");  // with corrected arguments
+await jobs.Discard(new() { Until = lastMonth });                   // deletes it
+```
+
+- A `DeadFilter` goes by name, cause, time and ID, and all that is set has to fit. `Retry` and `Discard` refuse an empty one. To
+  mean everything, set `Until` to now.
+- The cause is the code of the error, or the exception and the method it came from. It is `gave_up` if nobody knows, for example
+  because no host has a job of that name.
+- Of the handlers of an event, only those that gave it up get it again. Those that have handled it do not learn of corrected data.
+- Corrected data is checked more strictly than what is stored: values follow their rules, and nothing may be missing, unknown or
+  there twice, and a time needs its offset. It is refused if nothing in this process knows how to read it.
+- What is given up again raises its `GaveUp` event again.
+- Discarding tells nobody. A workflow whose timeout is discarded waits for it forever.
+
+The same over HTTP, for a tool or a page of your own:
+
+```csharp
+app.MapRyoikiOperations<OperationsTeam>("/ops");
+```
+
+| Request | |
+|---|---|
+| `GET /ops/queues` | Counts the work of every queue |
+| `GET /ops/billing/jobs/dead` | One page. Takes `name`, `kind`, `since`, `until`, `ids`, `cursor`, `size` and `withTotal` |
+| `GET /ops/billing/jobs/dead/groups` | The groups. Takes the same filter |
+| `POST /ops/billing/jobs/dead/retry` | Takes a filter, such as `{ "kind": "bank.closed" }`, and answers with a `count` |
+| `POST /ops/billing/jobs/dead/discard` | The same |
+| `POST /ops/billing/jobs/dead/{id}/retry` | Takes nothing, or `{ "payload": { … } }` with all of the corrected data |
+
+With `events` instead of `jobs` they are about events. The [policy](#features) is not optional, because the answers contain
+whatever is in the data. The result is a `RouteGroupBuilder`, so you can add `RequireAuthorization` or a rate limit. They are not in
+the OpenAPI document.
 
 ## Workflows
 
@@ -547,6 +592,11 @@ builder.Services.AddOpenTelemetry()
 |---|---|---|
 | `ryoiki.feature.duration` | Features, in seconds | `ryoiki.module`, `ryoiki.feature`, `ryoiki.outcome` (`ok`, an error code or `exception`) |
 | `ryoiki.work.duration` | Events and jobs, in seconds | `ryoiki.module`, `ryoiki.work`, `ryoiki.outcome` (`done`, `skipped`, `retry`, `dead` or `exception`) |
+| `ryoiki.queue.waiting` | Events and jobs that are due, including those that run | `ryoiki.module`, `ryoiki.queue` |
+| `ryoiki.queue.dead` | Events and jobs that were given up | `ryoiki.module`, `ryoiki.queue` |
+
+The hosts whose workers are on read the last two from the database every 30 seconds, if someone collects them. All of them
+report the same number, so take the maximum and not the sum.
 
 `AddHealthChecks().AddRyoiki()` reports `Degraded` while any module has dead work, or work that is more than five minutes
 overdue, or while this host has paused a queue. Do not use it to decide whether to restart a host: that does not bring a dead

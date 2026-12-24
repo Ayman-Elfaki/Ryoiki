@@ -59,6 +59,9 @@ public static class ModuleRegistration
         services.AddKeyedScoped<IUnitOfWork>(module, (provider, _) => provider.GetRequiredService<TDb>());
         services.AddKeyedScoped<IJobScheduler, JobScheduler<TDb>>(module);
 
+        services.AddSingleton<IDeadWork, DeadEvents<TDb>>();
+        services.AddSingleton<IDeadWork, DeadJobs<TDb>>();
+
         AddPump<TDb, OutboxDispatcher<TDb>>(services);
         AddPump<TDb, JobRunner<TDb>>(services);
         foreach (var queue in queues)
@@ -70,6 +73,7 @@ public static class ModuleRegistration
         }
 
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, QueueNames>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, QueueGauges>());
     }
 
     private static void AddPump<TDb, TPump>(IServiceCollection services)

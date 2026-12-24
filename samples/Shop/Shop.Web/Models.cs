@@ -1,3 +1,4 @@
+using Ryoiki;
 using Shop.Catalog.Contracts;
 using Shop.Orders.Contracts;
 
@@ -39,6 +40,12 @@ public sealed record WorkQueue(string Module, string Name, int Waiting, int Done
 
 public sealed record WorkItem(
     Guid Id, string Name, string State, int Attempts, DateTimeOffset CreatedAt, DateTimeOffset DueAt, string? Failure, string? TraceId);
+
+/// <param name="Path">Where the dead work of its module and kind is.</param>
+public sealed record DeadWorkGroup(string Module, string Path, DeadGroup Group)
+{
+    public string Key => $"{Path} {Group.Name} {Group.Kind}";
+}
 
 public sealed record DeliveredEvent(DateTimeOffset At, string Name, int Version, string Payload, string Outcome, string? Reason);
 

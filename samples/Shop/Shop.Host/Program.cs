@@ -5,6 +5,7 @@ using OpenTelemetry.Trace;
 using Ryoiki;
 using Ryoiki.AspNetCore;
 using Ryoiki.EntityFrameworkCore;
+using Shop.Catalog.Features;
 using Shop.Host;
 using Shop.Host.Demo;
 using Shop.ServiceDefaults;
@@ -55,6 +56,7 @@ app.UseAuthentication();
 app.MapOpenApi();
 app.MapServiceDefaults();
 app.MapRyoiki();
+app.MapRyoikiOperations<Staff>("/ops");
 if (app.Environment.IsDevelopment())
 {
     app.MapDemo();

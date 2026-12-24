@@ -21,7 +21,7 @@ The database is new at every start.
 2. **Be someone else.** Switch users at the top. Alice and Bob are customers, Sam is staff, and Mia is a manager. In the
    Catalog, change a price as Sam: open drafts follow, placed orders keep theirs.
 3. **Break something.** Pay too little. The event is refused, tried again, and after about 20 seconds it is dead work in
-   Operations.
+   Operations. Switch to Sam to correct the amount and try it again.
 4. **Wait three days.** Leave an order unpaid and move the clock in Operations. The order is cancelled and its units are
    for sale again.
 5. **Run the Lab.** It sends real requests and compares the answers with what the documentation promises.
@@ -106,7 +106,7 @@ The database is new at every start.
 | `[On(At = …)]` | `Remind` in `Fulfilment` | Lab, "Two days later" |
 | `[On(Key = …)]` | `Replace` in `Fulfilment` | An order, Change order |
 | `[OnError]`, `GaveUp` | `ReserveStock` in the [catalog](Shop.Catalog/Background.cs), heard by `ReportFailedReservation` in [Background](Shop.Orders/Background.cs) | [CatalogTests](../../tests/Ryoiki.Integration.Tests/CatalogTests.cs) |
-| Retries and dead work | [Demo endpoints](Shop.Host/Demo/DemoEndpoints.cs) | Lab, "Paid too little", then Operations |
+| Retries and dead work | [Program](Shop.Host/Program.cs), `MapRyoikiOperations` | Lab, "Paid too little", then Operations as Sam |
 
 ### Modules, host and extensions
 

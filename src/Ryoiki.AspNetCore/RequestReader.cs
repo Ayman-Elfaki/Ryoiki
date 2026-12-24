@@ -189,7 +189,7 @@ public sealed class RequestReader
     }
 
     /// <summary>Looks at the body itself, because a request without one need not say so in its headers.</summary>
-    private static async Task<bool> HasContent(HttpContext http)
+    internal static async Task<bool> HasContent(HttpContext http)
     {
         var start = await http.Request.BodyReader.ReadAsync(http.RequestAborted);
         http.Request.BodyReader.AdvanceTo(start.Buffer.Start);
@@ -208,10 +208,6 @@ public static class WireReaders
 {
     private const string NotFinite = "Must be a finite number.";
 
-    private const string NeedsOffset = "Must be a date and time with an offset, such as 2027-01-31T12:00:00Z.";
-
-    private const string NeedsHours = "Must be hours:minutes:seconds, such as 00:30:00, or 1.00:00:00 for a day.";
-
     /// <summary>For what generated code does not take apart. As strict about missing values as the generated code is.</summary>
     internal static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
@@ -224,8 +220,8 @@ public static class WireReaders
             new CheckedConverter<double>((value, _) => double.IsFinite(value) ? null : NotFinite),
             new CheckedConverter<float>((value, _) => float.IsFinite(value) ? null : NotFinite),
             new CheckedConverter<Half>((value, _) => Half.IsFinite(value) ? null : NotFinite),
-            new CheckedConverter<DateTimeOffset>((_, text) => HasOffset(text) ? null : NeedsOffset),
-            new CheckedConverter<TimeSpan>((_, text) => text.Contains(':') ? null : NeedsHours),
+            CheckedTimes.WithOffset,
+            CheckedTimes.WithHours,
             new ParsingConverterFactory(),
             new TextConverter(),
         },
@@ -298,10 +294,6 @@ public static class WireReaders
         return (WireNode node, [MaybeNullWhen(false)] out T value) =>
             Json(node, out value) && (items?.LacksOne(value) != true || node.Fail("Must not contain null."));
     }
-
-    /// <summary>Without one it would mean another moment on every server that is in another time zone.</summary>
-    private static bool HasOffset(string text) =>
-        text.IndexOf('T') is >= 0 and var time && text.AsSpan(time).IndexOfAny('Z', '+', '-') >= 0;
 
     public static WireReader<IReadOnlyList<T>> List<T>(WireReader<T> read) =>
         (WireNode node, [MaybeNullWhen(false)] out IReadOnlyList<T> value) =>
@@ -383,8 +375,8 @@ public static class WireReaders
         value = default;
         return node.Fail(typeof(T).IsEnum
             ? OneOf(typeof(T))
-            : typeof(T) == typeof(DateTimeOffset) ? NeedsOffset
-            : typeof(T) == typeof(TimeSpan) ? NeedsHours
+            : typeof(T) == typeof(DateTimeOffset) ? CheckedTimes.NeedsOffset
+            : typeof(T) == typeof(TimeSpan) ? CheckedTimes.NeedsHours
             : $"Must be a {FriendlyName(typeof(T))}.");
     }
 
@@ -430,72 +422,6 @@ public static class WireReaders
     }
 }
 
-/// <summary>
-/// Validates value objects inside input that is deserialized as a whole. Their own converter does not, because it reads
-/// stored data.
-/// </summary>
-internal sealed class ParsingConverterFactory : JsonConverterFactory
-{
-    public override bool CanConvert(Type type) => Contract(type) is not null;
-
-    public override JsonConverter CreateConverter(Type type, JsonSerializerOptions options) =>
-        (JsonConverter)Activator.CreateInstance(
-            typeof(ParsingConverter<,>).MakeGenericType(type, Contract(type)!.GetGenericArguments()[1]))!;
-
-    private static Type? Contract(Type type) => type.GetInterfaces().FirstOrDefault(contract =>
-        contract.IsGenericType && contract.GetGenericTypeDefinition() == typeof(IValue<,>));
-}
-
-internal sealed class ParsingConverter<TValue, TPrimitive> : JsonConverter<TValue>
-    where TValue : class, IValue<TValue, TPrimitive>
-    where TPrimitive : notnull
-{
-    public override TValue Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
-        Parse(JsonSerializer.Deserialize<TPrimitive>(ref reader, options));
-
-    public override TValue ReadAsPropertyName(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
-        Parse(((JsonConverter<TPrimitive>)options.GetConverter(typeof(TPrimitive))).ReadAsPropertyName(ref reader, typeof(TPrimitive), options));
-
-    private static TValue Parse(TPrimitive? primitive) =>
-        TValue.Parse(primitive) switch
-        {
-            TValue value => value,
-            Error.Validation invalid => throw new InvalidValueException(
-                $"Contains an invalid {typeof(TValue).Name}. {string.Join(" ", invalid.Violations.Select(violation => violation.Message))}"),
-            Error error => throw new InvalidValueException(error.Message),
-        };
-
-    public override void Write(Utf8JsonWriter writer, TValue value, JsonSerializerOptions options) =>
-        JsonSerializer.Serialize(writer, value.Value, options);
-}
-
-/// <summary>Reads as the framework does, and then has the last word about it.</summary>
-/// <param name="problem">Gets the value and its text, which is empty for a JSON number. Null when it is fine.</param>
-internal sealed class CheckedConverter<T>(Func<T, string, string?> problem) : JsonConverter<T> where T : struct
-{
-    private static readonly JsonSerializerOptions Plain = new(JsonSerializerDefaults.Web)
-    {
-        TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
-        Converters = { new JsonStringEnumConverter(allowIntegerValues: false) },
-    };
-
-    public override T Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
-    {
-        var text = reader.TokenType == JsonTokenType.String ? reader.GetString()! : "";
-        return Check(JsonSerializer.Deserialize<T>(ref reader, Plain), text);
-    }
-
-    public override T ReadAsPropertyName(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
-    {
-        var text = reader.GetString()!;
-        return Check(((JsonConverter<T>)Plain.GetConverter(type)).ReadAsPropertyName(ref reader, type, Plain), text);
-    }
-
-    private T Check(T value, string text) => problem(value, text) is { } message ? throw new InvalidValueException(message) : value;
-
-    public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => JsonSerializer.Serialize(writer, value, Plain);
-}
-
 /// <summary>Enums by name. Several names at once are for [Flags]: of any other enum they would make a value it does not have.</summary>
 internal sealed class EnumConverterFactory : JsonConverterFactory
 {
@@ -526,5 +452,3 @@ internal sealed class TextConverter : JsonConverter<string>
 
     public override void WriteAsPropertyName(Utf8JsonWriter writer, string value, JsonSerializerOptions options) => writer.WritePropertyName(value);
 }
-
-internal sealed class InvalidValueException(string message) : Exception(message);

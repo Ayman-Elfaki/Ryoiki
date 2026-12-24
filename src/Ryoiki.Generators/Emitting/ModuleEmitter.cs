@@ -163,10 +163,10 @@ internal static class ModuleEmitter
                 code.Line($"services.AddScoped<{type}.Handler>();");
                 break;
             case HandlerKind.Event:
-                Subscription(code, handler.EventName, handler.EventVersion, $"{module}.{handler.Type.LocalName}", $"{type}.Deliver", Inbox(database), OnError(handler.OnError), GaveUp());
+                Subscription(code, handler.EventName, handler.EventVersion, $"{module}.{handler.Type.LocalName}", $"{type}.Deliver", $"EventType = typeof({handler.Message})", Inbox(database), OnError(handler.OnError), GaveUp());
                 break;
             default:
-                Job(code, module, handler.JobName, handler.Cron, handler.EveryTicks, $"{type}.Run", handler.Queue, OnError(handler.OnError), GaveUp());
+                Job(code, module, handler.JobName, handler.Cron, handler.EveryTicks, $"{type}.Run", handler.Queue, handler.Message is null ? null : $"ArgsType = typeof({handler.Message})", OnError(handler.OnError), GaveUp());
                 break;
         }
 
@@ -180,12 +180,12 @@ internal static class ModuleEmitter
         {
             Subscription(
                 code, group.Key.EventName, group.Key.EventVersion, $"{module}.{workflow.Type.LocalName}",
-                $"{runtime}.{HandlerEmitter.EventMethod(workflow, group.Key.Event)}", Inbox(database), OnError(workflow.OnError));
+                $"{runtime}.{HandlerEmitter.EventMethod(workflow, group.Key.Event)}", $"EventType = typeof({group.Key.Event})", Inbox(database), OnError(workflow.OnError));
         }
 
         foreach (var handler in workflow.Handlers.Where(handler => handler.IsTimeout))
         {
-            Job(code, module, PersistenceEmitter.TimeoutJob(workflow, handler), null, 0, $"{runtime}.{HandlerEmitter.TimeoutMethod(handler)}", null, OnError(workflow.OnError));
+            Job(code, module, PersistenceEmitter.TimeoutJob(workflow, handler), null, 0, $"{runtime}.{HandlerEmitter.TimeoutMethod(handler)}", null, "ArgsType = typeof(global::Ryoiki.TimeoutArgs)", OnError(workflow.OnError));
         }
     }
 

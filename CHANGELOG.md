@@ -75,7 +75,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 - A 409 from `[Load]` no longer names the state of the aggregate. The log does.
 - A `[Load]` parameter that may be null, such as `[Load] Order.Draft? order`, is null if there is none. It used to answer 404 all the same.
 - `IAggregateStore` has new methods `Save`, `Guard`, `IsAt` and `Remove`, `IModulePump` a new method `GetStatus`, and `ICurrentUser` a new method
-  `Claims`. Own implementations need them. `IRowMapper.Timeouts` takes the state instead of its name.
+  `Claims`. Own implementations need them. `IModulePump` and `QueueStatus` are in the package and namespace `Ryoiki` now. `IRowMapper.Timeouts` takes the state instead of its name.
 - Attributes of ASP.NET Core on a feature, its `Handle` method or its module, such as `[Authorize]`, `[EnableRateLimiting]` or
   `[RequestSizeLimit]`, take effect. They compiled and did nothing. `[Public]` next to `[Authorize]` is an error (RYK012).
 
@@ -107,13 +107,15 @@ Nothing has been published yet. Until 1.0, any version may break.
 - `Ryoiki.Testing` can `Track` which events and jobs an action causes, let time pass step by step with `RunUntil`, put something else
   in the place of a handler or job, and clear the queues. See `docs/testing.md`.
 - `docs/wolverine.md` compares Ryoiki with Wolverine, including what is still missing.
-
 - `[OnError<TException>(Reaction.GiveUp)]` and `[OnError("code", Reaction.Skip)]` say what to do about a failure of an event
   handler, job or workflow: `Retry`, `GiveUp`, `Skip` or `Pause`. `ConfigureWorkers(workers => workers.OnError<…>(…))` does so
   for the whole host.
 - `GaveUp` next to `Handle` raises an event when an event handler or job is given up.
 - `WorkerOptions.Breaker` pauses a queue in which too much fails. The health check reports it.
 - `[RetryOnConflict]` runs a feature again when someone else was faster.
+- `IDeadWork` lists, groups, retries, corrects and discards events and jobs that were given up, and
+  `app.MapRyoikiOperations<TPolicy>("/ops")` does so over HTTP. `WorkerOptions.KeepDead` deletes them after a while.
+- The metrics `ryoiki.queue.waiting` and `ryoiki.queue.dead`.
 
 ### Fixed
 

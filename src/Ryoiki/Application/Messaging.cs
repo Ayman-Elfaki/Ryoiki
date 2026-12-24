@@ -53,6 +53,9 @@ public sealed record EventSubscription(
     string Handler,
     Func<IServiceProvider, EventEnvelope, CancellationToken, Task<Delivery>> Deliver)
 {
+    /// <summary>The type that the handler reads the event as. Without it the data of dead events cannot be changed.</summary>
+    public Type? EventType { get; init; }
+
     /// <summary>What <c>[OnError]</c> says on the handler.</summary>
     public IReadOnlyList<FailureRule> OnError { get; init; } = [];
 
@@ -119,7 +122,7 @@ public sealed record EventSubscription(
 
             try
             {
-                return GaveUp(envelope, dead.Cause ?? new Failure("gave_up", dead.Reason));
+                return GaveUp(envelope, dead.Cause ?? new Failure(Failure.Unknown, dead.Reason));
             }
             catch (Exception exception)
             {
@@ -176,6 +179,9 @@ public sealed record JobDefinition(
     Func<IServiceProvider, string?, CancellationToken, Task<Delivery>> Run,
     string? Queue = null)
 {
+    /// <summary>The type of its arguments. Null if it has none.</summary>
+    public Type? ArgsType { get; init; }
+
     /// <summary>What <c>[OnError]</c> says on the job.</summary>
     public IReadOnlyList<FailureRule> OnError { get; init; } = [];
 

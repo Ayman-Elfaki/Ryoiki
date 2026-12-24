@@ -64,6 +64,22 @@ public static partial class Ping
     static PingLost? GaveUp(Args args, Failure failure) => args.Number < 0 ? null : new("job", args.Number / (args.Number == 0 ? 0 : 1), failure.Code, failure.Message);
 }
 
+/// <summary>Has rules, and takes spaces away.</summary>
+[Value<string>(MinLength = 1, MaxLength = 10)]
+public sealed partial record Greeting
+{
+    private static string Normalize(string value) => value.Trim();
+}
+
+/// <summary>Has arguments that a person can get wrong.</summary>
+[Job("greet")]
+public static partial class Greet
+{
+    public sealed record Args(Greeting Text, int Times, string? Note = null);
+
+    static Task<Result> Handle(Args args, PingPlan plan) => plan.Answer($"greet {args.Text} {args.Note}", args.Times);
+}
+
 [Id]
 public readonly partial record struct AlarmId;
 

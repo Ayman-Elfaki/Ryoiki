@@ -28,6 +28,12 @@ public sealed class WorkerOptions
     /// </summary>
     public TimeSpan? KeepDone { get; set; }
 
+    /// <summary>
+    /// How long to keep events and jobs that were given up. Null, the default, keeps them until someone deals with them through
+    /// <see cref="IDeadWork"/>.
+    /// </summary>
+    public TimeSpan? KeepDead { get; set; }
+
     /// <summary>The wait after the given failed attempt, counted from 1.</summary>
     public Func<int, TimeSpan> RetryDelay { get; set; } =
         attempt => TimeSpan.FromSeconds(Math.Min(Math.Pow(2, attempt), 300));
@@ -117,6 +123,11 @@ public sealed class WorkerOptions
         {
             ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(keep, TimeSpan.Zero, nameof(KeepDone));
         }
+
+        if (KeepDead is { } keepDead)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(keepDead, TimeSpan.Zero, nameof(KeepDead));
+        }
     }
 }
 
@@ -155,23 +166,6 @@ internal sealed record QueueSettings(
         Breaker?.Validate();
     }
 }
-
-/// <summary>A queue that can be drained step by step.</summary>
-public interface IModulePump
-{
-    /// <summary>Processes one batch of due work and returns how many items it settled.</summary>
-    Task<int> RunOnce(CancellationToken cancellationToken);
-
-    /// <summary>Counts the work that needs attention.</summary>
-    Task<QueueStatus> GetStatus(TimeSpan overdueAfter, CancellationToken cancellationToken);
-}
-
-/// <summary>The state of one queue.</summary>
-/// <param name="Queue">The name of its table, followed by its own name if the table holds several, such as <c>jobs.reports</c>.</param>
-/// <param name="Dead">Work that was given up.</param>
-/// <param name="Overdue">Work that should have run by now, for example because no worker is running.</param>
-/// <param name="PausedUntil">When this host goes on with the queue. Null if it is not paused.</param>
-public sealed record QueueStatus(string Module, string Queue, int Dead, int Overdue, DateTimeOffset? PausedUntil = null);
 
 /// <summary>Claims due rows with a lease, runs them and records the outcome. Delivery is at least once.</summary>
 /// <param name="queue">Which part of the table this is about, or null for everything that belongs to no other.</param>
@@ -374,13 +368,17 @@ public abstract class LeasedQueue<TDb, TRow>(
     {
         await using var scope = Scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<TDb>();
-        var limit = Clock.GetUtcNow() - overdueAfter;
+        var now = Clock.GetUtcNow();
+        var limit = now - overdueAfter;
+        var counts = await Mine(db).Where(row => row.DoneAt == null).GroupBy(row => 1).Select(rows => new
+        {
+            Waiting = rows.Count(row => row.DeadAt == null && row.DueAt <= now),
+            Scheduled = rows.Count(row => row.DeadAt == null && row.DueAt > now),
+            Dead = rows.Count(row => row.DeadAt != null),
+            Overdue = rows.Count(row => row.DeadAt == null && row.DueAt < limit),
+        }).FirstOrDefaultAsync(cancellationToken);
         return new QueueStatus(
-            db.Module,
-            TableName(db),
-            await Mine(db).CountAsync(row => row.DoneAt == null && row.DeadAt != null, cancellationToken),
-            await Mine(db).CountAsync(row => row.DoneAt == null && row.DeadAt == null && row.DueAt < limit, cancellationToken),
-            _pause.Until);
+            db.Module, TableName(db), counts?.Waiting ?? 0, counts?.Scheduled ?? 0, counts?.Dead ?? 0, counts?.Overdue ?? 0, _pause.Until);
     }
 
     private string TableName(TDb db) => db.Set<TRow>().EntityType.GetTableName() + (Queue is null ? "" : $".{Queue}");
@@ -418,6 +416,23 @@ public abstract class LeasedQueue<TDb, TRow>(
     /// <summary>The same for what says itself how long it is needed.</summary>
     private protected virtual Task<int> DeleteExpired(TDb db, DateTimeOffset now, int max, CancellationToken cancellationToken) => Task.FromResult(0);
 
+    /// <summary>
+    /// Deletes what was given up before the given time. In two steps, because someone may try it again in the meantime, and then the
+    /// second one has to see that.
+    /// </summary>
+    private async Task<int> DeleteDead(TDb db, DateTimeOffset before, int max, CancellationToken cancellationToken)
+    {
+        var dead = db.Set<TRow>().Where(row => row.DoneAt == null && row.DeadAt != null && row.DeadAt < before);
+        var ids = await dead.OrderBy(row => row.DeadAt).Select(row => row.Id).Take(max).ToListAsync(cancellationToken);
+        if (ids.Count > 0)
+        {
+            var deleted = await dead.Where(row => ids.Contains(row.Id)).ExecuteDeleteAsync(cancellationToken);
+            logger.LogWarning("{Count} dead rows of {Queue} in {Module} are deleted, because KeepDead is over.", deleted, typeof(TRow).Name, db.Module);
+        }
+
+        return ids.Count;
+    }
+
     private async Task Clean(TDb db, CancellationToken cancellationToken)
     {
         const int max = 1000;
@@ -433,6 +448,11 @@ public abstract class LeasedQueue<TDb, TRow>(
         if (options.KeepDone is { } keep)
         {
             deleted = Math.Max(deleted, await DeleteDone(db, now - keep, max, cancellationToken));
+        }
+
+        if (options.KeepDead is { } keepDead)
+        {
+            deleted = Math.Max(deleted, await DeleteDead(db, now - keepDead, max, cancellationToken));
         }
 
         // A full batch means there is more, which the next run takes.
@@ -552,7 +572,7 @@ public abstract class LeasedQueue<TDb, TRow>(
                 now.Value + Longer(_settings.Delay(row.Attempts), retry.Pause)),
             Delivery.Dead given => (null, now, given.Reason, row.DueAt),
         };
-        var kind = failure is null ? null : delivery.Cause?.Kind;
+        var kind = failure is null ? null : delivery.Cause?.Kind ?? (delivery is Delivery.Dead ? Failure.Unknown : null);
 
         if (delivery is Delivery.Dead)
         {
@@ -563,7 +583,7 @@ public abstract class LeasedQueue<TDb, TRow>(
             logger.LogWarning("{Queue} {Id} was skipped: {Reason}", typeof(TRow).Name, row.Id, failure);
         }
 
-        var raised = delivery is Delivery.Dead ? GaveUp(db, row, delivery.Cause ?? new Failure("gave_up", failure!)) : null;
+        var raised = delivery is Delivery.Dead ? GaveUp(db, row, delivery.Cause ?? new Failure(Failure.Unknown, failure!)) : null;
         var settled = raised is null ? await Write() : await WriteWith(raised);
         if (settled && delivery is not Delivery.Retry)
         {

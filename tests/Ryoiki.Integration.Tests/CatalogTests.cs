@@ -437,7 +437,7 @@ public sealed class CatalogTests(Postgres postgres)
     }
 
     [Fact]
-    public async Task Dead_work_can_be_tried_again()
+    public async Task Dead_work_can_be_corrected_and_tried_again()
     {
         await using var shop = new ShopApp(await postgres.CreateDatabase(), workers: options => options.MaxAttempts = 1);
         var client = shop.For(_customer);
@@ -446,13 +446,21 @@ public sealed class CatalogTests(Postgres postgres)
         (await client.Pay(order, 1)).EnsureSuccessStatusCode();
         await shop.Services.RunDueWork(Token);
 
-        var dead = Assert.Single((await Queue("billing", "outbox")).GetProperty("latest").EnumerateArray());
-        Assert.Equal("dead", dead.GetProperty("state").GetString());
-        Assert.Contains("payment.too_low", dead.GetProperty("failure").GetString());
-        var retry = $"/demo/queues/billing/outbox/{dead.GetProperty("id").GetGuid()}/retry";
-        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync(retry, null, Token)).StatusCode);
+        // Paid less than it cost, so the amount is corrected.
+        const string path = "/ops/billing/events/dead";
+        var staff = shop.For(Guid.NewGuid(), "staff");
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(path, Token)).StatusCode);
+        var dead = Assert.Single((await (await staff.GetAsync(path, Token)).Json()).GetProperty("items").EnumerateArray());
+        Assert.Equal("payment.too_low", dead.GetProperty("kind").GetString());
+        var retry = $"{path}/{dead.GetProperty("id").GetGuid()}/retry";
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync(retry, null, Token)).StatusCode);
+        var payload = JsonSerializer.Deserialize<Dictionary<string, object>>(dead.GetProperty("payload").GetString()!)!;
+        payload["Amount"] = 10;
+        Assert.Equal(HttpStatusCode.NoContent, (await staff.PostAsJsonAsync(retry, new { payload }, Token)).StatusCode);
         Assert.Equal(1, (await Queue("billing", "outbox")).GetProperty("waiting").GetInt32());
-        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync(retry, null, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await staff.PostAsync(retry, null, Token)).StatusCode);
+        await shop.Services.RunDueWork(Token);
+        Assert.Equal("Completed", await shop.Scalar<string>($"{Fulfilment}'{order}'"));
 
         async Task<JsonElement> Queue(string module, string name) => (await (await client.GetAsync("/demo/queues", Token)).Json())
             .EnumerateArray().Single(queue => queue.GetProperty("module").GetString() == module && queue.GetProperty("name").GetString() == name);

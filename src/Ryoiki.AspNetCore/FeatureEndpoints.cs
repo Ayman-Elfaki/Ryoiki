@@ -77,7 +77,7 @@ public static class FeatureEndpoints
             .Where(attribute => attribute.GetType().Assembly != typeof(FeatureAttribute).Assembly);
     }
 
-    private static Task Write<TResponse>(HttpContext http, Result<TResponse> result, ResponseCaching? caching) where TResponse : notnull
+    internal static Task Write<TResponse>(HttpContext http, Result<TResponse> result, ResponseCaching? caching = null) where TResponse : notnull
     {
         if (result.TryGetValue(out Error? error))
         {
