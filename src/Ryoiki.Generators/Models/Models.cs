@@ -151,10 +151,12 @@ internal sealed record JobKeyModel(string Property, string Type, bool IsUnique, 
 /// <param name="KeepTicks">How long it remembers the responses to requests with an idempotency key. 0 if there is none.</param>
 /// <param name="ETag">The property of the response that is its <c>ETag</c>, as it is written in C#.</param>
 /// <param name="CanCheck">Whether a request can ask only to be checked.</param>
+/// <param name="Body">What the body is if it is not JSON, as a <c>BodyKind</c>.</param>
+/// <param name="Stream">How to create the format in which the items of the response are sent one by one.</param>
 internal sealed record FeatureModel(
     string? Verb, string? Route, bool Reads, string Response, bool HasRespond, ValidateModel? Validate, bool IsPublic,
     bool AllowsAnyone, EquatableArray<PolicyModel> Policies, EquatableArray<WireModel> Wire, int Retries,
-    long KeepTicks = 0, string? ETag = null, bool CanCheck = false);
+    long KeepTicks = 0, string? ETag = null, bool CanCheck = false, string? Body = null, string? Stream = null);
 
 /// <param name="IsLate">Whether it asks something else than the message, so that only those who are allowed may learn the answer.</param>
 /// <param name="IsStream">Whether it returns an <c>IAsyncEnumerable</c>.</param>
@@ -180,6 +182,12 @@ internal enum WireKind
     NonEmpty,
     Object,
     Json,
+    File,
+    Files,
+    Change,
+    Bytes,
+    Text,
+    Stream,
 }
 
 /// <summary>Where a request has a property of the message.</summary>
@@ -188,15 +196,20 @@ internal enum WireSource
     /// <summary>In the route, the body or the query string.</summary>
     Any,
     IfMatch,
+    Header,
+    Cookie,
+    RawBody,
 }
 
 /// <summary>How to read one request property.</summary>
 /// <param name="Default">What it is when the request leaves it out, as C#; null when that is null or an error.</param>
+/// <param name="Key">The name of the header or cookie, if it comes from one.</param>
 /// <param name="AllowsAny">Whether <c>If-Match: *</c> can be expressed, which asks for any version of something that exists.</param>
 /// <param name="Problem">Why the serializer, which reads this as a whole, could not. The end of a sentence that starts with the name.</param>
 internal sealed record WireModel(
     string Name, string Type, bool Nullable, bool IsStruct, WireKind Kind, string Primitive, EquatableArray<WireModel> Children,
-    string? Default = null, string? Problem = null, WireSource Source = WireSource.Any, bool AllowsAny = false);
+    string? Default = null, string? Problem = null, WireSource Source = WireSource.Any, bool AllowsAny = false,
+    string? Key = null);
 
 internal sealed record ServiceModel(string Type, string Lifetime, EquatableArray<string> Interfaces);
 

@@ -32,10 +32,14 @@ partial class ShopModule
         services.AddScoped<global::Shop.AbsorbCart.Handler>();
         services.AddScoped<global::Shop.AddItem.Handler>();
         services.AddSingleton(new global::Ryoiki.EventSubscription("shop.closed", 1, "shop.Announce", static (provider, envelope, cancellationToken) => global::Shop.Announce.Deliver(provider, envelope, "shop.Announce", cancellationToken)) { EventType = typeof(global::Shop.Closed), Inbox = new global::Ryoiki.EntityFrameworkCore.ModuleInbox<global::Shop.ShopDb>(), OnError = [new(global::Ryoiki.Reaction.Pause, Exception: typeof(global::System.TimeoutException), Pause: global::System.TimeSpan.FromTicks(3000000000L)), new(global::Ryoiki.Reaction.Skip, Code: "face.odd")], GaveUp = global::Shop.Announce.OnGaveUp });
+        services.AddScoped<global::Shop.CartNews.Handler>();
         services.AddSingleton(new global::Ryoiki.JobDefinition("shop", "limits", null, global::System.TimeSpan.FromTicks(36000000000L), global::Shop.CheckLimits.Run) { OnError = [new(global::Ryoiki.Reaction.GiveUp, Exception: typeof(global::System.InvalidOperationException))], GaveUp = global::Shop.CheckLimits.OnGaveUp });
         services.AddScoped<global::Shop.CloseCart.Handler>();
         services.AddScoped<global::Shop.GetCart.Handler>();
+        services.AddScoped<global::Shop.LabelCart.Handler>();
         services.AddSingleton(new global::Ryoiki.JobDefinition("shop", "nudge", null, null, global::Shop.Nudge.Run) { ArgsType = typeof(global::Shop.Nudge.Args), Key = static args => global::Ryoiki.JobKey.Of(((global::Shop.Nudge.Args)args).Cart), Unique = true, ExpiresAfter = global::System.TimeSpan.FromTicks(864000000000L) });
+        services.AddScoped<global::Shop.PatchCart.Handler>();
+        services.AddScoped<global::Shop.ReceiveHook.Handler>();
         services.AddScoped<global::Shop.RefillCart.Handler>();
         services.AddScoped<global::Shop.StartCart.Handler>();
         services.AddSingleton(new global::Ryoiki.JobDefinition("shop", "tidy", null, null, global::Shop.Tidy.Run) { ArgsType = typeof(global::Shop.Tidy.Args), Key = static args => global::Ryoiki.JobKey.Of(((global::Shop.Tidy.Args)args).Cart), Timeout = global::System.TimeSpan.FromTicks(3000000000L), Batch = new(100, global::Shop.Tidy.RunBatch), GaveUp = global::Shop.Tidy.OnGaveUp });
@@ -60,8 +64,12 @@ partial class ShopModule
     {
         global::Shop.AbsorbCart.MapEndpoint(endpoints);
         global::Shop.AddItem.MapEndpoint(endpoints);
+        global::Shop.CartNews.MapEndpoint(endpoints);
         global::Shop.CloseCart.MapEndpoint(endpoints);
         global::Shop.GetCart.MapEndpoint(endpoints);
+        global::Shop.LabelCart.MapEndpoint(endpoints);
+        global::Shop.PatchCart.MapEndpoint(endpoints);
+        global::Shop.ReceiveHook.MapEndpoint(endpoints);
         global::Shop.RefillCart.MapEndpoint(endpoints);
         global::Shop.StartCart.MapEndpoint(endpoints);
         OnMapEndpoints(endpoints);

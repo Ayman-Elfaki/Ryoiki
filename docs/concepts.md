@@ -150,7 +150,7 @@ user, so here they see every branch. Make sure that a request never does: refuse
 | Soft delete | A state that nothing leads out of, such as `Discontinued`. Specifications about other states do not find it |
 | Numbers for documents | `builder.HasSequence<long>("invoice_numbers")`, and a `[Service]` that reads `nextval`. A decision that is not saved leaves a gap |
 | Something after the commit | A [behavior](extending.md): its `next()` includes the commit. Only features have them. If it must not get lost, raise an event |
-| Uploads, webhooks, headers | An endpoint of your own in `OnMapEndpoints`, which calls the feature's `Handler`. Protect it yourself, RYK012 does not see it |
+| A request or response that fits none of [these](#more-than-json) | An endpoint of your own in `OnMapEndpoints`, which calls the feature's `Handler`. Protect it yourself, RYK012 does not see it |
 | A lock around "find or create" | A `[Load]` that may be null, and a unique index. Of two callers at the same moment one gets a `Conflict` |
 | A lock around "at most ten" | A counter in an aggregate that each of these decisions changes. The second one gets a `Conflict` |
 
@@ -296,6 +296,91 @@ Of several decisions about the same aggregate in one list only the first is save
 it and would undo it, so they are skipped like a conflict. Jobs that such a handler queues belong to the handler, not to one
 of its decisions. They are saved after the whole list, whatever became of each decision.
 
+### More than JSON
+
+A message can take its properties from more than the route, the body and the query string:
+
+```csharp
+[Feature(Verb.Post, "/hooks/{source}"), Public]
+public static partial class ReceiveHook
+{
+    public sealed record Command(string Source, [Header("X-Signature")] string Signature, [RawBody] byte[] Body);
+}
+```
+
+| Write | To read |
+|---|---|
+| `[Header("X-Tenant")]` | A header, and nothing else. A list takes several values, separated by commas or in several headers |
+| `[Cookie("theme")]` | A cookie |
+| `IFormFile`, `IReadOnlyList<IFormFile>` | Uploaded files. Everything else then comes from the fields of the same form |
+| `[Form]` on the feature | A form without files |
+| `[RawBody]` on a `byte[]`, a `string` or a `Stream` | The body as it was sent. A `string` is decoded as the `Content-Type` says, or else as UTF-8 |
+| `Change<T>` | A property that the request may leave out, which is something else than null |
+
+- A header, a cookie or a field of a form that is empty counts as left out, because a browser also sends the fields that nobody has filled in.
+- Only the message itself can have these, not a record inside of it. `Change<T>` can be in both.
+- ASP.NET Core refuses a form that comes from another site. If the host calls `UseAntiforgery()`, the form also needs a token. Either way
+  the answer is a 400. An endpoint for programs, which send no cookies, can turn that off with
+  `[RequireAntiforgeryToken(required: false)]`.
+- `[RequestSizeLimit]` limits how much can be sent. Except for a `Stream`, the whole body is read before the policies are asked, and before
+  anyone knows who the caller is allowed to be. Files wait on the disk of the server if they are large.
+- A `Handle` that takes a `Stream` reads it while it arrives. The transaction is only opened for the commit, so a slow client does not hold one.
+  It can be read only once, so neither `[Idempotent]` nor `[RetryOnConflict]` goes with it.
+
+`Change<T>` makes a feature that understands [JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396):
+
+```csharp
+[Feature(Verb.Patch, "/profiles/{id}"), Require<SignedIn>]
+public static partial class EditProfile
+{
+    public sealed record Command(ProfileId Id, Change<ProfileName> Name, Change<Note?> Note);
+
+    static Decision<Profile.Active> Handle(Command command, [Load] Profile.Active profile) =>
+        profile.Edit(command.Name.Or(profile.Name), command.Note.Or(profile.Note));
+}
+```
+
+`{ "note": null }` removes the note and leaves the name alone. `{ "name": null }` is a 400, because a `Change<ProfileName>` does not allow null.
+
+### More than 200 and 204
+
+`Created<T>` and `Accepted<T>` answer with 201 and 202, and say in the `Location` header where to look. The body is only their value:
+
+```csharp
+static Created<Response> Respond(Order.Draft order) => new($"/orders/{order.Id}", new(order.Id));
+```
+
+The location is the route of a feature. If the host has put the module into a group such as `/api`, or behind a path base, that is added.
+Escape what goes into it with `Uri.EscapeDataString` unless it is an ID or a number. `Created` and `Accepted` without a type have no body.
+
+`Accepted` suits a feature that starts a [workflow](#workflows). Its location is a `Get` feature that reads the state of the workflow:
+
+```csharp
+static Accepted Respond(Order.Placed order) => new($"/orders/{order.Id}/fulfilment");
+```
+
+`[Streamed]` sends the items of an `IAsyncEnumerable<T>` as soon as they are there, one JSON value in each line. With
+`[Streamed(StreamFormat.ServerSentEvents)]` they are events for the `EventSource` of a browser. Without the attribute they are one JSON array.
+
+```csharp
+[Feature(Verb.Get, "/orders/export"), Require<Staff>, Streamed]
+public static partial class ExportOrders
+{
+    static IAsyncEnumerable<Item> Handle(OrdersDb.Reads reads) =>
+        reads.Orders.OrderBy(row => row.Id).Select(row => new Item(row.Id, row.State)).AsAsyncEnumerable();
+}
+```
+
+- Until the first item is there the feature can still answer with an error, also if the enumerable throws an `AccessDeniedException`. After that
+  a failure breaks off the response, and the client sees that it is incomplete.
+- When the client goes away the `CancellationToken` of `Handle` is cancelled.
+- An `SseItem<T>` also has a type, an ID and a time to wait before connecting again. A browser that connects again sends the last ID, which
+  `[Header("Last-Event-ID")]` reads.
+- An event stream that has nothing to say sends a comment every 15 seconds, so that no proxy closes it. If the first event takes longer than
+  that, the response starts without it, and can no longer be an error.
+- [Behaviors](extending.md), the trace and the duration of the feature end when `Handle` returns, which is before the first item is read.
+- To return the enumerable of a method as a `Result`, write `new Result<IAsyncEnumerable<T>>(items)`. C# has no conversion from an interface.
+
 ### Requests that come twice
 
 A client that gets no answer does not know whether its request was carried out. `[Idempotent]` lets it ask again:
@@ -309,7 +394,8 @@ response is saved in the commit of the decision, and whoever repeats the request
 about the user and the message are asked.
 
 - What fails does not use up the key, so the client can correct its request and keep it. A request without a key is a 400.
-- Another request with the same key is a 422. The URL, the body and `If-Match` tell whether it is another one.
+- Another request with the same key is a 422. The URL, the body and the headers and cookies that the message reads tell whether it is another
+  one. So do not read a header that is different every time, such as an ID of the request. In a form only the fields and files count.
 - A key belongs to one feature and one caller. That is why `[Public]` does not compile next to it. The caller is known by the name
   identifier, `sub` or `client_id` claim, and one without any of them gets a 403.
 - If the same request comes twice at the same moment, `Handle` may run twice. Only one of them commits, and both get its answer. So what

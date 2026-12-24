@@ -84,6 +84,17 @@ public sealed class HttpTests(Postgres postgres)
     }
 
     [Fact]
+    public async Task Who_opens_an_order_learns_where_it_is()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var client = shop.For(_customer);
+        var opened = await client.PostAsJsonAsync("/orders", new { }, Token);
+        Assert.Equal(HttpStatusCode.Created, opened.StatusCode);
+        var order = await (await client.GetAsync(opened.Headers.Location, Token)).Json();
+        Assert.Equal((await opened.Json()).GetProperty("id").GetGuid(), order.GetProperty("id").GetGuid());
+    }
+
+    [Fact]
     public async Task Each_kind_of_failure_has_its_status()
     {
         await using var shop = new ShopApp(await postgres.CreateDatabase());

@@ -266,6 +266,58 @@ public sealed class ETagAttribute : Attribute;
 public sealed class IfMatchAttribute : Attribute;
 
 /// <summary>
+/// Reads a property of a message from a header. A list takes several values, separated by commas or in headers of the same name. An
+/// empty header counts as none.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter)]
+public sealed class HeaderAttribute(string name) : Attribute
+{
+    public string Name { get; } = name;
+}
+
+/// <summary>Reads a property of a message from a cookie. An empty cookie counts as none.</summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter)]
+public sealed class CookieAttribute(string name) : Attribute
+{
+    public string Name { get; } = name;
+}
+
+/// <summary>
+/// Fills a <c>byte[]</c>, a <c>string</c> or a <c>Stream</c> with the body as it was sent, for example to check a signature. Everything else
+/// in the message comes from the route, the query string, headers or cookies then.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter)]
+public sealed class RawBodyAttribute : Attribute;
+
+/// <summary>
+/// Reads the message from the fields of an HTML form instead of JSON. An empty field counts as none. A message that holds an
+/// <c>IFormFile</c> comes from a form anyway. ASP.NET Core protects it from forms of other sites, unless the feature says
+/// <c>[RequireAntiforgeryToken(required: false)]</c>.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class FormAttribute : Attribute;
+
+/// <summary>How the items of a response are separated.</summary>
+public enum StreamFormat
+{
+    /// <summary>One JSON value in each line.</summary>
+    JsonLines,
+
+    /// <summary>What an <c>EventSource</c> in a browser reads. An <c>SseItem&lt;T&gt;</c> also has a type and an ID.</summary>
+    ServerSentEvents,
+}
+
+/// <summary>
+/// Sends each item of an <see cref="IAsyncEnumerable{T}"/> as soon as it is there, instead of an array when all are. Up to the first item
+/// a feature can still fail like any other. After that the client only sees that the response ends too early.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class StreamedAttribute(StreamFormat format = StreamFormat.JsonLines) : Attribute
+{
+    public StreamFormat Format { get; } = format;
+}
+
+/// <summary>
 /// Turns your own attribute into a pipeline step: every feature carrying it is wrapped by <paramref name="behavior"/>, an open generic
 /// implementing <see cref="IBehavior{TMessage,TResponse}"/>, and every event handler, job and workflow by one implementing
 /// <see cref="IWorkBehavior{TMessage}"/>. To allow it on all of them name one of each. On a module it goes for everything in it that

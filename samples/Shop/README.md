@@ -66,6 +66,7 @@ The database is new at every start.
 | `[Feature]` without a route, called from code | `ImportProduct` in [Products](Shop.Catalog/Features/Products.cs), called in [Database](Shop.Host/Database.cs) | The first products |
 | `Validate` | `EditProduct`, [`MergeOrders`](Shop.Orders/Features/Orders.cs) | The API: change nothing, or merge an order with itself |
 | `Respond` | `OpenOrder`, and with two states `ChangeOrder` in [Orders](Shop.Orders/Features/Orders.cs) | An order, Change order |
+| `Created<T>` | `OpenOrder` in [Orders](Shop.Orders/Features/Orders.cs) | The API: 201 and a `Location` |
 | `[Public]` | `BrowseProducts` in [Products](Shop.Catalog/Features/Products.cs) | Store, not signed in |
 | `[Require<SignedIn>]`, for a whole module | [`OrdersModule`](Shop.Orders/OrdersModule.cs) | Lab, "Strangers" |
 | An attribute of ASP.NET Core | `[EndpointSummary]` on `BrowseProducts` in [Products](Shop.Catalog/Features/Products.cs) | The OpenAPI document |

@@ -87,8 +87,7 @@ internal sealed class HttpBoards(WebApplication server, BoardApp database, Pause
         }
 
         using var response = await server.GetTestClient().SendAsync(request, TestContext.Current.CancellationToken);
-        var sent = response.Headers.Concat(response.Content.Headers).ToDictionary(header => header.Key, header => string.Join(", ", header.Value), StringComparer.OrdinalIgnoreCase);
-        return new((int)response.StatusCode, await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), sent);
+        return await Answer.Of(response);
     }
 
     public async ValueTask DisposeAsync()
@@ -105,6 +104,11 @@ internal sealed record Answer(int Status, string Body, IReadOnlyDictionary<strin
     public string? Code => Json.TryGetProperty("code", out var code) ? code.GetString() : null;
 
     public string? this[string header] => Headers.GetValueOrDefault(header);
+
+    public static async Task<Answer> Of(HttpResponseMessage response) => new(
+        (int)response.StatusCode,
+        await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken),
+        response.Headers.Concat(response.Content.Headers).ToDictionary(header => header.Key, header => string.Join(", ", header.Value), StringComparer.OrdinalIgnoreCase));
 
     /// <summary>What the answer says about one invalid input.</summary>
     public string? Problem(string path) => Json.TryGetProperty("errors", out var errors) && errors.TryGetProperty(path, out var found) ? found[0].GetString() : null;

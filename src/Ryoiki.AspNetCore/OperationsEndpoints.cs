@@ -94,7 +94,7 @@ public static class OperationsEndpoints
 
     private static async Task<Result<Page<DeadItem>>> List(HttpContext http, IDeadWork work)
     {
-        var reader = await RequestReader.Create(http, hasBody: false);
+        var reader = await RequestReader.Create(http, BodyKind.None);
         var filter = Filter(reader);
         var cursor = reader.Optional<Cursor>("cursor", WireReaders.Value<Cursor, string>);
         var size = reader.OptionalStruct<int>("size", WireReaders.Scalar);
@@ -106,7 +106,7 @@ public static class OperationsEndpoints
 
     private static async Task<Result<IReadOnlyList<DeadGroup>>> Groups(HttpContext http, IDeadWork work)
     {
-        var reader = await RequestReader.Create(http, hasBody: false);
+        var reader = await RequestReader.Create(http, BodyKind.None);
         var filter = Filter(reader);
         return reader.IsValid
             ? await work.Groups(filter, http.RequestAborted)

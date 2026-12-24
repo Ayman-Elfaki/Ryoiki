@@ -81,6 +81,12 @@ Among others, it reports:
 - an `[Idempotent]` without a route, on a read, next to `[Public]`, on a feature that returns a plain list of decisions or something that JSON cannot read again, on anything but a feature, or with an invalid `KeepFor`;
 - a `[ValidateOnly]` without a route, on a read, next to a message property of that name, or on anything but a feature;
 - an `[IfMatch]` that is not a `long` or `long?`, that no `[Load(Version = …)]` compares, that is there twice or also in the route, or that is not in the `Command` of a feature with a route;
+- a `[Header]`, `[Cookie]` or `[RawBody]` that is not in the message of a feature with a route, that is next to another one or also in the route, that has the name of another one or none that HTTP allows, or that holds something its place cannot;
+- a `[RawBody]` that is a `Stream` on a feature that is `[Idempotent]` or has a `[RetryOnConflict]`, because it can be read only once;
+- a `[Form]` or an `IFormFile` without a body to come from, next to a `[RawBody]`, or with a record or dictionary in the same message; an `IFormFile` anywhere but in the message itself;
+- a `Change<T>` in a route, a query string, a form or a header, or in a response;
+- a `[Streamed]` without a route, on a feature that commits, or that does not return an `IAsyncEnumerable<T>`, and an `SseItem<T>` that is not sent as an event;
+- a `Created` or `Accepted` from a read or a feature without a route;
 - an `[ETag]` that is there twice, that is not a whole number, a string, a `Guid`, an enum, an ID or a `[Value]` of one of these, or that is in a type of a feature which it does not answer with;
 - two handlers, jobs, events or endpoints with the same name;
 - two features with the same verb and route. Different placeholder names or letter case do not make a route different.

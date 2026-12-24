@@ -4,7 +4,7 @@
 monoliths on EF Core and ASP.NET Core. Where the two overlap, Ryoiki should do what Wolverine does and prove it with the same
 scenarios. This page compares it with Wolverine 7.4, page by page of its documentation.
 
-In the last column, a name in code is a test class of this repository. **Planned** means that Ryoiki does not have it yet.
+In the last column, a name in code is a test class of this repository.
 
 ## Handlers
 
@@ -52,7 +52,7 @@ In the last column, a name in code is a test class of this repository. **Planned
 | Failures while the store is away | `InboxOutageMessageStore` | Workers try again; a host still stops | `DurabilityTests` |
 | Chaos | `DurabilityChaosRig` | Connections are cut while two hosts work | `DurabilityTests` |
 | Duplicates of one message | `efcore_eager_idempotency_rides_the_handler_transaction` | The inbox | `MessagingTests`, `DurabilityTests` |
-| Duplicates of one intention | `DeduplicationStoreCompliance` | `[Job(Unique = true)]`, `[Job(UniqueFor = …)]` | `SchedulingTests`. For requests: **planned** |
+| Duplicates of one intention | `DeduplicationStoreCompliance` | `[Job(Unique = true)]`, `[Job(UniqueFor = …)]` | `SchedulingTests`. For requests see [HTTP](#http) |
 | Dead letters: list, replay, discard, groups | `DeadLetterAdminCompliance`, `DeadLetterFailureGroupCompliance` | `IDeadWork` and `MapRyoikiOperations`: list, group, retry, correct, discard. `KeepDead` | `DeadWorkTests`, `OperationsTests` |
 | `Fault<T>` when a message is given up | `DurableFaultPublishingCompliance` | `GaveUp` returns an event, saved together with the end of the work | `FailureTests`, `DurabilityTests` |
 | Leaders, nodes, agents | `LeadershipElectionCompliance`, `NodePersistenceCompliance` | None | Leases need no leader |
@@ -102,11 +102,11 @@ In the last column, a name in code is a test class of this repository. **Planned
 | Idempotency keys | `logical_deduplication_on_http_endpoints` | `[Idempotent]`. A repeated request gets the first answer, where Wolverine refuses it with a 409 or an empty success | `IdempotencyTests` |
 | Conditional requests | `conditional_requests_6273` | `[ETag]`, `[IfMatch]` with `[Load(Version = …)]`. A missing `If-Match` that is required is a 400, not a 428. A response after a write has no new `ETag` | `PreconditionTests`, `ThemeTests`, `CatalogTests` |
 | Only validating | `validate_only_requests_6283` | `[ValidateOnly]`, for each feature. There is no switch for all, because behaviors do not run | `PreconditionTests` |
-| Headers, cookies, forms, files, raw bodies | `header_binding`, `binding_gaps_6276`, `using_form_parameters` | None | **Planned** |
+| Headers, cookies, forms, files, raw bodies | `header_binding`, `strict_header_binding`, `binding_gaps_6276`, `using_form_parameters` | `[Header]`, `[Cookie]`, `[Form]`, `IFormFile`, `[RawBody]`. What cannot be read is always a 400, never left out | `RequestShapeTests` |
 | Claims as parameters | `binding_gaps_6276` | `ICurrentUser` | `EndpointTests` |
-| Streaming | `streaming_handler_support` | None | **Planned** |
-| Status codes, `Location`, long operations | `using_create_response…`, `operation_status_saga_storage_6284` | 200 or 204 | **Planned** |
-| Merge patch | `patch_requests_6277` | None | **Planned** |
+| Streaming | `streaming_handler_support`, `server_sent_events_keep_alive_6548` | `[Streamed]`, as JSON lines or server-sent events | `ResponseShapeTests` |
+| Status codes, `Location`, long operations | `using_create_response…`, `operation_status_saga_storage_6284` | `Created<T>`, `Accepted<T>`. The status of a long operation is a feature that reads its workflow, and `KeepEnded` deletes that | `ResponseShapeTests`, `WorkflowTests` |
+| Merge patch | `patch_requests_6277` | `Change<T>`, for each property. JSON Patch (RFC 6902) is not supported | `RequestShapeTests` |
 | Content negotiation, versions of an API | `ContentNegotiationTests` | None | JSON only. A version is a route of its own |
 | Policies over all endpoints | `using_policies_and_attributes…` | Attributes on the module, or on the route group of the host | `EndpointTests` |
 | Generated clients, NSwag | | The OpenAPI document | `DataTests` |

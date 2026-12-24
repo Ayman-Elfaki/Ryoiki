@@ -22,7 +22,7 @@ public static partial class OpenOrder
         return Order.Open(id, user.Id<CustomerId>(), command.ShipTo, now);
     }
 
-    static Response Respond(Order.Draft order) => new(order.Id);
+    static Created<Response> Respond(Order.Draft order) => new($"/orders/{order.Id}", new(order.Id));
 }
 
 /// <summary>

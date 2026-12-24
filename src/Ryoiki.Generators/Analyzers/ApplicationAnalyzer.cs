@@ -132,14 +132,18 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             }
         }
 
-        foreach (var match in type.TypeKind is TypeKind.Class or TypeKind.Struct && !(IsMessage(type) && type.Name != "Args") ? DomainParser.Marked(type, "IfMatchAttribute") : [])
+        foreach (var name in type.TypeKind is TypeKind.Class or TypeKind.Struct && !(IsMessage(type) && type.Name != "Args")
+            ? new[] { "IfMatchAttribute", "HeaderAttribute", "CookieAttribute", "RawBodyAttribute" } : [])
         {
-            Report(match, $"{type.Name}.{match.Name} has an [IfMatch], but only the Command of a feature is read from a request");
+            foreach (var match in DomainParser.Marked(type, name))
+            {
+                Report(match, $"{type.Name}.{match.Name} has a [{name.Replace("Attribute", "")}], but only the Command or Query of a feature is read from a request");
+            }
         }
 
-        foreach (var name in new[] { "IdempotentAttribute", "ValidateOnlyAttribute" }.Where(name => type.Has(name) && !type.Has("FeatureAttribute")))
+        foreach (var name in new[] { "IdempotentAttribute", "ValidateOnlyAttribute", "FormAttribute", "StreamedAttribute" }.Where(name => type.Has(name) && !type.Has("FeatureAttribute")))
         {
-            Report(type, $"{type.Name} is [{name.Replace("Attribute", "")}], but that is for features. Nothing else answers a request");
+            Report(type, $"{type.Name} has [{name.Replace("Attribute", "")}], but that is for features. Nothing else answers a request");
         }
 
         // These names identify work in the database, so two of the same would silently pass for one.

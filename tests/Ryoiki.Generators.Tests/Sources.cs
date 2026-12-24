@@ -135,6 +135,31 @@ internal static class Sources
             public ValueTask<bool> Allows(ICurrentUser user, RefillCart.Command message, Cart.Open cart, CancellationToken token) => new(true);
         }
 
+        [Feature(Verb.Post, "/carts/{id}/label"), Public] public static partial class LabelCart
+        {
+            public sealed partial record Command(
+                CartId Id, [Header("X-Tenant")] Name Tenant, [Cookie("tags")] int? Tag, IReadOnlyList<Amount> Amounts,
+                Microsoft.AspNetCore.Http.IFormFile File, IReadOnlyList<Microsoft.AspNetCore.Http.IFormFile>? More);
+            static Created<string> Handle(Command command) => new($"/carts/{command.Id}", command.File.FileName);
+        }
+
+        [Feature(Verb.Post, "/hooks"), Public] public static partial class ReceiveHook
+        {
+            public sealed partial record Command([Header("X-Codes")] IReadOnlyList<int>? Codes, [RawBody] byte[] Body);
+            static Result Handle(Command command) => Result.Ok;
+        }
+
+        [Feature(Verb.Patch, "/carts/{id}"), Public] public static partial class PatchCart
+        {
+            public sealed partial record Command(CartId Id, Change<Name> Name, Change<Name?> Other, Change<int?> Limit);
+            static Accepted Handle(Command command) => new($"/carts/{command.Id}");
+        }
+
+        [Feature(Verb.Get, "/carts/news"), Public, Streamed(StreamFormat.ServerSentEvents)] public static partial class CartNews
+        {
+            static IAsyncEnumerable<string> Handle(IClockFace clock) => null!;
+        }
+
         public interface IClockFace;
         [Service] internal sealed class ClockFace : IClockFace;
 

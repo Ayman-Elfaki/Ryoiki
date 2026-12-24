@@ -17,6 +17,9 @@ internal static class Symbols
     public static string FullName(this ITypeSymbol type) =>
         type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(Format);
 
+    /// <summary>The same with whether it may be null, as an argument of a generic type.</summary>
+    public static string AnnotatedName(this ITypeSymbol type) => type.ToDisplayString(Format);
+
     public static bool IsRyoiki(this ISymbol? symbol, string metadataName) =>
         symbol is not null && symbol.MetadataName == metadataName
         && symbol.ContainingNamespace is { Name: "Ryoiki", ContainingNamespace.IsGlobalNamespace: true };

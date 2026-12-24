@@ -37,6 +37,11 @@ internal static class JsonShape
         var isKnown = type.SpecialType == SpecialType.System_Object || IsBuiltIn(named) || IsSequence(named) || IsCollection(named);
         if (!isKnown)
         {
+            if (Request(type) is { } request)
+            {
+                return request;
+            }
+
             if (Formats.Any(name => Json(type, name) is not null))
             {
                 return null;
@@ -84,6 +89,12 @@ internal static class JsonShape
             .Select(part => Unwritten(part, visited)).FirstOrDefault(problem => problem is not null);
     }
 
+    /// <summary>What only means something in the message of a feature.</summary>
+    private static string? Request(ITypeSymbol type) =>
+        type.IsRyoiki("Change`1") ? "holds a Change, which only the Command of a feature or a record inside of it can have"
+        : WireParser.IsFile(type) ? "holds an IFormFile, which is part of a form. Make it, or an IReadOnlyList<IFormFile>, a property of the Command itself"
+        : null;
+
     private const string Dimensions = "holds an array of several dimensions, which JSON does not support. Use a list of lists";
 
     private static bool IsPlain(ITypeSymbol type) => type.TypeKind is TypeKind.Error or TypeKind.Enum or TypeKind.TypeParameter
@@ -110,6 +121,11 @@ internal static class JsonShape
         var isKnown = IsBuiltIn(named) || type.IsRyoiki("EntityList`1") || type.IsRyoiki("NonEmpty`1");
         if (!isKnown)
         {
+            if (Request(type) is { } request)
+            {
+                return request;
+            }
+
             if (Formats.Any(name => Json(type, name) is not null))
             {
                 return null;

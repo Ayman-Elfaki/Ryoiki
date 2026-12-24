@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,6 +21,12 @@ public sealed class EndpointOptions<TMessage, TResponse>
     where TMessage : notnull
     where TResponse : notnull
 {
+    /// <summary>What the body is, for a verb that has one.</summary>
+    public BodyKind Body { get; init; }
+
+    /// <summary>Sends the items of the response one by one.</summary>
+    public ResponseStream<TResponse>? Stream { get; init; }
+
     /// <summary>The part of the response that says whether it is still the same.</summary>
     public Func<TResponse, object?>? ETag { get; init; }
 
@@ -58,14 +65,14 @@ public static class FeatureEndpoints
         where TMessage : notnull
         where TResponse : notnull
     {
-        var hasBody = verb is "POST" or "PUT" or "PATCH";
-        object[] attributes = [.. declarations.SelectMany(Attributes)];
+        var body = verb is "POST" or "PUT" or "PATCH" ? options?.Body ?? BodyKind.Json : BodyKind.None;
+        object[] attributes = [.. declarations.SelectMany(Attributes).Select(Complete)];
         var caching = attributes.OfType<ResponseCacheAttribute>().LastOrDefault() is { } attribute
             ? new ResponseCaching(attribute, endpoints.ServiceProvider, $"{module}.{feature}")
             : null;
         var endpoint = endpoints.MapMethods(route, [verb], async http =>
         {
-            var reader = await RequestReader.Create(http, hasBody);
+            var reader = await RequestReader.Create(http, body);
             var isCheck = options?.Check is not null && reader.IsCheck();
             var key = options?.Once is not null && !isCheck ? reader.IdempotencyKey() : null;
             if (!read(reader, out var message))
@@ -80,8 +87,15 @@ public static class FeatureEndpoints
             {
                 var result = key is null
                     ? await handle(http.RequestServices, message, http.RequestAborted)
-                    : await options!.Once!(http.RequestServices, message, new(key, reader.Fingerprint()), http.RequestAborted);
-                await Write(http, result, caching, options?.ETag);
+                    : await options!.Once!(http.RequestServices, message, new(key, await reader.Fingerprint()), http.RequestAborted);
+                if (options?.Stream is { } stream && result.TryGetValue(out TResponse? items))
+                {
+                    await stream.Write(http, items, caching);
+                }
+                else
+                {
+                    await Write(http, result, caching, options?.ETag, route);
+                }
             }
         });
 
@@ -92,11 +106,16 @@ public static class FeatureEndpoints
             endpoint.AllowAnonymous();
         }
 
-        FeatureDescriptions.Describe(endpoint, hasBody, verb, options);
+        FeatureDescriptions.Describe(endpoint, body, verb, options);
 
         // The last one of a kind counts, so an attribute replaces what is said above, and that of a feature the one of its module.
         endpoint.WithMetadata(attributes);
     }
+
+    /// <summary>The framework cannot describe a <c>[Consumes]</c> without a type. Any will do, because its schema is replaced by that of the message.</summary>
+    private static object Complete(object attribute) => attribute is IAcceptsMetadata { RequestType: null } accepts
+        ? new AcceptsMetadata([.. accepts.ContentTypes], typeof(string), accepts.IsOptional)
+        : attribute;
 
     /// <summary>Some attributes of ASP.NET Core only go on methods.</summary>
     private static IEnumerable<object> Attributes(Type declaration)
@@ -108,7 +127,7 @@ public static class FeatureEndpoints
     }
 
     internal static Task Write<TResponse>(
-        HttpContext http, Result<TResponse> result, ResponseCaching? caching = null, Func<TResponse, object?>? etag = null) where TResponse : notnull
+        HttpContext http, Result<TResponse> result, ResponseCaching? caching = null, Func<TResponse, object?>? etag = null, string route = "") where TResponse : notnull
     {
         if (result.TryGetValue(out Error? error))
         {
@@ -127,13 +146,22 @@ public static class FeatureEndpoints
         caching?.Write(http);
         if (result.TryGetValue(out TResponse? response) && response is not Success)
         {
+            var answer = response as IAnswer;
+            http.Response.StatusCode = answer?.Status ?? StatusCodes.Status200OK;
+            if (answer?.Location is { } location)
+            {
+                http.Response.Headers.Location = Locations.Complete(http, route, location);
+            }
+
             if (etag?.Invoke(response) is { } version && EntityTags.Write(http, version))
             {
                 http.Response.StatusCode = StatusCodes.Status304NotModified;
                 return Task.CompletedTask;
             }
 
-            return http.Response.WriteAsJsonAsync(response, http.RequestAborted);
+            return answer is null ? http.Response.WriteAsJsonAsync(response, http.RequestAborted)
+                : answer.Body is { } body ? http.Response.WriteAsJsonAsync(body, typeof(TResponse).GetGenericArguments()[0], http.RequestAborted)
+                : Task.CompletedTask;
         }
 
         http.Response.StatusCode = StatusCodes.Status204NoContent;

@@ -121,6 +121,10 @@ Nothing has been published yet. Until 1.0, any version may break.
 - `[Idempotent]` answers a repeated request, with the same `Idempotency-Key`, like the first one.
 - `[ETag]` and `[IfMatch]` say in the headers of HTTP what a client has seen, with 304 and 412.
 - `[ValidateOnly]` lets a request ask whether it would be accepted.
+- `[Header]`, `[Cookie]`, `[Form]`, `IFormFile` and `[RawBody]` fill a message from more than JSON.
+- `Change<T>` tells what a request left out from what it set to null, for JSON Merge Patch.
+- `Created<T>` and `Accepted<T>` answer with 201 and 202 and a `Location`.
+- `[Streamed]` sends an `IAsyncEnumerable<T>` as JSON lines or server-sent events.
 - `[RetryOnConflict]` runs a feature again when someone else was faster.
 - `IDeadWork` lists, groups, retries, corrects and discards events and jobs that were given up, and
   `app.MapRyoikiOperations<TPolicy>("/ops")` does so over HTTP. `WorkerOptions.KeepDead` deletes them after a while.
@@ -148,6 +152,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 
 ### Fixed
 
+- A `[Consumes]` on a feature no longer breaks the OpenAPI document, which now has its content types.
 - With `EnableRetryOnFailure`, a feature could answer with a conflict although its decision was saved, if the connection broke
   at the end of the commit.
 - Hosts that deleted finished work at the same moment could wait for each other until the database stopped one of them, which logged

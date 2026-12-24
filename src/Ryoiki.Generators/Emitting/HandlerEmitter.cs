@@ -538,6 +538,8 @@ internal static class HandlerEmitter
             code.Line($"    [{(module.Type is null ? "" : $"typeof({module.Type}), ")}typeof({model.Type.FullName})], ReadRequest,");
             string?[] options =
             [
+                feature.Body is null ? null : $"Body = global::Ryoiki.AspNetCore.BodyKind.{feature.Body}",
+                feature.Stream is null ? null : $"Stream = global::Ryoiki.AspNetCore.ResponseStreams.{feature.Stream}()",
                 feature.ETag is null ? null : $"ETag = static response => response.{feature.ETag}",
                 feature.KeepTicks == 0 || module.Database is null ? null : $"Once = static (services, message, request, cancellationToken) => {Resolve("Handler")}.Handle(message, request, cancellationToken)",
                 !feature.CanCheck ? null : $"Check = static (services, message, cancellationToken) => {Resolve("Handler")}.Check(message, cancellationToken)",
@@ -571,10 +573,32 @@ internal static class HandlerEmitter
             return $"reader.IfMatch(isRequired: {(wire.Nullable ? "false" : "true")}, allowsAny: {(wire.AllowsAny ? "true" : "false")}){(wire.Nullable ? "" : ".GetValueOrDefault()")}";
         }
 
+        var name = (wire.Key ?? CamelCase(wire.Name)).Literal();
+        var isRequired = $"isRequired: {(wire.Nullable ? "false" : "true")}";
+        switch (wire.Kind)
+        {
+            case WireKind.Bytes:
+            case WireKind.Text:
+                return $"reader.{wire.Kind}({isRequired}){(wire.Nullable ? "" : "!")}";
+            case WireKind.Stream:
+                return "reader.Stream()";
+            case WireKind.File:
+            case WireKind.Files:
+                return $"reader.{wire.Kind}({name}, {isRequired}){(wire.Nullable ? "" : "!")}";
+            case WireKind.Change:
+                var changed = wire.Children[0];
+                return $"reader.{(!changed.Nullable ? "Change" : changed.IsStruct ? "ChangeOrNullStruct" : "ChangeOrNull")}<{changed.Type}>({name}, {Reader(changed, owner)})";
+        }
+
+        var from = wire.Source switch
+        {
+            WireSource.Header => $"reader.Headers(isList: {(wire.Kind is WireKind.List or WireKind.Collection or WireKind.NonEmpty ? "true" : "false")})",
+            WireSource.Cookie => "reader.Cookies()",
+            _ => "reader",
+        };
         var method = !wire.Nullable ? "Required" : wire.IsStruct ? "OptionalStruct" : "Optional";
-        var name = CamelCase(wire.Name).Literal();
-        var read = $"reader.{method}<{wire.Type}>({name}, {Reader(wire, owner)})";
-        return wire.Default is null ? read : $"reader.Has({name}) ? {read} : {wire.Default}";
+        var read = $"{from}.{method}<{wire.Type}>({name}, {Reader(wire, owner)})";
+        return wire.Default is null ? read : $"{from}.Has({name}) ? {read} : {wire.Default}";
     }
 
     /// <param name="owner">The type whose property is read, or whose property holds the list that this is an item of.</param>

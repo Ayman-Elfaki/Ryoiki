@@ -93,6 +93,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         }
 
         var wire = new List<WireModel>();
+        string? body = null;
         if (_message is INamedTypeSymbol message)
         {
             if (message.PrimaryParameters().IsEmpty && message.PublicProperties().Any())
@@ -110,17 +111,28 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 return null;
             }
 
-            wire.AddRange(message.PrimaryParameters().Select(parameter => WireParser.Property(parameter)).Select(property => property.Name == ifMatch
+            wire.AddRange(message.PrimaryParameters().Select(WireParser.Input).Select(property => property.Name == ifMatch
                 ? property with { Source = WireSource.IfMatch, Default = null, AllowsAny = property.Nullable && !_arguments.Any(argument => argument.Load is { IsPrecondition: true, IsOptional: true }) }
                 : property));
+            if (!Sources(message, route, verb, wire, keep > TimeSpan.Zero, retries > 0, out body))
+            {
+                return null;
+            }
+
             if (route is not null && (wire.Select(Unreadable).FirstOrDefault(found => found is not null) ?? Twins(wire)) is { } unreadable)
             {
                 return Fail(message, $"cannot be read from a request: {unreadable}");
             }
 
-            if (verb is "GET" or "DELETE" && wire.FirstOrDefault(IsNested) is { } nested)
+            if (route is not null && wire.FirstOrDefault(property => IsNested(property) && (verb is "GET" or "DELETE" || body is not null
+                || property.Source is WireSource.Header or WireSource.Cookie || (property.Kind == WireKind.Change && IsInRoute(route, property.Name)))) is { } nested)
             {
-                return Fail(message, $"cannot read {nested.Name} from a route or query string");
+                return Fail(message, $"cannot read {nested.Name} from {nested.Source switch
+                {
+                    WireSource.Header => "a header",
+                    WireSource.Cookie => "a cookie",
+                    _ => body == "Form" ? "a form, which only has texts and files" : "a route or query string",
+                }}");
             }
 
             if (verb is "POST" or "PUT" or "PATCH" && wire.Select(Unwritable).FirstOrDefault(found => found is not null) is { } unwritable)
@@ -173,6 +185,16 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(type, unanswerable);
         }
 
+        if (Misplaced(response, route, reads, kind) is { } misplaced)
+        {
+            return Fail(type, misplaced);
+        }
+
+        if (!Streamed(response, route, reads, out var stream))
+        {
+            return null;
+        }
+
         if (keep > TimeSpan.Zero && response is not null && JsonShape.Problem(response) is { } unrepeated)
         {
             return Fail(type, $"is [Idempotent], so its response is saved and read again, but it {unrepeated}");
@@ -206,7 +228,9 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 retries,
                 keep.Ticks,
                 etag,
-                canCheck),
+                canCheck,
+                body,
+                stream),
         };
     }
 
@@ -227,8 +251,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             : reads ? $"is a {kind}, which nobody can overwrite anything with. So [IfMatch] on {match} has no use"
             : marked[0].Type.Unwrap().Type.SpecialType != SpecialType.System_Int64 ? $"has an [IfMatch] on {match}, which must be a long or long? that holds a version"
             : !_arguments.Any(argument => argument.Load?.IsPrecondition == true) ? $"has an [IfMatch] on {match}, but nothing compares it. Name it in [Load(Version = nameof({match}))]"
-            : Placeholder.Matches(route).Cast<Match>().Any(placeholder => string.Equals(placeholder.Groups[2].Value, match, StringComparison.OrdinalIgnoreCase))
-                ? $"has {match} in its route, but also an [IfMatch] on it"
+            : IsInRoute(route, match) ? $"has {match} in its route, but also an [IfMatch] on it"
             : null) is not { } problem)
         {
             return true;
@@ -238,10 +261,97 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         return false;
     }
 
+    private static bool IsInRoute(string route, string name) =>
+        Placeholder.Matches(route).Cast<Match>().Any(placeholder => string.Equals(placeholder.Groups[2].Value, name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Checks what a message takes from elsewhere than the route, JSON and the query string. False if a request cannot have it.</summary>
+    private bool Sources(INamedTypeSymbol message, string? route, string? verb, List<WireModel> wire, bool isIdempotent, bool startsOver, out string? body)
+    {
+        body = null;
+        string[] all = ["HeaderAttribute", "CookieAttribute", "RawBodyAttribute", "IfMatchAttribute"];
+        var problems = wire.SelectMany(property =>
+        {
+            var marks = all.Where(name => DomainParser.Marked(message, name).Any(marked => marked.Name == property.Name)).Select(name => $"[{name.Replace("Attribute", "")}]").ToList();
+            var isFile = property.Kind is WireKind.File or WireKind.Files;
+            return new[]
+            {
+                marks.Count > 1 ? $"reads {property.Name} from {string.Join(" and ", marks)}. Keep one" : null,
+                marks.Count == 1 && route is null ? $"has {marks[0]} on {property.Name}, but no route, so there is no request to read" : null,
+                (marks.Count == 1 || isFile) && route is not null && IsInRoute(route, property.Name) ? $"has {property.Name} in its route, but {(isFile ? "that is a file" : $"also {marks[0]} on it")}" : null,
+                property.Source is WireSource.Header or WireSource.Cookie && !IsToken(property.Key) ? $"reads {property.Name} from '{property.Key}', which cannot be the name of a header or cookie" : null,
+                property is { Source: WireSource.Cookie, Kind: WireKind.List or WireKind.Collection or WireKind.NonEmpty } ? $"reads {property.Name} from a cookie, which has only one value" : null,
+                property.Source == WireSource.RawBody && property.Kind is not (WireKind.Bytes or WireKind.Text or WireKind.Stream)
+                    ? $"has a [RawBody] on {property.Name}, which must be a byte[], a string or a Stream" : null,
+                property is { Kind: WireKind.Stream, Nullable: true } ? $"has a {property.Name} that may be null, but a request always has a Stream, which may be empty" : null,
+                property.Kind == WireKind.Stream && isIdempotent ? $"is [Idempotent], so it has to know the whole request before it runs. Make {property.Name} a byte[]" : null,
+                property.Kind == WireKind.Stream && startsOver ? $"has a [RetryOnConflict], but {property.Name} can be read only once, so it would be empty when it starts over. Make it a byte[]" : null,
+                (property.Source == WireSource.RawBody || (isFile && route is not null)) && verb is "GET" or "DELETE" ? $"needs a body for {property.Name}, which a {verb} request does not have" : null,
+            };
+        }).Where(problem => problem is not null).ToList();
+        var raw = wire.Where(property => property.Source == WireSource.RawBody).ToList();
+        var isForm = type.Has("FormAttribute");
+        var hasFiles = wire.Any(property => property.Kind is WireKind.File or WireKind.Files);
+        var same = wire.Where(property => property.Key is not null).GroupBy(property => (property.Source, property.Key!.ToLowerInvariant())).FirstOrDefault(group => group.Count() > 1);
+        var problem = problems.FirstOrDefault()
+            ?? (raw.Count > 1 ? $"has {raw.Count} [RawBody] properties, but a request has only one body"
+                : raw.Count > 0 && (isForm || hasFiles) ? "reads its body as a form and also as it is. Keep one"
+                : same is not null ? $"reads both {string.Join(" and ", same.Select(property => property.Name))} from '{same.First().Key}'"
+                : null);
+        if (problem is not null)
+        {
+            Fail(message, problem);
+            return false;
+        }
+
+        body = raw is [var only] ? only.Kind == WireKind.Stream ? "Stream" : "Raw"
+            : (isForm || hasFiles) && route is not null ? "Form"
+            : null;
+        return true;
+    }
+
+    /// <summary>What a name in the headers of HTTP is made of.</summary>
+    private static bool IsToken(string? name) => name is { Length: > 0 } && name.All(character =>
+        character is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' || "!#$%&'*+-.^_`|~".IndexOf(character) >= 0);
+
+    /// <summary>Why a response that decides about the status is of no use here.</summary>
+    private static string? Misplaced(ITypeSymbol? response, string? route, bool reads, string kind) =>
+        !(response.IsRyoiki("Created") || response.IsRyoiki("Created`1") || response.IsRyoiki("Accepted") || response.IsRyoiki("Accepted`1")) ? null
+        : route is null ? $"returns {response!.Name}, which is an answer to a request, but it has no route"
+        : reads ? $"is a {kind}, which neither creates nor begins anything. So it cannot answer with {response!.Name}"
+        : null;
+
+    /// <summary>Finds the format of a response whose items are sent one by one. False if they cannot be.</summary>
+    private bool Streamed(ITypeSymbol? response, string? route, bool reads, out string? stream)
+    {
+        stream = null;
+        if (type.Attribute("StreamedAttribute") is not { } attribute)
+        {
+            return true;
+        }
+
+        var isEvents = attribute.ConstructorArguments is [{ Value: 1 }];
+        var item = response is INamedTypeSymbol { Name: "IAsyncEnumerable", TypeArguments: [var found] } && response.ContainingNamespace.ToDisplayString() == "System.Collections.Generic" ? found : null;
+        var data = item is INamedTypeSymbol { Name: "SseItem", TypeArguments: [var inner] } && item.ContainingNamespace.ToDisplayString() == "System.Net.ServerSentEvents" ? inner : null;
+        if ((route is null ? "is [Streamed], but has no route. Code that calls its Handler gets the items one by one anyway"
+            : !reads ? "is [Streamed], but commits before the first item is read. Stream it from a feature that only reads"
+            : item is null ? "is [Streamed], so it must return an IAsyncEnumerable of items, or a Result of it"
+            : data is not null && !isEvents ? "returns events, which only [Streamed(StreamFormat.ServerSentEvents)] can send"
+            : null) is { } problem)
+        {
+            Fail(type, problem);
+            return false;
+        }
+
+        stream = $"{(data is not null ? "TypedEvents" : isEvents ? "Events" : "Lines")}<{(data ?? item!).AnnotatedName()}>";
+        return true;
+    }
+
     /// <summary>Finds the property of the response that is its <c>ETag</c>. False if it cannot be one.</summary>
     private bool ETag(ITypeSymbol? response, string? route, out string? name)
     {
         name = null;
+        var isInside = response.IsRyoiki("Created`1") || response.IsRyoiki("Accepted`1");
+        response = isInside ? ((INamedTypeSymbol)response!).TypeArguments[0] : response;
         foreach (var other in type.GetTypeMembers().Where(other => !SymbolEqualityComparer.Default.Equals(other, response) || route is null))
         {
             if (DomainParser.Marked(other, "ETagAttribute").FirstOrDefault() is { } unused)
@@ -257,7 +367,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return true;
         }
 
-        name = marked[0].Name.Escaped();
+        name = (isInside ? "Value." : "") + marked[0].Name.Escaped();
         if ((marked.Count > 1 ? $"has {marked.Count} [ETag] properties in its response, but a response has only one"
             : !DomainParser.IsKey(marked[0].Type.Unwrap().Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated))
                 ? $"cannot use {marked[0].Name} as its [ETag]. It must be a whole number such as a version, a string, a Guid, an enum, an ID or a [Value] of one of these"
@@ -993,7 +1103,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
     }
 
     private static bool IsNested(WireModel wire) =>
-        wire.Kind is WireKind.Object or WireKind.Json
+        wire.Kind is WireKind.Object or WireKind.Json or WireKind.Change
         || (wire.Kind is WireKind.List or WireKind.Collection or WireKind.NonEmpty && wire.Children.Any(IsNested));
 
     /// <summary>The first property that the serializer could not create, or that has the name of another one. JSON ignores the case.</summary>
@@ -1039,6 +1149,40 @@ internal static class WireParser
     public static IPropertySymbol? Ignored(INamedTypeSymbol message) =>
         message.SetApart().FirstOrDefault(property => property.SetMethod!.DeclaredAccessibility == Accessibility.Public);
 
+    /// <summary>A property of the message itself, which can come from anywhere in the request.</summary>
+    public static WireModel Input(IParameterSymbol parameter)
+    {
+        var model = Property(parameter);
+        if (Marked(parameter, "HeaderAttribute") is { } header)
+        {
+            return model with { Source = WireSource.Header, Key = header.ConstructorArguments.FirstOrDefault().Value as string };
+        }
+
+        if (Marked(parameter, "CookieAttribute") is { } cookie)
+        {
+            return model with { Source = WireSource.Cookie, Key = cookie.ConstructorArguments.FirstOrDefault().Value as string };
+        }
+
+        var type = parameter.Type.Unwrap().Type;
+        if (Marked(parameter, "RawBodyAttribute") is not null)
+        {
+            var kind = type is IArrayTypeSymbol { Rank: 1, ElementType.SpecialType: SpecialType.System_Byte } ? WireKind.Bytes
+                : type.SpecialType == SpecialType.System_String ? WireKind.Text
+                : type.Name == "Stream" && type.ContainingNamespace.ToDisplayString() == "System.IO" ? WireKind.Stream
+                : WireKind.Json;
+            return model with { Source = WireSource.RawBody, Kind = kind, Problem = null, Default = null, Children = default };
+        }
+
+        return IsFile(type) ? model with { Kind = WireKind.File, Problem = null }
+            : type is INamedTypeSymbol { Name: "IReadOnlyList", TypeArguments: [var item] } && IsFile(item) ? model with { Kind = WireKind.Files, Problem = null }
+            : model;
+    }
+
+    public static bool IsFile(ITypeSymbol type) => type.Name == "IFormFile" && type.ContainingNamespace.ToDisplayString() == "Microsoft.AspNetCore.Http";
+
+    private static AttributeData? Marked(IParameterSymbol parameter, string name) => parameter.Attribute(name)
+        ?? parameter.ContainingType.GetMembers(parameter.Name).OfType<IPropertySymbol>().FirstOrDefault()?.Attribute(name);
+
     public static WireModel Property(IParameterSymbol parameter, int depth = 0) =>
         Property(parameter.Name, parameter.Type, depth) with { Default = Default(parameter) };
 
@@ -1053,7 +1197,7 @@ internal static class WireParser
         var (type, nullable) = parameter.Type.Unwrap();
         if (parameter.ExplicitDefaultValue is not { } value)
         {
-            return nullable || !type.IsValueType || type.Has("IdAttribute") ? null : $"default({type.FullName()})";
+            return nullable || !type.IsValueType || type.Has("IdAttribute") || type.IsRyoiki("Change`1") ? null : $"default({type.FullName()})";
         }
 
         var literal = value switch
@@ -1093,6 +1237,11 @@ internal static class WireParser
         if (type.TypeKind == TypeKind.Enum || DomainParser.IsPrimitive(type))
         {
             return model with { Kind = WireKind.Scalar };
+        }
+
+        if (type is INamedTypeSymbol { TypeArguments: [var changed] } && type.IsRyoiki("Change`1"))
+        {
+            return model with { Kind = WireKind.Change, Children = new[] { Property(name, changed, depth + 1) }.ToEquatable() };
         }
 
         if (depth >= MaxDepth)
