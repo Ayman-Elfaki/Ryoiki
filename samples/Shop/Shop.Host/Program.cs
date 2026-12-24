@@ -5,6 +5,7 @@ using OpenTelemetry.Trace;
 using Ryoiki;
 using Ryoiki.AspNetCore;
 using Ryoiki.EntityFrameworkCore;
+using Shop.Catalog.Features;
 using Shop.Host;
 using Shop.Host.Demo;
 using Shop.ServiceDefaults;
@@ -29,8 +30,11 @@ builder.Services.AddRyoiki(ryoiki => ryoiki
         workers.KeepDone = TimeSpan.FromDays(7);
         workers.MaxAttempts = builder.Configuration.GetValue("Workers:MaxAttempts", workers.MaxAttempts);
 
-        // Still one at a time: of two new prices for a product, the later one has to win.
-        workers.Queue("bulk", bulk => bulk.LeaseDuration = TimeSpan.FromMinutes(5));
+        // Those of one order stay in their order, because its events have a Key.
+        workers.Events(events => events.Parallelism = 4);
+
+        // What the mail server accepts, however many hosts there are.
+        workers.Queue("mail", mail => mail.Limit = new(100, TimeSpan.FromMinutes(1)));
     }));
 
 // Whatever is registered after AddRyoiki replaces its default.
@@ -55,6 +59,7 @@ app.UseAuthentication();
 app.MapOpenApi();
 app.MapServiceDefaults();
 app.MapRyoiki();
+app.MapRyoikiOperations<Staff>("/ops");
 if (app.Environment.IsDevelopment())
 {
     app.MapDemo();

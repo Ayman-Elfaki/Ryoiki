@@ -40,8 +40,10 @@ public static partial class ReserveOrderedProducts
 /// <summary>
 /// Fails while there is not enough, and is retried. By then <see cref="ReorderStock"/> may have run. The order may also be
 /// gone, and <see cref="ReleaseOrder"/> with it, so nobody would ever give the units back. That is why it asks first.
+/// A product that is no longer sold does not come back, so there is no point in trying that again.
 /// </summary>
 [Job("reserve-stock")]
+[OnError("product.discontinued", Reaction.GiveUp)]
 public static partial class ReserveStock
 {
     public sealed record Args(ProductId Product, OrderId Order, int Units);
@@ -54,6 +56,8 @@ public static partial class ReserveStock
             Product.SoldOut => CatalogErrors.OutOfStock,
             Product.Discontinued => CatalogErrors.Discontinued,
         };
+
+    static ReservationFailed GaveUp(Args args, Failure failure) => new(args.Order, args.Product, failure.Message);
 }
 
 [On]

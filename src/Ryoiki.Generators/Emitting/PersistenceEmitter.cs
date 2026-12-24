@@ -34,6 +34,7 @@ internal static class PersistenceEmitter
         var tables = new List<(string Name, EntityModel Entity, string ParentId)>();
         CollectTables(name, model.IdType, Columns(model), tables);
         return tables.Select(table => (Table: table.Name, Row: table.Name)).Prepend((Table: Plural(name), Row: name))
+            .Concat(model.HasHistory ? [(Table: History(model), Row: History(model))] : [])
             .SelectMany(both => new[] { $"table {SnakeCase(both.Table)}", $"class {model.Type.Namespace}.{both.Row}Row".Replace(" .", " ") });
     }
 
@@ -52,7 +53,7 @@ internal static class PersistenceEmitter
         }
 
         code.Line($"/// <summary>How a <see cref=\"{model.Type.FullName}\"/> is stored. Read it in queries; only generated code writes it.</summary>");
-        using (code.Block($"internal sealed class {name}Row : {Ef}.{(model.IsWorkflow ? "IWorkflowRow" : model.IsStamped ? "IStampedRow" : "IAggregateRow")}"))
+        using (code.Block($"internal sealed class {name}Row : {Ef}.{(model.Retention is not null ? "IEndingWorkflowRow" : model.IsWorkflow ? "IWorkflowRow" : model.IsStamped ? "IStampedRow" : "IAggregateRow")}"))
         {
             code.Line($"public {model.IdType} Id {{ get; set; }}").Line();
             code.Line("public string State { get; set; } = \"\";").Line();
@@ -60,6 +61,11 @@ internal static class PersistenceEmitter
             if (model.IsWorkflow)
             {
                 code.Line().Line("public long StateVersion { get; set; }");
+            }
+
+            if (model.Retention is not null)
+            {
+                code.Line().Line("public global::System.DateTimeOffset? EndedAt { get; set; }");
             }
 
             if (model.IsStamped)
@@ -80,6 +86,23 @@ internal static class PersistenceEmitter
                 code.Line($"public {parentId} ParentId {{ get; set; }}").Line();
                 code.Line("public int Position { get; set; }");
                 Properties(code, table, Children(entity));
+            }
+        }
+
+        if (model.HasHistory)
+        {
+            code.Line().Line($"/// <summary>One step of a <see cref=\"{model.Type.FullName}\"/>.</summary>");
+            using (code.Block($"internal sealed class {History(model)}Row : {Ef}.IRow"))
+            {
+                code.Line($"public {model.IdType} WorkflowId {{ get; set; }}").Line();
+                code.Line("/// <summary>The version of the workflow after the step. A later step has a greater one.</summary>");
+                code.Line("public long Version { get; set; }").Line();
+                code.Line("/// <summary>Null for the step that started it.</summary>");
+                code.Line("public string? FromState { get; set; }").Line();
+                code.Line("public string ToState { get; set; } = \"\";").Line();
+                code.Line("/// <summary>The name of the event, or of the job for a timeout. Null if neither of them led to the step.</summary>");
+                code.Line("public string? Trigger { get; set; }").Line();
+                code.Line("public global::System.DateTimeOffset At { get; set; }");
             }
         }
 
@@ -115,14 +138,31 @@ internal static class PersistenceEmitter
                 }
             }
 
+            var ending = ordered.Where(aggregate => aggregate.Retention is not null).ToList();
+            if (ending.Count > 0)
+            {
+                code.Line().Line($"protected override global::System.Collections.Generic.IReadOnlyList<{Ef}.Retention> Retentions =>").Line("[");
+                foreach (var workflow in ending)
+                {
+                    code.Line($"    {Ef}.Retention.Of<{RowName(workflow)}>({workflow.Type.Name.Literal()}, global::System.TimeSpan.FromTicks({workflow.Retention!.KeepTicks}L), {string.Join(", ", workflow.Retention.Ended.Select(state => state.Literal()))}),");
+                }
+
+                code.Line("];");
+            }
+
             code.Line().Line("/// <summary>The module's stored data, for queries. Nothing read here is tracked or can be saved.</summary>");
             using (code.Block($"public sealed class Reads({database.Name} database)"))
             {
                 code.Line($"private readonly {database.Name} _database = database;");
                 foreach (var aggregate in ordered)
                 {
-                    var row = MapperName(aggregate).Replace("RowMapper", "Row");
+                    var row = RowName(aggregate);
                     code.Line().Line($"internal global::System.Linq.IQueryable<{row}> {Plural(aggregate.Type.Name)} => _database.Set<{row}>().AsNoTracking();");
+                    if (aggregate.HasHistory)
+                    {
+                        var step = row.Substring(0, row.Length - "Row".Length) + "HistoryRow";
+                        code.Line().Line($"internal global::System.Linq.IQueryable<{step}> {History(aggregate)} => _database.Set<{step}>().AsNoTracking();");
+                    }
                 }
             }
         }
@@ -132,6 +172,10 @@ internal static class PersistenceEmitter
 
     public static string MapperName(AggregateModel model) =>
         model.Type.Namespace.Length > 0 ? $"global::{model.Type.Namespace}.{model.Type.Name}RowMapper" : $"global::{model.Type.Name}RowMapper";
+
+    private static string RowName(AggregateModel model) => MapperName(model).Replace("RowMapper", "Row");
+
+    private static string History(AggregateModel model) => $"{model.Type.Name}History";
 
     public static string TimeoutJob(AggregateModel model, WorkflowHandler handler) =>
         $"{model.Type.Name}.{handler.State}.{handler.Method}";
@@ -267,10 +311,38 @@ internal static class PersistenceEmitter
             }
         }
 
+        if (model.Retention is { } retention)
+        {
+            code.Line().Line($"public static bool IsEnded(string state) => state is {string.Join(" or ", retention.Ended.Select(state => state.Literal()))};");
+        }
+
+        if (model.HasHistory)
+        {
+            code.Line().Line($"public static {Ef}.IRow? Step({row} row, string? from, string? trigger, global::System.DateTimeOffset at) =>");
+            code.Line($"    new {History(model)}Row {{ WorkflowId = row.Id, Version = row.Version, FromState = from, ToState = row.State, Trigger = trigger, At = at }};");
+        }
+
         code.Line();
         using (code.Block("public static void Configure(global::Microsoft.EntityFrameworkCore.ModelBuilder builder)"))
         {
             Table(code, name, Plural(name), id, columns, isRoot: true, id);
+            if (model.Retention is not null)
+            {
+                code.Line($"builder.Entity<{row}>().HasIndex(row => new {{ row.State, row.EndedAt }});");
+            }
+
+            if (model.HasHistory)
+            {
+                using (code.Block($"builder.Entity<{History(model)}Row>(row =>", "});"))
+                {
+                    code.Line($"row.ToTable({SnakeCase(History(model)).Literal()});");
+                    code.Line("row.HasKey(r => new { r.WorkflowId, r.Version });");
+                    code.Line($"row.Property(r => r.WorkflowId).HasConversion<{Ef}.IdConverter<{id}>>().ValueGeneratedNever();");
+                    code.Line("row.Property(r => r.Version).ValueGeneratedNever();");
+                    code.Line($"row.HasOne<{row}>().WithMany().HasForeignKey(r => r.WorkflowId).OnDelete(global::Microsoft.EntityFrameworkCore.DeleteBehavior.Cascade);");
+                }
+            }
+
             foreach (var (table, entity, parentId) in tables)
             {
                 Table(code, table, table, entity.IdType, Children(entity), isRoot: false, parentId);

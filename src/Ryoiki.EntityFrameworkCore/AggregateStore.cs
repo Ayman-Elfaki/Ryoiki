@@ -20,6 +20,9 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
     /// <summary>The version that each loaded instance shows. The row itself moves on when something else commits it.</summary>
     private readonly Dictionary<TAggregate, long> _versions = new(ReferenceEqualityComparer.Instance);
 
+    /// <inheritdoc cref="IWorkflowStore{TWorkflow,TId}.Trigger"/>
+    public string? Trigger { get; set; }
+
     private IQueryable<TRow> Rows => TMapper.Include(db.Set<TRow>()).AsTracking();
 
     public async Task<TAggregate?> Find(TId id, CancellationToken cancellationToken) =>
@@ -190,20 +193,32 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
     {
         var now = clock.GetUtcNow();
         var previous = row.State;
-        var deadlines = row is IWorkflowRow && row.Version > 0 ? Deadlines(TMapper.ToDomain(row)) : [];
+        var isNew = row.Version == 0;
+        var deadlines = row is IWorkflowRow && !isNew ? Deadlines(TMapper.ToDomain(row)) : [];
         TMapper.Apply(row, decision.State, db.Children);
         if (row is IStampedRow stamped)
         {
-            // A new row has no version yet.
-            stamped.CreatedAt = row.Version == 0 ? now : stamped.CreatedAt;
+            stamped.CreatedAt = isNew ? now : stamped.CreatedAt;
             stamped.UpdatedAt = now;
         }
 
-        row.Version++;
+        // A deleted workflow may start again with the same ID. Timeouts that the old one has left behind must not take it for theirs, so
+        // the versions of the new one are greater than all of the old.
+        row.Version = isNew && row is IEndingWorkflowRow ? (now - DateTimeOffset.UnixEpoch).Ticks / TimeSpan.TicksPerMicrosecond : row.Version + 1;
 
         if (row is IWorkflowRow workflow)
         {
             var isEntered = row.State != previous;
+            if (row is IEndingWorkflowRow ending)
+            {
+                ending.EndedAt = !TMapper.IsEnded(row.State) ? null : isEntered ? now : ending.EndedAt ?? now;
+            }
+
+            if (TMapper.Step(row, isNew ? null : previous, Trigger, now) is { } step)
+            {
+                db.Add(step);
+            }
+
             workflow.StateVersion = isEntered ? row.Version : workflow.StateVersion;
             foreach (var timeout in TMapper.Timeouts(decision.State).Where(timeout => isEntered && timeout.After is not null))
             {

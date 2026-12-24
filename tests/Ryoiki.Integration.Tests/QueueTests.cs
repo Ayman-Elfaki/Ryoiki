@@ -106,6 +106,7 @@ public sealed class QueueTests(Postgres postgres)
         await Hold(app, 1, 2);
         await app.Enqueue(jobs => jobs.Enqueue("unknown", null, DateTimeOffset.UtcNow));
         await app.Scalar<object>("UPDATE boards.jobs SET due_at = due_at - interval '1 hour'");
+        await app.Enqueue(jobs => jobs.Enqueue("unknown", null, DateTimeOffset.UtcNow.AddDays(1)));
         await app.Scalar<object>("UPDATE boards.jobs SET dead_at = now() WHERE id = (SELECT id FROM boards.jobs WHERE name = 'hold' LIMIT 1)");
 
         var report = await app.In(async services =>
@@ -119,7 +120,10 @@ public sealed class QueueTests(Postgres postgres)
             return all;
         });
         Assert.Equal(
-            [new("boards", "outbox", 0, 0), new("boards", "jobs", 0, 1), new("boards", "jobs.slow", 1, 1)], report);
+            [
+                new("boards", "outbox", 0, 0, 0, 0), new("boards", "jobs", 1, 1, 0, 1), new("boards", "jobs.batches", 0, 0, 0, 0),
+                new("boards", "jobs.keyed", 0, 0, 0, 0), new("boards", "jobs.slow", 1, 0, 1, 1),
+            ], report);
     }
 
     [Fact]

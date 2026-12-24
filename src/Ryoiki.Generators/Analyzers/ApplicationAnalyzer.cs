@@ -26,7 +26,7 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
     internal static readonly ImmutableHashSet<string> Used = [.. ModuleContent, "ModuleAttribute", "ServiceAttribute"];
 
     /// <summary>The tables of the queues, which ModuleDbContext configures.</summary>
-    private static readonly string[] ModuleTables = ["table outbox", "table jobs", "table inbox"];
+    private static readonly string[] ModuleTables = ["table outbox", "table jobs", "table inbox", "table work_keys", "table work_locks", "table work_limits", "table work_schedules"];
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
         [Rules.ModuleBoundary, Rules.ModuleShape, Rules.StorageNames, Rules.Handler, Rules.HandlerNames, Rules.Access];
@@ -93,7 +93,7 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             : type.Has("OnAttribute") ? parser.Event()
             : type.Attribute("JobAttribute") is { } job ? parser.Job(job)
             : null;
-        if (handler is { Outcome: Outcome.Decision or Outcome.Decisions } or { Kind: HandlerKind.Job }
+        if (handler is { Outcome: Outcome.Decision or Outcome.Decisions } or { Kind: HandlerKind.Job } or { GaveUp: not null } or { Feature: { Retries: > 0 } or { KeepTicks: > 0 } }
             || handler?.Arguments.Any(argument =>
                 argument.Load is not null || argument.Kind is ArgumentKind.JobScheduler or ArgumentKind.UnitOfWork) == true)
         {
@@ -105,13 +105,63 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             found.Nested.Add((type, called));
         }
 
-        if (parser.Wrapped is { } wrapped)
+        if (type.Has("WorkflowAttribute"))
         {
-            found.Features.Add(wrapped);
-            if (BehaviorFit.Of(type).Select(behavior => BehaviorFit.Problem(behavior, wrapped, context.Compilation)).FirstOrDefault(misfit => misfit is not null) is { } misfit)
+            HandlerParser.Behaviors(type, Report);
+        }
+
+        foreach (var wrapped in parser.Wrapped is { } handled ? [handled] : type.Has("WorkflowAttribute") ? WorkflowParser.Wrapped(type, context.Compilation) : [])
+        {
+            found.Wrapped.Add(wrapped);
+            if (BehaviorFit.Problems(type, wrapped, context.Compilation).FirstOrDefault() is { } misfit)
             {
                 Report(type, $"{type.Name} {misfit}");
+                break;
             }
+        }
+
+        foreach (var traced in type.TypeKind is TypeKind.Class or TypeKind.Struct ? DomainParser.TracedProperties(type) : [])
+        {
+            if (!type.Has("EventAttribute") && !IsMessage(type))
+            {
+                Report(traced, $"{type.Name}.{traced.Name} is [Traced], but only events and the Command, Query or Args of a handler are traced");
+            }
+            else if (!DomainParser.IsTraceable(traced.Type))
+            {
+                Report(traced, $"{type.Name}.{traced.Name} is [Traced], but a trace only holds short texts. It must be an ID, a [Value], an enum or a simple type such as a string or a number");
+            }
+        }
+
+        foreach (var secret in type.TypeKind is TypeKind.Class or TypeKind.Struct ? DomainParser.Marked(type, "SecretAttribute") : [])
+        {
+            var name = $"{type.Name}.{secret.Name}";
+            var key = type.Attribute("EventAttribute") ?? (type.Name == "Args" ? type.ContainingType?.Attribute("JobAttribute") : null);
+            if (!type.Has("EventAttribute") && !(IsMessage(type) && type.Name == "Args"))
+            {
+                Report(secret, $"{name} is a [Secret], but only events and the Args of a job are kept in the database, so only their own properties can be one");
+            }
+            else if (DomainParser.TracedProperties(type).Any(traced => SymbolEqualityComparer.Default.Equals(traced, secret)))
+            {
+                Report(secret, $"{name} is both a [Secret] and [Traced], but whoever sees the traces could read it");
+            }
+            else if (key?.Named<string>("Key") == secret.Name)
+            {
+                Report(secret, $"{name} is a [Secret], but also the Key, which stays in the database");
+            }
+        }
+
+        foreach (var name in type.TypeKind is TypeKind.Class or TypeKind.Struct && !(IsMessage(type) && type.Name != "Args")
+            ? new[] { "IfMatchAttribute", "HeaderAttribute", "CookieAttribute", "RawBodyAttribute" } : [])
+        {
+            foreach (var match in DomainParser.Marked(type, name))
+            {
+                Report(match, $"{type.Name}.{match.Name} has a [{name.Replace("Attribute", "")}], but only the Command or Query of a feature is read from a request");
+            }
+        }
+
+        foreach (var name in new[] { "IdempotentAttribute", "ValidateOnlyAttribute", "FormAttribute", "StreamedAttribute" }.Where(name => type.Has(name) && !type.Has("FeatureAttribute")))
+        {
+            Report(type, $"{type.Name} has [{name.Replace("Attribute", "")}], but that is for features. Nothing else answers a request");
         }
 
         // These names identify work in the database, so two of the same would silently pass for one.
@@ -133,6 +183,12 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         if (type.Attribute("EventAttribute") is { } @event)
         {
             found.Names.Add(($"event named {@event.ConstructorArguments[0].Value} in version {DomainParser.Version(@event)}", type));
+            if (@event.Named<string>("Key") is { } key && DomainParser.EventKey(type, @event) is null)
+            {
+                Report(type, type.PublicProperties().Any(property => property.Name == key)
+                    ? $"{type.Name} cannot use '{key}' as its Key. {DomainParser.KeyTypes}"
+                    : $"{type.Name} has the Key '{key}', but no such property. Use nameof(…)");
+            }
         }
 
         if (type.IsAggregate() && DomainParser.Aggregate(type) is { } aggregate)
@@ -143,8 +199,32 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             }
         }
 
+        if ((type.Has("OnErrorAttribute") || type.Has("OnErrorAttribute`1"))
+            && !(type.Has("OnAttribute") || type.Has("JobAttribute") || type.Has("WorkflowAttribute")))
+        {
+            Report(type, $"{type.Name} has an [OnError], but that is for event handlers, jobs and workflows. {(type.Has("FeatureAttribute") ? "A feature answers its caller, who decides what to do" : "Nothing would ever ask it here")}");
+        }
+
+        if ((type.Has("FeatureAttribute") || type.Has("WorkflowAttribute")) && type.GetMembers("GaveUp").OfType<IMethodSymbol>()
+            .FirstOrDefault(method => method.Parameters.Any(parameter => parameter.Type.IsRyoiki("Failure"))) is { } unheard)
+        {
+            Report(unheard, $"{type.Name} has a GaveUp, but only event handlers and jobs can give up. {(type.Has("FeatureAttribute") ? "The caller of a feature gets its error" : "A workflow hears of others that did with an [On] method for their event")}");
+        }
+
+        if (type.Attribute("OnAttribute")?.NamedArguments.FirstOrDefault(argument => argument.Key != "EveryHost") is { Key: not null } option)
+        {
+            Report(type, $"{type.Name} sets {option.Key} in its [On], but that is for the methods of a workflow. An event handler of its own runs once for each event, right away");
+        }
+
+        if (type.Has("RetryOnConflictAttribute") && !type.Has("FeatureAttribute"))
+        {
+            Report(type, $"{type.Name} has a [RetryOnConflict], but that is for features. {(type.Has("OnAttribute") || type.Has("JobAttribute") ? "In the background everything that fails is tried again" : "Nothing would ever ask it here")}");
+        }
+
         if (type.Has("WorkflowAttribute"))
         {
+            HandlerParser.FailureRules(type, Report);
+            WorkflowParser.Retention(type, Report);
             found.Stored.Add(type);
             if (type.IdType() is { } id)
             {
@@ -156,8 +236,11 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             Diagnostic.Create(Rules.Handler, symbol.Locations.FirstOrDefault(), message));
     }
 
+    private static bool IsMessage(INamedTypeSymbol type) => type.ContainingType is { } handler
+        && ((type.Name is "Command" or "Query" && handler.Has("FeatureAttribute")) || (type.Name == "Args" && handler.Has("JobAttribute")));
+
     /// <summary>A feature that commits and that this handler gets injected. Its <c>Handler</c> is generated, so only the analyzer sees it.</summary>
-    private static INamedTypeSymbol? CalledFeature(INamedTypeSymbol type) => type.GetMembers("Handle").OfType<IMethodSymbol>()
+    private static INamedTypeSymbol? CalledFeature(INamedTypeSymbol type) => type.GetMembers("Handle").Concat(type.GetMembers("Validate")).OfType<IMethodSymbol>()
         .SelectMany(method => method.Parameters)
         .Select(parameter => parameter.Type is { Name: "Handler" } ? parameter.Type.ContainingType : null)
         .FirstOrDefault(feature => feature?.Attribute("FeatureAttribute") is { } attribute && !HandlerParser.Reads(feature, attribute));
@@ -223,12 +306,12 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             Report(Rules.ModuleShape, stored, $"{stored.Name} needs a database for its aggregates or jobs, but {modules[0].Name} has no class deriving from ModuleDbContext");
         }
 
-        // Those of the module are around every feature.
-        foreach (var feature in modules.Count == 0 ? [] : found.Features)
+        // Those of the module are around everything in it that they are for.
+        foreach (var same in modules.Count == 0 ? [] : found.Wrapped.GroupBy(wrapped => wrapped.Type, SymbolEqualityComparer.Default))
         {
-            foreach (var problem in BehaviorFit.Of(modules[0]).Select(behavior => BehaviorFit.Problem(behavior, feature, context.Compilation)).Where(problem => problem is not null))
+            foreach (var problem in same.SelectMany(wrapped => BehaviorFit.Problems(modules[0], wrapped, context.Compilation)).Distinct())
             {
-                Report(Rules.HandlerNames, feature.Type, $"{feature.Type.Name} {problem}");
+                Report(Rules.HandlerNames, same.Key!, $"{same.Key!.Name} {problem}");
             }
         }
 
@@ -284,7 +367,7 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
 
         public ConcurrentBag<INamedTypeSymbol> Stored { get; } = [];
 
-        public ConcurrentBag<WrappedFeature> Features { get; } = [];
+        public ConcurrentBag<Wrapped> Wrapped { get; } = [];
 
         public ConcurrentBag<(string Name, INamedTypeSymbol Type)> Names { get; } = [];
 

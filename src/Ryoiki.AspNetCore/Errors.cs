@@ -25,6 +25,7 @@ public sealed class ErrorMapper : IErrorMapper
             },
             Error.Forbidden => Problem(StatusCodes.Status403Forbidden, error.Message),
             Error.NotFound => Problem(StatusCodes.Status404NotFound, error.Message),
+            Error.Conflict { Code: Error.Conflict.PreconditionFailed } => Problem(StatusCodes.Status412PreconditionFailed, error.Message),
             Error.Conflict => Problem(StatusCodes.Status409Conflict, error.Message),
             DomainError => Problem(StatusCodes.Status422UnprocessableEntity, error.Message),
             Error.Unexpected => Problem(StatusCodes.Status500InternalServerError, "Something went wrong."),

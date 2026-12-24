@@ -150,7 +150,7 @@ user, so here they see every branch. Make sure that a request never does: refuse
 | Soft delete | A state that nothing leads out of, such as `Discontinued`. Specifications about other states do not find it |
 | Numbers for documents | `builder.HasSequence<long>("invoice_numbers")`, and a `[Service]` that reads `nextval`. A decision that is not saved leaves a gap |
 | Something after the commit | A [behavior](extending.md): its `next()` includes the commit. Only features have them. If it must not get lost, raise an event |
-| Uploads, webhooks, headers | An endpoint of your own in `OnMapEndpoints`, which calls the feature's `Handler`. Protect it yourself, RYK012 does not see it |
+| A request or response that fits none of [these](#more-than-json) | An endpoint of your own in `OnMapEndpoints`, which calls the feature's `Handler`. Protect it yourself, RYK012 does not see it |
 | A lock around "find or create" | A `[Load]` that may be null, and a unique index. Of two callers at the same moment one gets a `Conflict` |
 | A lock around "at most ten" | A counter in an aggregate that each of these decisions changes. The second one gets a `Conflict` |
 
@@ -205,12 +205,33 @@ caller has to send it. What null means depends on whether there has to be an agg
 1. The request is read into the message, collecting every problem into one 400 response. What it leaves out gets the default
    of its parameter, if there is one.
 2. `Validate(message)`, if present, returns more `Violation`s for rules across fields.
-3. Policies about the user or the message run, then aggregates load, then policies about a loaded state run.
+3. Policies about the user or the message run, then a `Validate` that takes more than the message, then
+   aggregates load, then policies about a loaded state run.
 4. `Handle` runs. A returned decision is saved: updated if that very aggregate was loaded, otherwise added. So a feature can
    load one order and create another.
 5. Everything commits once.
 6. `Respond(state)`, if present, creates the response. After a tuple it takes every new state, in the same order. Without
    one the endpoint answers 204.
+
+`Validate` may take services and a `CancellationToken`, and return a `Task` or an `IAsyncEnumerable<Violation>`:
+
+```csharp
+static async IAsyncEnumerable<Violation> Validate(
+    Command command, ICatalogLookup catalog, [EnumeratorCancellation] CancellationToken cancellationToken)
+{
+    foreach (var sku in command.Skus)
+    {
+        if (await catalog.Find(sku, cancellationToken) is null)
+        {
+            yield return new Violation("skus", $"{sku} does not exist.");
+        }
+    }
+}
+```
+
+Such a `Validate` runs after the policies about the user and the message, so that it tells strangers nothing. Nothing is locked
+or loaded yet, and what it saw can change until the commit. So it is there to explain, and a rule that has to hold belongs in the
+aggregate or in a [constraint](#constraints-of-the-database).
 
 A value means the same in the route, the query string and the body, and there is one way to write it:
 
@@ -252,7 +273,7 @@ does (RYK010), because the inner one would commit in the middle of the outer one
 | `Validation` | 400 |
 | `Forbidden` | 403 |
 | `NotFound` | 404 |
-| `Conflict` | 409 |
+| `Conflict` | 409, or 412 if [`If-Match`](#etags) asked for another version |
 | `DomainError` | 422 |
 | `Unexpected` | 500, with details only in the log |
 
@@ -275,11 +296,175 @@ Of several decisions about the same aggregate in one list only the first is save
 it and would undo it, so they are skipped like a conflict. Jobs that such a handler queues belong to the handler, not to one
 of its decisions. They are saved after the whole list, whatever became of each decision.
 
+### More than JSON
+
+A message can take its properties from more than the route, the body and the query string:
+
+```csharp
+[Feature(Verb.Post, "/hooks/{source}"), Public]
+public static partial class ReceiveHook
+{
+    public sealed record Command(string Source, [Header("X-Signature")] string Signature, [RawBody] byte[] Body);
+}
+```
+
+| Write | To read |
+|---|---|
+| `[Header("X-Tenant")]` | A header, and nothing else. A list takes several values, separated by commas or in several headers |
+| `[Cookie("theme")]` | A cookie |
+| `IFormFile`, `IReadOnlyList<IFormFile>` | Uploaded files. Everything else then comes from the fields of the same form |
+| `[Form]` on the feature | A form without files |
+| `[RawBody]` on a `byte[]`, a `string` or a `Stream` | The body as it was sent. A `string` is decoded as the `Content-Type` says, or else as UTF-8 |
+| `Change<T>` | A property that the request may leave out, which is something else than null |
+
+- A header, a cookie or a field of a form that is empty counts as left out, because a browser also sends the fields that nobody has filled in.
+- Only the message itself can have these, not a record inside of it. `Change<T>` can be in both.
+- ASP.NET Core refuses a form that comes from another site. If the host calls `UseAntiforgery()`, the form also needs a token. Either way
+  the answer is a 400. An endpoint for programs, which send no cookies, can turn that off with
+  `[RequireAntiforgeryToken(required: false)]`.
+- `[RequestSizeLimit]` limits how much can be sent. Except for a `Stream`, the whole body is read before the policies are asked, and before
+  anyone knows who the caller is allowed to be. Files wait on the disk of the server if they are large.
+- A `Handle` that takes a `Stream` reads it while it arrives. The transaction is only opened for the commit, so a slow client does not hold one.
+  It can be read only once, so neither `[Idempotent]` nor `[RetryOnConflict]` goes with it.
+
+`Change<T>` makes a feature that understands [JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396):
+
+```csharp
+[Feature(Verb.Patch, "/profiles/{id}"), Require<SignedIn>]
+public static partial class EditProfile
+{
+    public sealed record Command(ProfileId Id, Change<ProfileName> Name, Change<Note?> Note);
+
+    static Decision<Profile.Active> Handle(Command command, [Load] Profile.Active profile) =>
+        profile.Edit(command.Name.Or(profile.Name), command.Note.Or(profile.Note));
+}
+```
+
+`{ "note": null }` removes the note and leaves the name alone. `{ "name": null }` is a 400, because a `Change<ProfileName>` does not allow null.
+
+### A query that does not fit into the URL
+
+A `Get` feature reads what it is asked for from the URL. If that is too long for it, or must not end up in the logs of a proxy, use the HTTP
+method `QUERY`:
+
+```csharp
+[Feature(Verb.Query, "/orders/search"), Require<Staff>]
+public static partial class SearchOrders
+{
+    public sealed record Query(IReadOnlyList<ProductId> Products, OrderState? State);
+}
+```
+
+It reads its message from the body like a `Post`, and never commits, like a `Get`. So a client may repeat it, and [ETags](#etags) answer it with a
+304.
+
+- `QUERY` is new. Try out whether every proxy in front of the host lets it through. A page of another site needs a CORS policy that names it.
+- No browser sends a form with it, so `[Form]` and files do not go with it.
+- `[OutputCache]` does nothing here, because ASP.NET Core only keeps the answers to `GET` and `HEAD`.
+
+### More than 200 and 204
+
+`Created<T>` and `Accepted<T>` answer with 201 and 202, and say in the `Location` header where to look. The body is only their value:
+
+```csharp
+static Created<Response> Respond(Order.Draft order) => new($"/orders/{order.Id}", new(order.Id));
+```
+
+The location is the route of a feature. If the host has put the module into a group such as `/api`, or behind a path base, that is added.
+Escape what goes into it with `Uri.EscapeDataString` unless it is an ID or a number. `Created` and `Accepted` without a type have no body.
+
+`Accepted` suits a feature that starts a [workflow](#workflows). Its location is a `Get` feature that reads the state of the workflow:
+
+```csharp
+static Accepted Respond(Order.Placed order) => new($"/orders/{order.Id}/fulfilment");
+```
+
+`[Streamed]` sends the items of an `IAsyncEnumerable<T>` as soon as they are there, one JSON value in each line. With
+`[Streamed(StreamFormat.ServerSentEvents)]` they are events for the `EventSource` of a browser. Without the attribute they are one JSON array.
+
+```csharp
+[Feature(Verb.Get, "/orders/export"), Require<Staff>, Streamed]
+public static partial class ExportOrders
+{
+    static IAsyncEnumerable<Item> Handle(OrdersDb.Reads reads) =>
+        reads.Orders.OrderBy(row => row.Id).Select(row => new Item(row.Id, row.State)).AsAsyncEnumerable();
+}
+```
+
+- Until the first item is there the feature can still answer with an error, also if the enumerable throws an `AccessDeniedException`. After that
+  a failure breaks off the response, and the client sees that it is incomplete.
+- When the client goes away the `CancellationToken` of `Handle` is cancelled.
+- An `SseItem<T>` also has a type, an ID and a time to wait before connecting again. A browser that connects again sends the last ID, which
+  `[Header("Last-Event-ID")]` reads.
+- An event stream that has nothing to say sends a comment every 15 seconds, so that no proxy closes it. If the first event takes longer than
+  that, the response starts without it, and can no longer be an error.
+- [Behaviors](extending.md), the trace and the duration of the feature end when `Handle` returns, which is before the first item is read.
+- To return the enumerable of a method as a `Result`, write `new Result<IAsyncEnumerable<T>>(items)`. C# has no conversion from an interface.
+
+### Requests that come twice
+
+A client that gets no answer does not know whether its request was carried out. `[Idempotent]` lets it ask again:
+
+```csharp
+[Feature(Verb.Post, "/payments"), Require<SignedIn>, Idempotent]
+```
+
+It sends an `Idempotency-Key` header with a value of its own choice, such as a new GUID, and the same one when it repeats the request. The
+response is saved in the commit of the decision, and whoever repeats the request gets it again. `Handle` does not run then, but the policies
+about the user and the message are asked.
+
+- What fails does not use up the key, so the client can correct its request and keep it. A request without a key is a 400.
+- Another request with the same key is a 422. The URL, the body and the headers and cookies that the message reads tell whether it is another
+  one. So do not read a header that is different every time, such as an ID of the request. In a form only the fields and files count.
+- A key belongs to one feature and one caller. That is why `[Public]` does not compile next to it. The caller is known by the name
+  identifier, `sub` or `client_id` claim, and one without any of them gets a 403.
+- If the same request comes twice at the same moment, `Handle` may run twice. Only one of them commits, and both get its answer. So what
+  `Handle` does outside the database can happen twice.
+- `Respond` runs before the commit here, because its response is saved with it. The response has to be something that JSON can read again.
+- Responses are kept in `work_keys` for a day. `[Idempotent(KeepFor = "7.00:00:00")]` changes that. They may hold personal data, so do not
+  keep them longer than you need. If a release changes the type of the response so that an old one cannot be read, a repeated request gets a
+  409 with the code `idempotency.response_lost`.
+- Code that calls the feature through its `Handler` sends no key, so nothing is looked up or saved.
+
+### ETags
+
+A client can say in headers what it has already seen. Mark the version in the response with `[ETag]`, and the one in the message with
+`[IfMatch]`:
+
+```csharp
+public sealed record Response(string Title, [ETag] long Version);
+
+public sealed record Command(TicketId Id, string Title, [IfMatch] long? Version);
+
+static Decision<Ticket.Open> Handle(Command command, [Load(Version = nameof(Command.Version))] Ticket.Open ticket) => …
+```
+
+- A `Get` feature sends `ETag: "5"`. If the client asks again with `If-None-Match: "5"`, it gets a 304 without a body. That saves traffic, not
+  the query. The property has to change whenever anything in the response does. The version of an aggregate does not, if the response also
+  shows something else.
+- `[IfMatch]` reads the version from `If-Match` instead of the body. If the aggregate has another one by now, the answer is a 412 and not
+  a 409. Everything else is as with any [version that a caller has seen](#the-version-that-a-caller-has-seen).
+- `If-Match: *` means any version. It is a 400 if the property is a `long`, or if the aggregate may be missing.
+- A weak tag (`W/"5"`) is never the same for `If-Match`. A proxy that compresses responses may make tags weak.
+- A decision does not know its new version yet, so a feature that writes cannot return it.
+- With `[RetryOnConflict]` the version is compared again. Without it, someone who is faster in the very moment of the commit causes a 409.
+
+### Only asking
+
+`[ValidateOnly]` lets a form ask whether a request would be accepted, with `?validateOnly=true`. The request is read, `Validate` and the
+policies run, and the aggregates are loaded, with their version. The answer is 204, or the error that the real request would get. What `Handle` and
+the constraints of the database would say is not known, and [behaviors](extending.md) do not run, so do not use them to keep someone out.
+From code call `Handler.Check(message)`.
+
 ## Consistency
 
 A decision commits only if everything it rests on is still true. Every aggregate that a feature, event handler or job got
 through `[Load]` is checked again at the commit, whether it changed or was only read. If someone else changed one in the
 meantime, nothing is saved and the result is a `Conflict`. Decisions that only read the same aggregate do not conflict.
+
+With `EnableRetryOnFailure` EF Core saves again when the connection breaks during a commit. If the first try had been applied
+after all, Ryoiki notices that and does not report a conflict with itself. For decisions that raise nothing this takes a row in
+`work_keys`, which is deleted after an hour.
 
 A handler can decide about several aggregates of its module by returning a tuple. All of them are saved in one commit, or
 none if any decision is rejected:
@@ -316,6 +501,22 @@ Not checked are:
 
 The check locks the aggregate's row until the commit, so handlers that load the same one briefly wait for each other. Load
 what the decision needs, and use `Reads` for anything that may be slightly out of date.
+
+### Starting over
+
+The caller of a feature gets the `Conflict` and decides what to do. If the answer is always "the same again", let the feature do it:
+
+```csharp
+[Feature(Verb.Put, "/products/{id}/price"), Require<Staff>, RetryOnConflict]
+```
+
+It then runs again from loading on, up to three more times unless you give another number. Policies about the state are asked
+again, `Validate` and the others are not.
+
+- `Handle` runs again as a whole. What it does outside the database, such as sending an email, happens again as well.
+- Only a conflict at the commit counts. A version that the caller has seen (`[Load(Version = …)]`) and that is gone stays a
+  `Conflict`, and so does a constraint that has a code of its own.
+- Events and jobs need none of this, because whatever fails there is tried again.
 
 ### Constraints of the database
 
@@ -360,16 +561,37 @@ has processed in the same transaction as its changes:
 - What it does elsewhere, such as sending an email, can happen twice. Make it idempotent, or queue a job for it.
 
 One host delivers events in the order they were raised, unless one has to be retried: then later ones overtake it. Several
-hosts share the work, so an event can also overtake one that another host is still handling.
+hosts share the work, so an event can also overtake one that another host is still handling. Where the order matters, say what the event
+is about:
 
-A failed event is retried with growing delays and is kept as dead after 16 attempts, with the reason in the `failure`
-column. That takes about 45 minutes. `WorkerOptions` has the number of attempts and the delay.
-Clear `dead_at` and `attempts` to try again.
+```csharp
+[Event("orders.order-placed", Key = nameof(OrderId))]
+public sealed partial record OrderPlaced(OrderId OrderId, Money Total);
+```
+
+Then an event waits until all earlier ones with the same key, whatever their name, are done or given up, also if one of them is retried.
+All others go on. That holds for the events of one module. See [Order](#order) for its limits. The type of the property counts too, so an
+`OrderId` and a `CustomerId` are never the same key. Prefer an ID to a plain number for that reason.
+
+A host handles one event at a time in each module. If each event that needs an order has a key, it can do more:
+
+```csharp
+ryoiki.ConfigureWorkers(workers => workers.Events(events => events.Parallelism = 4))
+```
+
+Events without a key then overlap and end in any order. `Events` has the same options as a [queue of jobs](#queues).
+
+A failed event is retried with growing delays and is kept as dead after 16 attempts, with the reason in the `failure` column and
+its cause in `failure_kind`. That takes about 45 minutes. `WorkerOptions` has the number of attempts and the delay. Each delay
+is up to 20 % longer than that, at random (`Jitter`), so that what failed together does not come back together. See [When something
+fails](#when-something-fails) for other ways to deal with it, and [Dead work](#dead-work) for what to do afterwards.
 
 Successful rows are kept as well, unless you set `WorkerOptions.KeepDone`. Events and jobs that finished longer ago are then
 deleted, and so is the record of what each handler has processed. Choose a time well above the longest retry, a few days for
-example. Dead rows stay, except those of recurring jobs (see below), but the record of which handlers had already processed a dead event does not. If you try such
-an event again after that time, those handlers run a second time.
+example. Dead rows stay, except those of recurring jobs (see below), unless you set `WorkerOptions.KeepDead`. The record of which
+handlers had already processed a dead event does not stay. If you try such an event again after that time, those handlers run
+a second time. A `KeepDead` shorter than `KeepDone` makes that less likely, but does not rule it out: an event that is tried
+again and given up again starts its time as dead anew, and the record does not.
 
 When you give an event a new version, keep a handler for the old one until its events are gone. An event whose handlers all
 expect another version is retried and then kept as dead. One that nobody handles in any version is simply done.
@@ -379,14 +601,88 @@ that only the new hosts have never sees it. So deploy the handler of a new event
 
 The class name of a handler is its identity. Renaming it while events are in flight can run it twice.
 
+### On every host
+
+A handler runs once, on one of the hosts. What a host keeps in its own memory concerns each of them:
+
+```csharp
+[On(EveryHost = true)]
+public static partial class ForgetPrice
+{
+    static void Handle(PriceChanged changed, PriceCache cache) => cache.Remove(changed.Sku);
+}
+```
+
+Each host reads the events of its modules for itself, so there is no list of hosts that someone has to keep.
+
+- It comes at least once to every host that runs. One that starts gets the events of the last minute and those
+  that are not done yet, but nothing older, because its memory is still empty. One that could not reach the database for a while gets what it has missed. Nothing is remembered across a restart.
+- It usually comes at once on the host that raised the event, and within `PollInterval` on the others. It does not wait for the handlers that run
+  once, or they for it, so do not rely on an order between them.
+- What fails is tried again on that host alone, by the same rules as any other handler. When its attempts are over there is only a line in
+  the log: nothing is dead, and nobody can retry it. So give what is in the cache an end as well.
+- It cannot decide anything, queue a job or have a `GaveUp`, because every host would do that. It has no record in the inbox either.
+- A host that only answers requests has caches too, but `Enabled = false` turns this off with the workers. Say
+  `workers.EveryHost = true` to leave it on. A host that does neither logs a warning.
+- `KeepDone` must be at least a minute, or the host does not start.
+- A [transport](extending.md#replaceable-services) of your own does not get these handlers. They always read the database.
+
+### Secrets
+
+An event or job may need something that must not stay, such as the token of an invitation. Mark it:
+
+```csharp
+[Event("users.invited")]
+public sealed partial record Invited(UserId UserId, [Secret] string Token);
+```
+
+It is then stored in a column of its own, and removed in the moment in which the work ends: done, skipped, cancelled, expired or given up. Until
+then it is there in plain text, because another attempt needs it. The `Args` of a job can have secrets as well.
+
+- An exception or error often repeats what it is about. So for such work `failure` only has the code or the type of the exception, and
+  `GaveUp` gets no more than that.
+- [Dead work](#dead-work) has lost its secrets. It can be tried again one by one, with a whole payload that contains them.
+- That goes for the database. The log and the trace have exceptions with their whole text, `ToString()` of a record shows every
+  property, and the database has its own backups. Whatever your handler saves or raises is up to you.
+- A secret can be neither the `Key` nor `[Traced]`, and only be a property of the event or `Args` itself, not of a record in it.
+- Work that was stored before you added `[Secret]` is stored as before.
+
+### What goes along
+
+An event or job runs later and elsewhere, without the request that caused it. `IWorkContext` is a service that knows more, in features
+as well as in handlers and jobs:
+
+```csharp
+static void Handle(OrderPlaced placed, IWorkContext context, ILoggerFactory loggers) =>
+    loggers.CreateLogger("Orders").LogInformation("{Customer}, {Request}", context.CausedBy<CustomerId>(), context.CorrelationId);
+```
+
+- `CausedBy<TId>()` is the user who was signed in when it all began, or null.
+- `CorrelationId` is the same for everything that one request led to. It is the ID of the trace, unless you set another one.
+- `context["tenant"] = "blue"` adds a text of your own. All of them together have up to 4000 characters.
+
+They are stored with every event and job that is raised or queued after they were set, and go on to whatever that causes in turn: a job of a
+handler, the timeout of a workflow, what `GaveUp` raises. A batch only knows what is the same for all of its jobs.
+
+`ICurrentUser` stays anonymous in the background, and `CausedBy` does not change that. It tells who caused something, for a log or a
+greeting, and does not say what that user may do now.
+
+The ID of the user is therefore in the queue tables until the row is deleted. See `KeepDone` and `KeepDead` above if you have to
+forget your users.
+
 ## Jobs
 
-`Cron` (five fields, UTC) and `Every` make a job recurring. Each occurrence is queued once across all hosts. The next
+`Cron` (five fields, in UTC unless there is a `TimeZone`) and `Every` make a job recurring. Each occurrence is queued once across all hosts. The next
 occurrence is always queued ahead, so if every host is down that one runs late; later ones are skipped. They are also skipped
 while a run is unfinished, so runs of a recurring job do not overlap, and one that fails is tried again before the schedule
 goes on. A job without either is queued through its generated `Enqueue` method and runs only if the surrounding change commits.
 
 Of the runs of a recurring job that were given up, only the last is kept as dead, until a later run succeeds.
+
+`[Job("...", Cron = "0 6 * * *", TimeZone = "Europe/Berlin")]` runs at six in Berlin all year. A time in the hour that the clocks
+skip in spring runs right after it, and a fixed time in the hour that comes twice in autumn runs once. A host whose workers are on does not
+start if it does not know the time zone. A container may need the package `tzdata`, and on Windows a name such as `Europe/Berlin`
+needs `InvariantGlobalization` to be off.
 
 Like events, jobs run **at least once**: a worker that dies between a job's commit and reporting it leaves the job to be run
 again. Make jobs idempotent. The usual pattern of loading what still needs work does that by itself.
@@ -398,9 +694,118 @@ A job is queued under its name, and a workflow's timeout under the names of the 
 whose name no host knows is retried, because another host may already have a newer version, and is then kept as dead. So
 after renaming or removing one, what was queued before ends up as dead, including the next occurrence of a recurring job.
 
+### Change your mind
+
+With a `Key`, a job can be found again while it waits:
+
+```csharp
+[Job("remind-to-pay", Key = nameof(Args.Invoice))]
+public static partial class RemindToPay
+{
+    public sealed record Args(InvoiceId Invoice, string Text);
+    // ...
+}
+
+RemindToPay.Enqueue(jobs, new(invoice.Id, "Please pay."), due);
+RemindToPay.Reschedule(jobs, invoice.Id, later);
+RemindToPay.Cancel(jobs, invoice.Id);
+```
+
+- All three apply in the same transaction as the decision of the handler. If it is refused or fails to commit, they do nothing.
+- `Cancel` and `Reschedule` are about every job of this name and key that has not started, or that waits for another attempt. What
+  already runs goes on, and what is dead stays dead. If there is none, they do nothing.
+- A cancelled job is kept as done, with the reason in `failure`. One that is moved has all its attempts again.
+- The key is an ID, a string, a `Guid`, a whole number, an enum or a `[Value]` of one of these. For several properties, make one that puts them
+  together: `public string Both => $"{Invoice}/{Customer}";`. Jobs that were queued before their class had a `Key` have none.
+
+### Order
+
+Jobs with the same name and key never run at the same time, on any host, and those that are due run in the order in which they were queued. Others
+run meanwhile, if their queue has a `Parallelism` above 1.
+
+- One that fails holds back the later ones of its key until it succeeds or is given up. With the usual delays that can take 45 minutes. To
+  go on sooner, give it up with `[OnError]`, or set fewer `MaxAttempts` for its queue.
+- One that is not due yet, or that was moved to a later time, holds back nothing until then.
+- With `Unique = true` they do not overlap either, but the newest never waits for an older one to be tried again, because it replaces that one.
+- What dead work held back goes on without it. If you try the dead one again later, it runs after them.
+
+The order has limits, because nobody knows what is still to come:
+
+- It is that of the clocks of the hosts that queued the work, to the millisecond. A clock that is behind puts its work too early.
+- What is committed late, for example by a long transaction, can come after newer work that has already run.
+- Work that does not stop when its lease is over can overlap with the next. [Pass the token on](#queues).
+
+Each job and event with a key costs a few more small commands on the database, so do not set one that you do not need. Those of one key are
+only as fast as one after another can be.
+
+### Run it once, or not too late
+
+| | |
+|---|---|
+| `Unique = true` | Of the jobs with one key only the one queued last runs. The others are skipped, also those that would have been tried again |
+| `UniqueFor = "01:00:00"` | After one has succeeded, others with its key are skipped for that long |
+| `ExpiresAfter = "00:10:00"` | A job that has not started that long after its time is skipped |
+
+`Unique` is for work that looks at the latest state anyway, such as writing an index after each change. If a new one always arrives
+before the last is due, none ever runs. A job that queues itself again counts too: the next one replaces every other that waits.
+
+`UniqueFor` is for work that several sides ask for. Success is recorded in the same commit as what the job decides, so of two that run
+at the same moment only one saves its decision. One that fails does not count. As ever, a call to another system is not part of that commit and can happen
+twice.
+
+`ExpiresAfter` also works for recurring jobs, and `Reschedule` starts the time anew. A job that has already failed and is still waiting when its time is over is
+dead instead of skipped, and raises its `GaveUp` event. A job that never started raises none.
+
+### Pause a schedule
+
+`ISchedules`, one for each module, lists its recurring jobs and stops them for a while, on all hosts and also after a restart:
+
+```csharp
+var schedules = all.Single(schedules => schedules.Module == "billing"); // IEnumerable<ISchedules> all
+
+await schedules.List();                 // when each one runs next, and when it last succeeded
+await schedules.Pause("send-invoices");
+await schedules.Resume("send-invoices");
+await schedules.Trigger("send-invoices"); // now, and again at its usual time
+```
+
+While a job is paused its runs are skipped, and they are not made up for later. `Trigger` works then as well. It is refused while a
+run is due or unfinished, because runs of a recurring job do not overlap. If two people trigger it at the same moment, one run may do for both. [`MapRyoikiOperations`](#dead-work) does the same over HTTP.
+
+### How long a job may take
+
 A job must finish within its lease (`WorkerOptions.LeaseDuration`, one minute by default, starting when the job does). Then its
 `CancellationToken` is cancelled and it is tried again later, maybe by another worker. The same goes for an event, whose
 handlers share one lease. A handler that used it up goes last the next time, so that the others get their turn.
+
+`[Job(Timeout = "00:05:00")]` gives one job more time, or less, whatever its queue allows. 49 days are the most.
+
+### Batches
+
+Many small jobs of one kind are often cheaper together, such as rows for a search index or lines for a report:
+
+```csharp
+[Job("index-order", Batch = 100)]
+public static partial class IndexOrder
+{
+    public sealed record Args(OrderId Order);
+
+    static Task<Result> Handle(IReadOnlyList<Args> batch, ISearchIndex index, CancellationToken cancellationToken) => // ...
+}
+```
+
+They are still queued one by one. A worker takes up to 100 that are due, and does not wait for more. What `Handle` decides is one commit. To load
+what it needs, write a static method that makes a specification of the batch, `static ByIds Which(IReadOnlyList<Args> batch) => …`, and load
+a list. To change several aggregates return `AllOrNothing()` of the decisions.
+
+- If a batch fails, each of its jobs runs alone at once. So one bad job does not hold back the others, and only that one counts an
+  attempt, asks `[OnError]` and raises `GaveUp`. What the batch did outside of the database happens again. If the queue has a limit, each
+  of them counts for it.
+- A job that has been tried before runs alone, also if its worker died during the batch.
+- A batch has one lease, uses one of the slots of its queue, and contains each `Key` at most once.
+- What expired or was replaced is left out. `UniqueFor` cannot be combined with it.
+
+### Queues
 
 The jobs of a module run one after another on a host. For work that takes long, or that depends on something slow, name a queue:
 
@@ -419,16 +824,134 @@ ryoiki.ConfigureWorkers(workers => workers.Queue("messaging", queue =>
 }))
 ```
 
-With a `Parallelism` above 1 the jobs of a queue overlap and end in any order, so use it only for jobs that do not depend on each
-other. That is for each host and each module with such jobs. A host claims only as many jobs as it can start at once, so others can take the
+With a `Parallelism` above 1 the jobs of a queue overlap and end in any order. Those that depend on each other need a `Key`, which keeps
+[their order](#order). The number is for each host and each module with such jobs. A host claims only as many jobs as it can start at once, so others can take the
 rest. The queue belongs to the job, not to what is stored: when a job moves to another queue, what was queued before goes along, and
-no migration is needed. Events have no queues, because their order matters. A handler that is slow should queue a job.
+no migration is needed. Events have no queues. A handler that is slow should queue a job.
+
+A limit is for a system that accepts only so many calls:
+
+```csharp
+queue.Limit = new(100, TimeSpan.FromMinutes(1));
+```
+
+All hosts share it, but each module has its own. Every attempt counts, and a batch counts once. What has to wait uses up no attempt.
+The minute begins with the first job that starts in it, and the next one begins after that. So around its end up to 200 can start in a
+short time. If the other side counts more strictly, set half. After a limit a worker looks again at its next poll, so a time much
+shorter than `PollInterval` allows less than it says.
 
 **Pass the token on.** Work that hangs and does not
 listen to the token holds up everything behind it in its queue, until the host is restarted. It is logged as a warning. Work that is
 only slow, and ignores the token, can still finish.
 
 A job that takes its worker down with it is given up after 16 attempts, like one that fails.
+
+## When something fails
+
+Trying again is right for a network that is down, and pointless for a card that has expired. Say so on an event handler, a job
+or a workflow:
+
+```csharp
+[Job("charge-card")]
+[OnError<CardExpiredException>(Reaction.GiveUp)]
+[OnError("invoice.cancelled", Reaction.Skip)]
+[OnError<HttpRequestException>(Reaction.Pause, For = "00:05:00")]
+public static partial class ChargeCard
+```
+
+| Reaction | What happens |
+|---|---|
+| `Retry` | It is tried again, as without a rule |
+| `GiveUp` | It is dead at once |
+| `Skip` | It counts as done, with the reason in `failure`. What the handler had changed is not saved |
+| `Pause` | It is tried again, and until then this host starts nothing else in its queue |
+
+- A rule is about an exception, including those derived from it, or about the code of an `Error`. The most specific exception
+  counts, so a `Retry` can make an exception to a wider rule. An exception inside another one is not looked at.
+- `ConfigureWorkers` takes the same rules for everything on the host:
+  `workers.OnError<HttpRequestException>(Reaction.Pause, TimeSpan.FromMinutes(5))`.
+  A rule on the handler or job comes first, also if the one of the host is more specific.
+- The handlers of an event do not disturb each other. One that has given up or skipped it is not asked again while another one
+  still tries. The event ends as dead if one of them gave it up.
+- The queue of an event is the outbox of the module that raised it, so a pause holds back all events of that module.
+
+**A breaker** pauses a queue without a rule, when too much fails in it. Otherwise an outage would use up the attempts of
+everything that waits:
+
+```csharp
+workers.Breaker = new Breaker(FailureRatio: 0.5, Minimum: 10, Window: TimeSpan.FromMinutes(1), Pause: TimeSpan.FromMinutes(5));
+```
+
+`workers.Queue("messaging", queue => queue.Breaker = …)` sets it for one queue. Every host pauses on its own, and forgets it at
+a restart. A paused queue is reported by the health check.
+
+**`GaveUp` tells the others.** A static method next to `Handle` makes an event of it, which any module can handle, also a
+workflow that has to undo what came before:
+
+```csharp
+static ReservationFailed GaveUp(Args args, Failure failure) => new(args.Order, args.Product, failure.Message);
+```
+
+It takes the message, the failure, both or neither, and may return null if there is nothing to say. The event is saved together
+with the end of the work, so there is neither one without the other. If the method throws, for example because the arguments
+cannot be read, the work is dead without an event, and that is logged.
+
+The `Code` of the failure is that of the error or the name of the exception's type. Three codes are Ryoiki's own: `timed_out` if
+the last attempt did not end within its lease, `interrupted` if its worker died or its end could not be recorded, and
+`gave_up` if nothing more is known. No rule can be about them; such work is always tried again until its attempts run out.
+
+Jobs run at least once, and that has an edge here: a job whose worker dies after its last attempt was saved, but before that was
+recorded, is given up although it worked. So let the handler of the event look at the state of things instead of believing it.
+An event handler does not have this problem, because it records what it did in the same commit.
+
+## Dead work
+
+What was given up stays, with its data, until someone deals with it. `IDeadWork` does that, one for the events and one for the
+jobs of each module:
+
+```csharp
+var jobs = work.Single(work => work is { Module: "billing", Type: WorkType.Job }); // IEnumerable<IDeadWork> work
+
+await jobs.Groups(new());                                          // what failed, why and how often
+await jobs.List(new() { Name = "charge-card" }, cursor, size: 50); // one page of it
+await jobs.Retry(new DeadFilter { Kind = "bank.closed" });         // again, with all attempts
+await jobs.Retry(id, """{ "Invoice": "0199…", "Amount": 10 }""");  // with corrected arguments
+await jobs.Discard(new() { Until = lastMonth });                   // deletes it
+```
+
+- A `DeadFilter` goes by name, cause, time and ID, and all that is set has to fit. `Retry` and `Discard` refuse an empty one. To
+  mean everything, set `Until` to now.
+- The cause is the code of the error, or the exception and the method it came from. It is `gave_up` if nobody knows, for example
+  because no host has a job of that name.
+- Of the handlers of an event, only those that gave it up get it again. Those that have handled it do not learn of corrected data.
+- Corrected data is checked more strictly than what is stored: values follow their rules, and nothing may be missing, unknown or
+  there twice, and a time needs its offset. It is refused if nothing in this process knows how to read it.
+- What is given up again raises its `GaveUp` event again.
+- A job that is tried again no longer expires.
+- Work with a [secret](#secrets) has lost it, which `LacksSecret` says. `Retry` with a filter leaves it dead, and is refused if there is nothing
+  else. `Retry` with a payload has to contain the secret again.
+- Discarding tells nobody. A workflow whose timeout is discarded waits for it forever.
+
+The same over HTTP, for a tool or a page of your own:
+
+```csharp
+app.MapRyoikiOperations<OperationsTeam>("/ops");
+```
+
+| Request | |
+|---|---|
+| `GET /ops/queues` | Counts the work of every queue |
+| `GET /ops/billing/jobs/dead` | One page. Takes `name`, `kind`, `since`, `until`, `ids`, `cursor`, `size` and `withTotal` |
+| `GET /ops/billing/jobs/dead/groups` | The groups. Takes the same filter |
+| `POST /ops/billing/jobs/dead/retry` | Takes a filter, such as `{ "kind": "bank.closed" }`, and answers with a `count` |
+| `POST /ops/billing/jobs/dead/discard` | The same |
+| `POST /ops/billing/jobs/dead/{id}/retry` | Takes nothing, or `{ "payload": { … } }` with all of the corrected data |
+| `GET /ops/billing/schedules` | The recurring jobs. See [Pause a schedule](#pause-a-schedule) |
+| `POST /ops/billing/schedules/{job}/pause` | Also `resume` and `trigger`. Answers 204, or 409 if it cannot be triggered now |
+
+With `events` instead of `jobs` they are about events. The [policy](#features) is not optional, because the answers contain
+whatever is in the data. The result is a `RouteGroupBuilder`, so you can add `RequireAuthorization` or a rate limit. They are not in
+the OpenAPI document.
 
 ## Workflows
 
@@ -448,9 +971,52 @@ A workflow is an aggregate whose transitions are triggered by `[On]`:
   - A computed time is not queued again when a release changes how it is computed, so what already waits would never run. Make the
     time a parameter of the state if the rule may change.
 
-An event that arrives too early is retried: the workflow does not exist yet, or only a later state handles it. One that neither
-the current state nor any later one handles is kept as dead.
 A workflow only changes itself. It affects others by raising events.
+
+If many answers for one workflow can come at once, give their events a [`Key`](#events) with its ID. Then they are handled one after another, on
+all hosts. Without it they conflict, and those that lose are tried again after a delay.
+
+### Events that do not fit
+
+An event that arrives too early is retried: the workflow does not exist yet, or only a later state handles it. One that neither
+the current state nor any later one handles is kept as dead. If that is no reason to worry, say so:
+
+```csharp
+[On(IfMissing = Otherwise.Ignore, IfLate = Otherwise.Ignore)]
+public Decision<Travelling> Scan(ParcelScanned scanned) => …
+```
+
+An ignored event is done. It is not tried again, and the log and the `inbox` say why.
+
+- `IfMissing` is about an event without an instance. Nobody can tell whether it comes too early or whether there will never be one, so
+  do not ignore an event that may overtake the one that starts the workflow. It would be lost.
+- `IfLate` is about one that neither the current state nor any later one handles. One that is only too early is still retried.
+- Both go for the event, not for the state. If several states handle it, say it on one of them.
+
+### History
+
+With `[Workflow(History = true)]` every step is kept, in the same commit as the step itself. Each module reads its own:
+
+```csharp
+reads.ParcelHistory.Where(step => step.WorkflowId == id).OrderBy(step => step.Version)
+```
+
+A step has a `FromState` (null for the first one), a `ToState`, the time `At`, and a `Trigger`: the name of the event, or of the job
+of a timeout, such as `Parcel.Travelling.Lose`. It is null if your own code saved the step through `IWorkflowStore`. Steps that stay in the same
+state count as well. The history begins when you add it to a workflow; steps from before are not made up. A query filter on the
+workflow does not cover the rows of its history, so give them one of their own if that matters.
+
+### How long a workflow is kept
+
+Forever, unless you say otherwise. `[Workflow(KeepEnded = "30.00:00:00")]` deletes it with its history and entities 30 days after it has
+ended, which is when it enters a state without any method that returns a decision. The workers look for them every minute.
+
+- A state that still waits for something is no end, even if it is a success and nothing usually comes any more: a paid order that can still
+  be refunded stays. If it should end some day, give it an `[On(After = …)]` that leads to an end.
+- Its handlers have to say what happens `IfMissing` (RYK010), because an event can still arrive after that.
+- An event that starts a workflow starts a new one then, with the same ID. Timeouts that the old one left behind do not touch it.
+- For workflows that had ended before you added it, the time begins with the first look at them.
+- Both options change the schema of the workflow, so they need a migration. Its `Version` begins with a large number then, not with 1.
 
 ## Watching it run
 
@@ -466,13 +1032,34 @@ builder.Services.AddOpenTelemetry()
 | Metric | Measures | Tags |
 |---|---|---|
 | `ryoiki.feature.duration` | Features, in seconds | `ryoiki.module`, `ryoiki.feature`, `ryoiki.outcome` (`ok`, an error code or `exception`) |
-| `ryoiki.work.duration` | Events and jobs, in seconds | `ryoiki.module`, `ryoiki.work`, `ryoiki.outcome` (`done`, `retry`, `dead` or `exception`) |
+| `ryoiki.work.duration` | Events and jobs, in seconds | `ryoiki.module`, `ryoiki.work`, `ryoiki.outcome` (`done`, `skipped`, `retry`, `dead` or `exception`) |
+| `ryoiki.queue.waiting` | Events and jobs that are due, including those that run | `ryoiki.module`, `ryoiki.queue` |
+| `ryoiki.queue.dead` | Events and jobs that were given up | `ryoiki.module`, `ryoiki.queue` |
+
+The hosts whose workers are on read the last two from the database every 30 seconds, if someone collects them. All of them
+report the same number, so take the maximum and not the sum.
 
 `AddHealthChecks().AddRyoiki()` reports `Degraded` while any module has dead work, or work that is more than five minutes
-overdue. Do not use it to decide whether to restart a host: that does not bring a dead event back.
+overdue, or while this host has paused a queue. Work that a [key](#order) or a [limit](#queues) holds back counts as overdue too, so choose a
+longer time with `AddRyoiki(overdueAfter: …)` if that is normal for you. Do not use it to decide whether to restart a host: that does not bring a dead
+event back.
+
+Mark what you want to find a trace by with `[Traced]`:
+
+```csharp
+[Event("orders.order-placed", Key = nameof(OrderId))]
+public sealed partial record OrderPlaced([Traced] OrderId OrderId, Money Total);
+```
+
+Features, handlers and jobs with that message then have a tag `ryoiki.message.order_id`. A batch has one with all of its values.
+It works for texts, numbers, dates, enums, IDs and values in a command, query, event or `Args`. Others can read traces, so leave out
+what is personal. What is a [`[Secret]`](#secrets) cannot be traced.
 
 ## What is not covered
 
 Analyzers can be suppressed, and reflection or a hand-written `JsonSerializer.Deserialize<Order.Draft>` goes around every
-rule. Ryoiki prevents mistakes, not sabotage. It has no support for event sourcing, a database per tenant, message brokers or
-Native AOT.
+rule. Ryoiki prevents mistakes, not sabotage.
+
+It has no support for event sourcing, a database per tenant, message brokers or Native AOT. The HTTP side only speaks JSON, apart from
+forms, files and raw bodies, and has no versions of an API: give a new version a route of its own. The
+[comparison with Wolverine](wolverine.md#what-is-not-covered) has the reasons, and the smaller things that are missing.

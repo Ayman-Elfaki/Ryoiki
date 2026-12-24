@@ -7,6 +7,7 @@ using Boards;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Ryoiki.AspNetCore;
 using Ryoiki.EntityFrameworkCore;
@@ -324,14 +325,14 @@ public sealed class DataTests(Postgres postgres)
     private static StringContent Json(string json) => new(json, Encoding.UTF8, "application/json");
 
     internal static async Task<WebApplication> Server(
-        bool openApi = false, bool needsLogin = false, Action<WebApplicationBuilder>? configure = null, Action<WebApplication>? use = null)
+        bool openApi = false, bool needsLogin = false, Action<WebApplicationBuilder>? configure = null, Action<WebApplication>? use = null, string prefix = "")
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         FeatureEndpoints.AddServices(builder.Services);
         builder.Services.AddOpenApi(options => options.AddRyoiki());
         BoardsModule.ConfigureServices(builder.Services);
-        new RyoikiBuilder(builder.Services).UseDatabase((_, _) => { }).ConfigureWorkers(options => options.Enabled = false);
+        new RyoikiBuilder(builder.Services).UseDatabase((options, _) => options.UseNpgsql("Host=nowhere")).ConfigureWorkers(options => options.Enabled = false);
         if (needsLogin)
         {
             builder.Services.AddAuthentication("token").AddBearerToken("token");
@@ -346,7 +347,7 @@ public sealed class DataTests(Postgres postgres)
             app.UseAuthentication().UseAuthorization();
         }
 
-        BoardsModule.MapEndpoints(app);
+        BoardsModule.MapEndpoints(prefix == "" ? app : app.MapGroup(prefix));
         if (openApi)
         {
             app.MapOpenApi();

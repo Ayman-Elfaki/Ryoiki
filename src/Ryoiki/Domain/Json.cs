@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.ComponentModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 
 namespace Ryoiki;
 
@@ -95,4 +96,92 @@ internal sealed class CollectionJsonConverter : JsonConverterFactory
         public override void Write(Utf8JsonWriter writer, EntityList<T> value, JsonSerializerOptions options) =>
             WriteItems(writer, value, options);
     }
+}
+
+/// <summary>
+/// Validates value objects inside input that is deserialized as a whole. Their own converter does not, because it reads
+/// stored data.
+/// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class ParsingConverterFactory : JsonConverterFactory
+{
+    public override bool CanConvert(Type type) => Contract(type) is not null;
+
+    public override JsonConverter CreateConverter(Type type, JsonSerializerOptions options) =>
+        (JsonConverter)Activator.CreateInstance(
+            typeof(ParsingConverter<,>).MakeGenericType(type, Contract(type)!.GetGenericArguments()[1]))!;
+
+    private static Type? Contract(Type type) => type.GetInterfaces().FirstOrDefault(contract =>
+        contract.IsGenericType && contract.GetGenericTypeDefinition() == typeof(IValue<,>));
+}
+
+internal sealed class ParsingConverter<TValue, TPrimitive> : JsonConverter<TValue>
+    where TValue : class, IValue<TValue, TPrimitive>
+    where TPrimitive : notnull
+{
+    public override TValue Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+        Parse(JsonSerializer.Deserialize<TPrimitive>(ref reader, options));
+
+    public override TValue ReadAsPropertyName(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+        Parse(((JsonConverter<TPrimitive>)options.GetConverter(typeof(TPrimitive))).ReadAsPropertyName(ref reader, typeof(TPrimitive), options));
+
+    private static TValue Parse(TPrimitive? primitive) =>
+        TValue.Parse(primitive) switch
+        {
+            TValue value => value,
+            Error.Validation invalid => throw new InvalidValueException(
+                $"Contains an invalid {typeof(TValue).Name}. {string.Join(" ", invalid.Violations.Select(violation => violation.Message))}"),
+            Error error => throw new InvalidValueException(error.Message),
+        };
+
+    public override void Write(Utf8JsonWriter writer, TValue value, JsonSerializerOptions options) =>
+        JsonSerializer.Serialize(writer, value.Value, options);
+}
+
+/// <summary>A value breaks its rules. The message is for whoever sent it.</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class InvalidValueException(string message) : Exception(message);
+
+/// <summary>Reads as the framework does, and then has the last word about it.</summary>
+/// <param name="problem">Gets the value and its text, which is empty for a JSON number. Null when it is fine.</param>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class CheckedConverter<T>(Func<T, string, string?> problem) : JsonConverter<T> where T : struct
+{
+    private static readonly JsonSerializerOptions Plain = new(JsonSerializerDefaults.Web)
+    {
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
+        Converters = { new JsonStringEnumConverter(allowIntegerValues: false) },
+    };
+
+    public override T Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+    {
+        var text = reader.TokenType == JsonTokenType.String ? reader.GetString()! : "";
+        return Check(JsonSerializer.Deserialize<T>(ref reader, Plain), text);
+    }
+
+    public override T ReadAsPropertyName(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+    {
+        var text = reader.GetString()!;
+        return Check(((JsonConverter<T>)Plain.GetConverter(type)).ReadAsPropertyName(ref reader, type, Plain), text);
+    }
+
+    private T Check(T value, string text) => problem(value, text) is { } message ? throw new InvalidValueException(message) : value;
+
+    public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => JsonSerializer.Serialize(writer, value, Plain);
+}
+
+/// <summary>Times that a person or a client may write in a way that means something else than they think.</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public static class CheckedTimes
+{
+    public const string NeedsOffset = "Must be a date and time with an offset, such as 2027-01-31T12:00:00Z.";
+
+    public const string NeedsHours = "Must be hours:minutes:seconds, such as 00:30:00, or 1.00:00:00 for a day.";
+
+    /// <summary>Without an offset it would be another moment on every server that is in another time zone.</summary>
+    public static JsonConverter<DateTimeOffset> WithOffset { get; } = new CheckedConverter<DateTimeOffset>((_, text) =>
+        text.IndexOf('T') is >= 0 and var time && text.AsSpan(time).IndexOfAny('Z', '+', '-') >= 0 ? null : NeedsOffset);
+
+    /// <summary>A number alone would be days.</summary>
+    public static JsonConverter<TimeSpan> WithHours { get; } = new CheckedConverter<TimeSpan>((_, text) => text.Contains(':') ? null : NeedsHours);
 }

@@ -191,8 +191,15 @@ public static class Requests
         return order;
     }
 
-    public static Task<HttpResponseMessage> Pay(this HttpClient client, Guid order, decimal amount = 10) =>
-        client.PostAsJsonAsync("/payments", new { order, amount });
+    public static async Task<HttpResponseMessage> Pay(this HttpClient client, Guid order, decimal amount = 10, string? key = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/payments")
+        {
+            Content = JsonContent.Create(new { order, amount }),
+            Headers = { { "Idempotency-Key", key ?? $"{Guid.NewGuid()}" } },
+        };
+        return await client.SendAsync(request);
+    }
 
     public static async Task<JsonElement> Json(this HttpResponseMessage response) =>
         await response.Content.ReadFromJsonAsync<JsonElement>();

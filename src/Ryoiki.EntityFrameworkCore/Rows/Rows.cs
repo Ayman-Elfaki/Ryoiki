@@ -31,6 +31,13 @@ public interface IWorkflowRow : IAggregateRow
     long StateVersion { get; set; }
 }
 
+/// <summary>The root row of a workflow with a <see cref="WorkflowAttribute.KeepEnded"/>.</summary>
+public interface IEndingWorkflowRow : IWorkflowRow
+{
+    /// <summary>When it entered a state that nothing leads out of. Null while it goes on.</summary>
+    DateTimeOffset? EndedAt { get; set; }
+}
+
 /// <summary>The row of a child entity. Position keeps the order of the list it came from.</summary>
 public interface IEntityRow : IRow
 {
@@ -62,6 +69,15 @@ public interface IRowMapper<TAggregate, TId, TRow>
     }
 
     static virtual IReadOnlyList<StateTimeout> Timeouts(TAggregate aggregate) => [];
+
+    /// <summary>Whether nothing leads out of a state. Only asked about workflows that are deleted after they have ended.</summary>
+    static virtual bool IsEnded(string state) => false;
+
+    /// <summary>The row that remembers a step of a workflow. Null if it has no <see cref="WorkflowAttribute.History"/>.</summary>
+    /// <param name="row">After the step.</param>
+    /// <param name="from">The state before it. Null if it started the workflow.</param>
+    /// <param name="trigger">The event or timeout that led to it, if there was one.</param>
+    static virtual IRow? Step(TRow row, string? from, string? trigger, DateTimeOffset at) => null;
 }
 
 /// <summary>A job to schedule for a state of a workflow.</summary>

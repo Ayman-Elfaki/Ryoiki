@@ -324,13 +324,24 @@ internal sealed class BoardApp : IAsyncDisposable
 
     public string Connection { get; }
 
+    public IServiceProvider Services => _services;
+
+    /// <param name="join">Another host, whose database this one shares.</param>
     public static async Task<BoardApp> Start(
         Postgres postgres, BatchPlan? plan = null, Action<DbContextOptionsBuilder>? options = null,
         Action<NpgsqlDbContextOptionsBuilder>? database = null, HoldPlan? hold = null, Action<WorkerOptions>? workers = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null, Action<IServiceCollection>? replace = null, PingPlan? ping = null, MovePlan? move = null, CollectPlan? collect = null,
+        WatchPlan? watch = null, RegionPlan? region = null, BoardApp? join = null,
+        InvitationPlan? invitation = null)
     {
-        var connection = await postgres.CreateDatabase();
+        var connection = join?.Connection ?? await postgres.CreateDatabase();
         var services = new ServiceCollection().AddLogging().AddSingleton(plan ?? new BatchPlan((_, _) => []))
+            .AddSingleton(ping ?? new PingPlan((_, _) => Result.Ok))
+            .AddSingleton(move ?? new MovePlan((_, _, _) => Task.FromResult(Result.Ok)))
+            .AddSingleton(collect ?? new CollectPlan((_, _) => Task.FromResult(Result.Ok)))
+            .AddSingleton(watch ?? new WatchPlan())
+            .AddSingleton(region ?? new RegionPlan())
+            .AddSingleton(invitation ?? new InvitationPlan((_, _) => Task.FromResult(Result.Ok)))
             .AddSingleton(hold ?? new HoldPlan((_, _) => Task.CompletedTask)).AddSingleton(clock ?? TimeProvider.System);
         BoardsModule.ConfigureServices(services);
         new RyoikiBuilder(services).UseDatabase((builder, _) =>
@@ -342,7 +353,13 @@ internal sealed class BoardApp : IAsyncDisposable
             options.Enabled = false;
             workers?.Invoke(options);
         });
+        replace?.Invoke(services);
         var app = new BoardApp(connection, services.BuildServiceProvider());
+        if (join is not null)
+        {
+            return app;
+        }
+
         await app.In(async provider =>
         {
             await provider.GetRequiredService<BoardsDb>().GetService<IRelationalDatabaseCreator>().CreateTablesAsync();

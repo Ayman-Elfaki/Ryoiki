@@ -59,6 +59,22 @@ public sealed class CatalogTests(Postgres postgres)
         Assert.Equal(6, audit.GetArrayLength());
     }
 
+    /// <summary>The job runs later, in another module and without a request, but it is still known who caused it.</summary>
+    [Fact]
+    public async Task The_audit_log_knows_whose_order_reserved_the_stock()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var (customer, staff) = (shop.For(_customer), shop.For(Guid.NewGuid(), "staff"));
+        await Listed(staff, "A-1");
+        await customer.OpenAndPlace();
+        await shop.Services.RunDueWork(Token);
+
+        var audit = await (await staff.GetAsync("/audit", Token)).Json();
+        var entry = Assert.Single(audit.EnumerateArray(), entry => entry.GetProperty("feature").GetString() == "catalog.reserve-stock");
+        Assert.True(entry.GetProperty("succeeded").GetBoolean());
+        Assert.Equal(_customer, entry.GetProperty("by").GetGuid());
+    }
+
     [Fact]
     public async Task Two_products_cannot_have_the_same_sku()
     {
@@ -307,6 +323,25 @@ public sealed class CatalogTests(Postgres postgres)
     }
 
     [Fact]
+    public async Task An_order_for_something_that_is_no_longer_sold_is_reported_at_once()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var staff = shop.For(_customer, "staff");
+        var id = await Listed(staff, "A-1", stock: 10);
+        var client = shop.For(_customer);
+        var order = await client.Open();
+        (await Add(client, order, "A-1", 1)).EnsureSuccessStatusCode();
+        (await client.Place(order)).EnsureSuccessStatusCode();
+        (await staff.DeleteAsync($"/products/{id}", Token)).EnsureSuccessStatusCode();
+
+        var work = await shop.Services.Track(() => Task.CompletedTask, allowFailures: true, Token);
+        Assert.Empty(work.Attempts);
+        Assert.Equal(1, await shop.Scalar<int>("SELECT attempts FROM catalog.jobs WHERE name = 'reserve-stock' AND dead_at IS NOT NULL"));
+        Assert.Equal(1L, await shop.Scalar<long>("SELECT count(*) FROM catalog.outbox WHERE name = 'catalog.reservation-failed' AND done_at IS NOT NULL"));
+        Assert.Equal(1L, await shop.Scalar<long>("SELECT count(*) FROM orders.inbox WHERE handler = 'orders.ReportFailedReservation'"));
+    }
+
+    [Fact]
     public async Task The_price_comes_from_the_catalog_and_open_drafts_follow_it()
     {
         await using var shop = new ShopApp(await postgres.CreateDatabase());
@@ -418,7 +453,7 @@ public sealed class CatalogTests(Postgres postgres)
     }
 
     [Fact]
-    public async Task Dead_work_can_be_tried_again()
+    public async Task Dead_work_can_be_corrected_and_tried_again()
     {
         await using var shop = new ShopApp(await postgres.CreateDatabase(), workers: options => options.MaxAttempts = 1);
         var client = shop.For(_customer);
@@ -427,16 +462,49 @@ public sealed class CatalogTests(Postgres postgres)
         (await client.Pay(order, 1)).EnsureSuccessStatusCode();
         await shop.Services.RunDueWork(Token);
 
-        var dead = Assert.Single((await Queue("billing", "outbox")).GetProperty("latest").EnumerateArray());
-        Assert.Equal("dead", dead.GetProperty("state").GetString());
-        Assert.Contains("payment.too_low", dead.GetProperty("failure").GetString());
-        var retry = $"/demo/queues/billing/outbox/{dead.GetProperty("id").GetGuid()}/retry";
-        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync(retry, null, Token)).StatusCode);
+        // Paid less than it cost, so the amount is corrected.
+        const string path = "/ops/billing/events/dead";
+        var staff = shop.For(Guid.NewGuid(), "staff");
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(path, Token)).StatusCode);
+        var dead = Assert.Single((await (await staff.GetAsync(path, Token)).Json()).GetProperty("items").EnumerateArray());
+        Assert.Equal("payment.too_low", dead.GetProperty("kind").GetString());
+        var retry = $"{path}/{dead.GetProperty("id").GetGuid()}/retry";
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync(retry, null, Token)).StatusCode);
+        var payload = JsonSerializer.Deserialize<Dictionary<string, object>>(dead.GetProperty("payload").GetString()!)!;
+        payload["Amount"] = 10;
+        Assert.Equal(HttpStatusCode.NoContent, (await staff.PostAsJsonAsync(retry, new { payload }, Token)).StatusCode);
         Assert.Equal(1, (await Queue("billing", "outbox")).GetProperty("waiting").GetInt32());
-        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync(retry, null, Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await staff.PostAsync(retry, null, Token)).StatusCode);
+        await shop.Services.RunDueWork(Token);
+        Assert.Equal("Completed", await shop.Scalar<string>($"{Fulfilment}'{order}'"));
 
         async Task<JsonElement> Queue(string module, string name) => (await (await client.GetAsync("/demo/queues", Token)).Json())
             .EnumerateArray().Single(queue => queue.GetProperty("module").GetString() == module && queue.GetProperty("name").GetString() == name);
+    }
+
+    [Fact]
+    public async Task The_reminder_of_a_draft_moves_with_it_until_the_order_is_placed()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var client = shop.For(_customer);
+        await Listed(shop.For(Guid.NewGuid(), "staff"), "A-1", stock: 1);
+        var order = await client.Open();
+        Assert.Equal((1.0, ""), await Reminder());
+
+        shop.Clock.Advance(TimeSpan.FromHours(6));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await Add(client, order, "A-1", 2)).StatusCode);
+        Assert.Equal((1.0, ""), await Reminder());
+        (await Add(client, order, "A-1", 1)).EnsureSuccessStatusCode();
+        Assert.Equal((1.25, ""), await Reminder());
+
+        (await client.Place(order)).EnsureSuccessStatusCode();
+        Assert.Equal((1.25, "cancelled"), await Reminder());
+
+        async Task<(double Days, string Skipped)> Reminder()
+        {
+            var due = await shop.Scalar<DateTime>("SELECT due_at FROM orders.jobs WHERE name = 'remind-of-draft'");
+            return ((due - ShopApp.Start).TotalDays, await shop.Scalar<string>("SELECT coalesce(failure_kind, '') FROM orders.jobs WHERE name = 'remind-of-draft'"));
+        }
     }
 
     private static Task<HttpResponseMessage> List(HttpClient client, string sku, decimal price = 10, int stock = 10) =>

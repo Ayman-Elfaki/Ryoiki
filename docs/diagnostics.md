@@ -24,10 +24,24 @@ into an error, they enforce what C# alone cannot. Generated code is exempt. Edit
 
 Among others, it reports:
 
-- a `Verb.Get` feature, or one with a `Query`, that returns a `Decision` or takes an `IJobScheduler`, because reads never commit;
+- a `Verb.Get` or `Verb.Query` feature, or one with a `Query`, that returns a `Decision` or takes an `IJobScheduler`, because reads never commit;
 - a cron expression that could not be run, or that names a day none of its months has, such as `0 0 31 2 *`;
-- an `Every` or `After` that is not written as `[days.]hours:minutes[:seconds]`. .NET reads `24:00:00` as 24 days and `30` as 30 days, so write `1.00:00:00` for a day;
+- an `Every`, `After`, `UniqueFor`, `ExpiresAfter` or `KeepEnded` that is not written as `[days.]hours:minutes[:seconds]`. .NET reads `24:00:00` as 24 days and `30` as 30 days, so write `1.00:00:00` for a day;
 - an `[On(At = ...)]` that does not name a public `DateTimeOffset` property of its state, or that sets `After` as well;
+- a `Key` of a job that its `Args` do not have, or that might be written in two ways or not at all, such as a `decimal`, a time or anything that may be null;
+- the same for the `Key` of an event;
+- a `Batch` of less than 2, without `Args` or with `UniqueFor`, a `Handle` that takes one message instead of the whole batch or the other way round, and a batch
+  that loads by an ID or returns a list of decisions;
+- a `Timeout` of more than 49 days;
+- a `Unique` or `UniqueFor` without a `Key`, a `TimeZone` without a `Cron`, or an `ExpiresAfter` on a job with neither `Args` nor a schedule;
+- an `IfMissing` or `IfLate` on a method that starts a workflow or is a timeout, for an event that also starts the workflow, or that says something else than another state does about the same event;
+- an `[On]` of an event handler, not of a method of a workflow, that sets anything but `EveryHost`, such as `After` or `Key`;
+- an `[On(EveryHost = true)]` on a method of a workflow, or on a handler that returns a decision, takes an `IJobScheduler`, has a `GaveUp` or handles an event with
+  a `[Secret]`, because every host would do the same, or find the secret removed;
+- a `[Secret]` on something that is not a property of an event or `Args`, that is also `[Traced]`, or that is the `Key`;
+- a `[Form]` or a file in a `Verb.Query` feature, because no browser sends one with that method;
+- a `KeepEnded` on a workflow that never ends;
+- a handler of a workflow with `KeepEnded` whose event does not say what happens `IfMissing`, because it can arrive after the workflow was deleted;
 - a handler that returns a state instead of a decision, because nothing would be saved;
 - an event handler that returns a list of decisions, because they could not commit together with the event. A tuple or `AllOrNothing` can;
 - a route placeholder without a matching message property;
@@ -39,7 +53,11 @@ Among others, it reports:
 - a message or response with two properties whose names differ only in case, such as `UserID` and `UserId`;
 - a feature, handler, job, aggregate, policy or `[Service]` that is generic, private or named like a keyword, or whose message or
   response is private, because generated code could not name it;
-- a behavior, on the feature or its module, that is private or whose constraints the message or response does not meet;
+- a behavior, on the feature, handler, job or workflow or its module, that is private or whose constraints the message or response does not meet;
+- a behavior attribute without an `IBehavior` on a feature, or without an `IWorkBehavior` on an event handler, job or workflow, because it would never run;
+- a `Validate` that is there twice, does not take the message once, returns anything but violations, or takes a `[Load]`, an `IJobScheduler`, an `IUnitOfWork`
+  or a feature that commits, because it only checks;
+- a `[Traced]` on something that is not a property of a command, query, event or `Args`, or whose type is more than a single value;
 - a default in the message of a `Post`, `Put` or `Patch` feature that JSON cannot write: `default` of a date or another struct,
   `NaN` or infinity. The framework would fail to describe the whole API with it;
 - a property of a routed message that can be set but is not a parameter, because a request could not set it;
@@ -59,6 +77,21 @@ Among others, it reports:
 - a workflow event without exactly one property of the workflow's ID type;
 - a workflow with two handlers for the same event in one state, or two that start it, because only one could be called;
 - a workflow that finds itself by a different `Key` for the same event in different states, because the state is not known yet;
+- an `[OnError]` without a code, with two rules for the same thing, for a private exception, or on something else than an event handler, a job or a
+  workflow, because nothing would ask it. A feature answers its caller instead;
+- a `Reaction.Pause` that does not say for how long, or another reaction that does;
+- a `GaveUp` that is not static, takes anything but the message and a `Failure`, or returns something else than an event, or one that takes a `Failure` on a feature or workflow, which cannot give up;
+- a `[RetryOnConflict]` on a read, on a feature that returns a plain list of decisions, on anything but a feature, or that never retries;
+- an `[Idempotent]` without a route, on a read, next to `[Public]`, on a feature that returns a plain list of decisions or something that JSON cannot read again, on anything but a feature, or with an invalid `KeepFor`;
+- a `[ValidateOnly]` without a route, on a read, next to a message property of that name, or on anything but a feature;
+- an `[IfMatch]` that is not a `long` or `long?`, that no `[Load(Version = …)]` compares, that is there twice or also in the route, or that is not in the `Command` of a feature with a route;
+- a `[Header]`, `[Cookie]` or `[RawBody]` that is not in the message of a feature with a route, that is next to another one or also in the route, that has the name of another one or none that HTTP allows, or that holds something its place cannot;
+- a `[RawBody]` that is a `Stream` on a feature that is `[Idempotent]` or has a `[RetryOnConflict]`, because it can be read only once;
+- a `[Form]` or an `IFormFile` without a body to come from, next to a `[RawBody]`, or with a record or dictionary in the same message; an `IFormFile` anywhere but in the message itself;
+- a `Change<T>` in a route, a query string, a form or a header, or in a response;
+- a `[Streamed]` without a route, on a feature that commits, or that does not return an `IAsyncEnumerable<T>`, and an `SseItem<T>` that is not sent as an event;
+- a `Created` or `Accepted` from a read or a feature without a route;
+- an `[ETag]` that is there twice, that is not a whole number, a string, a `Guid`, an enum, an ID or a `[Value]` of one of these, or that is in a type of a feature which it does not answer with;
 - two handlers, jobs, events or endpoints with the same name;
 - two features with the same verb and route. Different placeholder names or letter case do not make a route different.
 
@@ -80,7 +113,7 @@ their parameters alone. Of a class from another assembly only the public part is
 
 A column is named like its property, in snake_case. So `UserID` and `UserId` would both be `user_id`, and `ID` would be the
 column of the `Id`. The names `State`, `Version` and `StateVersion` are taken in a state, `ParentId` and `Position` in an entity,
-and `CreatedAt` and `UpdatedAt` in a state of an aggregate that is `Stamped`.
+`CreatedAt` and `UpdatedAt` in a state of an aggregate that is `Stamped`, and `EndedAt` in one of a workflow with `KeepEnded`.
 A property cannot be named like a keyword either, such as `@class`.
 
 PostgreSQL shortens names to 63 characters. That does no harm, unless two columns or tables of that length begin the same. Creating
@@ -89,8 +122,9 @@ the tables fails then.
 ## RYK008: table names
 
 The table of an aggregate or workflow is its name in the plural, and the table of its child entities is its name followed by
-the property's: `Cart.Items` is stored in `cart_items`, and so would be an aggregate named `CartItem`. `outbox`, `jobs` and
-`inbox` belong to the module itself, so an aggregate cannot be named `Job`.
+the property's: `Cart.Items` is stored in `cart_items`, and so would be an aggregate named `CartItem`. The steps of a workflow
+`Parcel` with a `History` are in `parcel_history`. `outbox`, `jobs`,
+`inbox`, `work_keys`, `work_locks`, `work_limits` and `work_schedules` belong to the module itself, so an aggregate cannot be named `Job`.
 
 ## RYK011 in detail
 

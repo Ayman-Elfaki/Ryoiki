@@ -55,15 +55,6 @@ public static class DemoEndpoints
             return queues;
         });
 
-        demo.MapPost("/queues/{module}/{queue}/{id:guid}/retry", async (
-            string module, string queue, Guid id, IServiceProvider services, DemoClock clock, CancellationToken cancellationToken) =>
-            Databases(services).FirstOrDefault(entry => entry.Module == module).Db is { } db
-            && await (queue == "outbox"
-                ? Retry<OutboxRow>(db, id, clock.GetUtcNow(), cancellationToken)
-                : Retry<JobRow>(db, id, clock.GetUtcNow(), cancellationToken)) == 1
-                ? Results.NoContent()
-                : Results.NotFound());
-
         demo.MapPost("/old-event", async (OrdersDb db, DemoClock clock, CancellationToken cancellationToken) =>
         {
             var order = OrderId.New();
@@ -108,17 +99,11 @@ public static class DemoEndpoints
             [.. latest.Select(row => new Work(
                 row.Id,
                 row.Name,
-                row switch { { DeadAt: not null } => "dead", { DoneAt: not null } => "done", { Failure: not null } => "retry", _ => "waiting" },
+                row switch { { DeadAt: not null } => "dead", { DoneAt: not null, Failure: not null } => "skipped", { DoneAt: not null } => "done", { Failure: not null } => "retry", _ => "waiting" },
                 row.Attempts,
                 row.CreatedAt,
                 row.DueAt,
                 row.Failure,
                 row.TraceParent?.Split('-')[1]))]);
     }
-
-    /// <summary>What the documentation says to do with dead work: clear why it was given up, and it is tried again.</summary>
-    private static Task<int> Retry<TRow>(ModuleDbContext db, Guid id, DateTimeOffset now, CancellationToken cancellationToken)
-        where TRow : QueueRow => db.Set<TRow>().Where(row => row.Id == id && row.DeadAt != null).ExecuteUpdateAsync(
-            set => set.SetProperty(row => row.DeadAt, (DateTimeOffset?)null).SetProperty(row => row.Attempts, 0).SetProperty(row => row.DueAt, now),
-            cancellationToken);
 }

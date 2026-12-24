@@ -58,8 +58,46 @@ internal static class DomainParser
 
     public static EventModel? Event(INamedTypeSymbol type, AttributeData attribute) =>
         attribute.ConstructorArguments.FirstOrDefault().Value is string name
-            ? new EventModel(type.Declaration(), name, Version(attribute))
+            ? new EventModel(type.Declaration(), name, Version(attribute), EventKey(type, attribute)?.Name.Escaped(), EventKey(type, attribute)?.Type.Name ?? "")
             : null;
+
+    /// <summary>The property that an event is about, unless it has none or one that cannot be used.</summary>
+    public static IPropertySymbol? EventKey(INamedTypeSymbol type, AttributeData attribute) =>
+        attribute.Named<string>("Key") is { } key
+            ? type.PublicProperties().FirstOrDefault(property => property.Name == key && IsKey(property.Type))
+            : null;
+
+    public const string KeyTypes = "It must be an ID, a string, a Guid, a whole number, an enum or a [Value] of one of these, and never null, so that the same key is always written the same way";
+
+    /// <summary>Whether equal values are always written the same way, which is not so for decimals or times.</summary>
+    public static bool IsKey(ITypeSymbol type) => type.NullableAnnotation != NullableAnnotation.Annotated && type switch
+    {
+        { TypeKind: TypeKind.Enum } => true,
+        { SpecialType: SpecialType.System_String or (>= SpecialType.System_SByte and <= SpecialType.System_UInt64) } => true,
+        _ => type.Has("IdAttribute") || type.FullName() == "global::System.Guid"
+            || (type.Attribute("ValueAttribute`1") is { AttributeClass.TypeArguments: [var primitive] } && IsKey(primitive)),
+    };
+
+    /// <summary>The properties of a message with <c>[Traced]</c>. On a record it is often written on a parameter, also in a compiled assembly.</summary>
+    public static IEnumerable<IPropertySymbol> TracedProperties(ITypeSymbol message) => Marked(message, "TracedAttribute");
+
+    /// <summary>The public properties with an attribute, whether it is written on the property or on the parameter that makes it.</summary>
+    public static IEnumerable<IPropertySymbol> Marked(ITypeSymbol owner, string attribute) => owner.PublicProperties().Where(property =>
+        property.Has(attribute) || (owner is INamedTypeSymbol type && type.InstanceConstructors.Any(constructor => constructor.Parameters.Any(parameter =>
+            parameter.Name == property.Name && parameter.Has(attribute) && SymbolEqualityComparer.Default.Equals(parameter.Type, property.Type)))));
+
+    public static IEnumerable<TracedModel> Traced(ITypeSymbol? message) => message is null ? [] : TracedProperties(message)
+        .Where(property => IsTraceable(property.Type)).Select(property => new TracedModel(property.Name.Escaped(), SnakeCase(property.Name)));
+
+    /// <summary>Whether a value of the type is a short text.</summary>
+    public static bool IsTraceable(ITypeSymbol type) => type.Unwrap().Type is var plain
+        && (IsPrimitive(plain) || plain.TypeKind == TypeKind.Enum || plain.SpecialType == SpecialType.System_Decimal
+            || plain.Has("IdAttribute") || plain.Has("ValueAttribute`1"));
+
+    private static string SnakeCase(string name) => string.Concat(name.Select((c, i) =>
+        char.IsUpper(c) && i > 0 && (!char.IsUpper(name[i - 1]) || (i + 1 < name.Length && char.IsLower(name[i + 1])))
+            ? "_" + char.ToLowerInvariant(c)
+            : char.ToLowerInvariant(c).ToString()));
 
     public static int Version(AttributeData attribute) =>
         attribute.NamedArguments.Any(argument => argument.Key == "Version") ? attribute.Named<int>("Version") : 1;
@@ -91,7 +129,11 @@ internal static class DomainParser
                 lifecycle?.ReachableFrom(state).Select(later => later.Name).OrderBy(name => name, StringComparer.Ordinal).ToEquatable() ?? default)).ToEquatable(),
             isWorkflow,
             IsStamped(type),
-            (isWorkflow ? WorkflowParser.Handlers(type, id, null) : []).ToEquatable());
+            (isWorkflow ? WorkflowParser.Handlers(type, id, null) : []).ToEquatable(),
+            (isWorkflow && HandlerParser.FailureRules(type, null) is { } rules ? rules : []).ToEquatable(),
+            (isWorkflow && HandlerParser.Behaviors(type, null) is var (_, work) ? work : []).ToEquatable(),
+            WorkflowParser.HasHistory(type),
+            isWorkflow ? WorkflowParser.Retention(type, null) : null);
     }
 
     public static PropertyModel Property(IParameterSymbol parameter, int depth = 0)
@@ -174,7 +216,57 @@ internal static class WorkflowParser
             }
         }
 
+        if (report is not null && workflow.Attribute("WorkflowAttribute")?.Named<string>("KeepEnded") is not null)
+        {
+            // Those that start a workflow find none anyway.
+            foreach (var group in handlers.Where(handler => handler.Event is not null).GroupBy(handler => handler.Event)
+                .Where(group => group.All(handler => handler.State is not null && handler.IgnoresMissing is null)))
+            {
+                var first = group.First();
+                var state = workflow.States().First(state => state.Name == first.State);
+                report(state.GetMembers(first.Method).First(), $"{workflow.Name}.{first.Method} has to say what happens IfMissing, because the workflow is deleted some time after it has ended and the event can still arrive then. Use Otherwise.Ignore, or Otherwise.Fail if the event may also come before the workflow starts");
+            }
+        }
+
         return handlers;
+    }
+
+    public static bool HasHistory(INamedTypeSymbol type) => type.Attribute("WorkflowAttribute")?.Named<bool>("History") == true;
+
+    /// <summary>When a workflow is deleted, or null if it is not.</summary>
+    public static RetentionModel? Retention(INamedTypeSymbol workflow, Action<ISymbol, string>? report)
+    {
+        if (workflow.Attribute("WorkflowAttribute")?.Named<string>("KeepEnded") is not { } keep)
+        {
+            return null;
+        }
+
+        if (!Duration.TryParse(keep, out var time))
+        {
+            report?.Invoke(workflow, $"{workflow.Name} has an invalid KeepEnded '{keep}'. {Duration.Format}");
+            return null;
+        }
+
+        var states = workflow.States().ToList();
+        var lifecycle = new Lifecycle(workflow, states);
+        var ended = states.Where(lifecycle.IsEnd).Select(state => state.Name).ToEquatable();
+        if (ended.Count == 0)
+        {
+            report?.Invoke(workflow, $"{workflow.Name} sets KeepEnded, but never ends, because there is something to do in each of its states. Add a state without any methods that return a Decision, or remove KeepEnded");
+            return null;
+        }
+
+        return new RetentionModel(time.Ticks, ended);
+    }
+
+    /// <summary>What the behaviors around a workflow get to see: every event, and the arguments of its timeouts.</summary>
+    public static IEnumerable<Wrapped> Wrapped(INamedTypeSymbol workflow, Compilation compilation)
+    {
+        var methods = workflow.States().Prepend(workflow).SelectMany(type => type.GetMembers().OfType<IMethodSymbol>())
+            .Where(method => method.Has("OnAttribute")).ToList();
+        var messages = methods.SelectMany(method => method.Parameters).Select(parameter => parameter.Type).Distinct<ITypeSymbol>(SymbolEqualityComparer.Default);
+        return messages.Concat(methods.Any(method => method.Parameters.IsEmpty) && compilation.GetTypeByMetadataName("Ryoiki.TimeoutArgs") is { } timeout ? [timeout] : [])
+            .Select(message => new Wrapped(workflow, message, null));
     }
 
     /// <summary>Of two handlers for an event in one state only one could be called, and its workflow is found before its state is known.</summary>
@@ -185,8 +277,18 @@ internal static class WorkflowParser
                 ? $"handles the same event as {same.Method}{(added.State is null ? ", which already starts the workflow" : " in the same state")}. Combine them"
             : others.FirstOrDefault(handler => handler.Key != added.Key) is { } other
                 ? $"finds the workflow by {added.Key}, but {other.Method} finds it by {other.Key} for the same event. Use one Key"
+            : (added.IgnoresMissing ?? added.IgnoresLate) is not null && others.FirstOrDefault(handler => handler.State is null) is { } start
+                ? $"says what happens to an event that is missing its workflow or late, but {start.Method} starts the workflow with the same event, so it never is. Remove IfMissing and IfLate"
+            : others.FirstOrDefault(handler => Differ(handler.IgnoresMissing, added.IgnoresMissing) || Differ(handler.IgnoresLate, added.IgnoresLate)) is { } contrary
+                ? $"and {contrary.State}.{contrary.Method} disagree about what happens to the same event. IfMissing and IfLate go for the event in all states, so say it once"
             : null;
+
+        static bool Differ(bool? one, bool? two) => one is not null && two is not null && one != two;
     }
+
+    /// <summary>What is said about an event that cannot be handled. Null if nothing is.</summary>
+    private static bool? Ignores(AttributeData on, string name) =>
+        on.NamedArguments.Where(argument => argument.Key == name).Select(argument => (bool?)(argument.Value.Value is 1)).FirstOrDefault();
 
     private static WorkflowHandler? Handler(
         INamedTypeSymbol workflow, INamedTypeSymbol type, IMethodSymbol method, AttributeData on, INamedTypeSymbol id,
@@ -209,6 +311,17 @@ internal static class WorkflowParser
             return Fail($"must return a Decision about {workflow.Name}");
         }
 
+        if (on.Named<bool>("EveryHost"))
+        {
+            return Fail("cannot run on every host, because there is only one instance of the workflow. EveryHost is for event handlers of their own");
+        }
+
+        var (ignoresMissing, ignoresLate) = (Ignores(on, "IfMissing"), Ignores(on, "IfLate"));
+        if (isStart && (ignoresMissing ?? ignoresLate) is not null)
+        {
+            return Fail("starts the workflow, so its event is never without one or late. Remove IfMissing and IfLate");
+        }
+
         var (after, at) = (on.Named<string>("After"), on.Named<string>("At"));
         if (after is not null && at is not null)
         {
@@ -219,6 +332,7 @@ internal static class WorkflowParser
         {
             var timer = after is not null ? "After" : "At";
             return isStart ? Fail($"cannot use {timer}, because there is no state to wait in")
+                : (ignoresMissing ?? ignoresLate) is not null ? Fail($"cannot use IfMissing or IfLate with {timer}. A timeout that comes too late does nothing anyway")
                 : !method.Parameters.IsEmpty ? Fail($"must not have parameters when it uses {timer}")
                 : at is not null
                     ? type.PublicProperties().Any(property => property.Name == at && IsTime(property.Type))
@@ -241,7 +355,8 @@ internal static class WorkflowParser
         return keys is [var single]
             ? new WorkflowHandler(
                 method.Name, isStart ? null : type.Name, isStart ? null : type.FullName(), @event.FullName(),
-                data.ConstructorArguments[0].Value as string ?? "", DomainParser.Version(data), single.Name, 0)
+                data.ConstructorArguments[0].Value as string ?? "", DomainParser.Version(data), single.Name, 0,
+                Traced: DomainParser.Traced(@event).ToEquatable(), IgnoresMissing: ignoresMissing, IgnoresLate: ignoresLate)
             : Fail(keys.Count == 0
                 ? $"handles {@event.Name}, which has no {(key is null ? "" : key + " ")}property of type {id.Name} to find the workflow by"
                 : $"handles {@event.Name}, which has several {id.Name} properties; choose one with Key");

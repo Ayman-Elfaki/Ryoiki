@@ -196,6 +196,16 @@ public sealed class CoreTests
             options => options.Queue("slow", queue => queue.Parallelism = 0),
             options => options.Queue("slow", queue => queue.LeaseDuration = TimeSpan.Zero),
             options => options.Queue("slow", queue => queue.MaxAttempts = 0),
+            options => options.Jitter = -0.1,
+            options => options.Jitter = 11,
+            options => options.Breaker = new(0, 1, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1)),
+            options => options.Breaker = new(1.1, 1, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1)),
+            options => options.Breaker = new(0.5, 0, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1)),
+            options => options.Breaker = new(0.5, 1, TimeSpan.Zero, TimeSpan.FromMinutes(1)),
+            options => options.Queue("slow", queue => queue.Breaker = new(0.5, 1, TimeSpan.FromMinutes(1), TimeSpan.Zero)),
+            options => options.Queue("slow", queue => queue.Limit = new(0, TimeSpan.FromMinutes(1))),
+            options => options.Queue("slow", queue => queue.Limit = new(1, TimeSpan.Zero)),
+            options => options.Events(events => events.Parallelism = 0),
         ];
 
         Assert.All(wrong, configure => Assert.Throws<ArgumentOutOfRangeException>(
@@ -208,7 +218,9 @@ public sealed class CoreTests
     {
         var options = new WorkerOptions();
         var waits = Enumerable.Range(1, options.MaxAttempts - 1).Select(options.RetryDelay);
-        Assert.InRange(waits.Aggregate(TimeSpan.Zero, (sum, wait) => sum + wait), TimeSpan.FromMinutes(40), TimeSpan.FromHours(1));
+        var shortest = waits.Aggregate(TimeSpan.Zero, (sum, wait) => sum + wait);
+        Assert.InRange(shortest, TimeSpan.FromMinutes(40), TimeSpan.FromHours(1));
+        Assert.InRange(shortest * (1 + options.Jitter), TimeSpan.FromMinutes(40), TimeSpan.FromHours(1));
     }
 
     [Fact]
@@ -242,6 +254,46 @@ public sealed class CoreTests
         Assert.Equal(byId, JsonSerializer.Deserialize<ImmutableDictionary<OrderId, int>>(JsonSerializer.Serialize(byId))!);
         Assert.Equal(bySku, JsonSerializer.Deserialize<ImmutableDictionary<Sku, int>>(JsonSerializer.Serialize(bySku))!);
         Assert.Equal(byQuantity, JsonSerializer.Deserialize<ImmutableDictionary<Quantity, int>>(JsonSerializer.Serialize(byQuantity))!);
+    }
+
+    /// <summary>A job is found again by its key, so it must not depend on where that was written.</summary>
+    [Fact]
+    public void The_key_of_a_job_is_the_same_everywhere()
+    {
+        var id = OrderId.New();
+        Assert.Equal(id.Value.ToString("D"), JobKey.Of(id));
+        Assert.Equal("A-1", JobKey.Of(Value(Sku.Parse("a-1"))));
+        Assert.Equal("Monday", JobKey.Of(DayOfWeek.Monday));
+
+        var negative = new System.Globalization.CultureInfo("") { NumberFormat = { NegativeSign = "~" } };
+        var before = System.Globalization.CultureInfo.CurrentCulture;
+        System.Globalization.CultureInfo.CurrentCulture = negative;
+        try
+        {
+            Assert.Equal("-5", JobKey.Of(-5L));
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = before;
+        }
+
+        // Its column holds 200 characters, and PostgreSQL no null character.
+        var texts = new[] { new string('a', 200), new string('a', 201), new string('a', 202), "\0" };
+        Assert.Equal(4, texts.Select(JobKey.Of).Distinct().Count());
+        Assert.All(texts.Select(JobKey.Of), key => Assert.True(key.Length <= 200 && !key.Contains('\0')));
+    }
+
+    /// <summary>Several events share an order, but an order and a customer with the same ID have nothing to do with each other.</summary>
+    [Fact]
+    public void The_key_of_an_event_tells_what_kind_of_thing_it_is_about()
+    {
+        var id = OrderId.New();
+        var customer = CustomerId.New();
+        IEvent cancelled = new OrderCancelled(id, "why"), overdue = new PaymentOverdue(id);
+        Assert.Equal($"OrderId:{id.Value:D}", cancelled.EventKey);
+        Assert.Equal(cancelled.EventKey, overdue.EventKey);
+        Assert.NotEqual(JobKey.Typed(nameof(OrderId), id), JobKey.Typed(nameof(CustomerId), id));
+        Assert.True(JobKey.Typed(new string('a', 300), customer).Length <= 200);
     }
 
     private static Decision<Order.Draft> Draft() => Order.Open(OrderId.New(), CustomerId.New(), null, Now);

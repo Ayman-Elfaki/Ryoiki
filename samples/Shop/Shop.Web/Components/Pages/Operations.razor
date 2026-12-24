@@ -64,7 +64,7 @@
         {
             <div class="scroll">
                 <table class="grid">
-                    <thead><tr><th>Name</th><th>State</th><th class="number">Attempts</th><th>Due</th><th>Failure</th><th>Trace</th><th><span class="hidden">Retry</span></th></tr></thead>
+                    <thead><tr><th>Name</th><th>State</th><th class="number">Attempts</th><th>Due</th><th>Failure</th><th>Trace</th></tr></thead>
                     <tbody>
                         @foreach (var work in selected.Latest)
                         {
@@ -75,11 +75,99 @@
                                 <td>@work.DueAt.ToString("MM-dd HH:mm:ss")</td>
                                 <td class="wide">@work.Failure</td>
                                 <td><code title="@work.TraceId">@work.TraceId?[..8]</code></td>
-                                <td>@if (work.State == "dead") { <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Disabled="IsBusy" OnClick="() => Retry(selected, work)">Try again</BbButton> }</td>
                             </tr>
                         }
                     </tbody>
                 </table>
+            </div>
+        }
+    }
+}
+
+@if (_schedules is { Count: > 0 })
+{
+    <h2>Schedules</h2>
+    <div class="scroll">
+        <table class="grid">
+            <thead><tr><th>Module</th><th>Job</th><th>Runs</th><th>Last</th><th>Next</th><th><span class="hidden">Actions</span></th></tr></thead>
+            <tbody>
+                @foreach (var recurring in _schedules)
+                {
+                    var schedule = recurring.Schedule;
+                    <tr @key="recurring.Path">
+                        <td>@recurring.Module</td>
+                        <td>@schedule.Job</td>
+                        <td>@(schedule.Cron is null ? $"every {schedule.Every}" : $"{schedule.Cron} {schedule.TimeZone ?? "UTC"}")</td>
+                        <td>@schedule.LastDone?.ToString("MM-dd HH:mm:ss")</td>
+                        <td>@if (schedule.PausedAt is null) { @schedule.Next?.ToString("MM-dd HH:mm:ss") } else { <BbBadge Variant="BadgeVariant.SoftWarning">Paused</BbBadge> }</td>
+                        <td>
+                            <div class="actions">
+                                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Disabled="IsBusy" AriaLabel="@($"Run {schedule.Job} now")" OnClick="@(() => Change(recurring, "trigger", $"{schedule.Job} runs now."))">Run now</BbButton>
+                                @if (schedule.PausedAt is null)
+                                {
+                                    <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Disabled="IsBusy" AriaLabel="@($"Pause {schedule.Job}")" OnClick="@(() => Change(recurring, "pause", $"{schedule.Job} is paused."))">Pause</BbButton>
+                                }
+                                else
+                                {
+                                    <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Disabled="IsBusy" AriaLabel="@($"Resume {schedule.Job}")" OnClick="@(() => Change(recurring, "resume", $"{schedule.Job} goes on."))">Resume</BbButton>
+                                }
+                            </div>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@if (_refused is { } refused)
+{
+    <h2>Schedules and dead work</h2>
+    <Refusal Problem="refused" Hint="It shows the data of all customers, so only staff may see it. Switch to Sam at the top." />
+}
+else if (_groups is { Count: > 0 })
+{
+    <h2>Dead work</h2>
+    <div class="scroll">
+        <table class="grid">
+            <thead><tr><th>Module</th><th>Name</th><th>Cause</th><th class="number">Count</th><th>Last</th><th><span class="hidden">Actions</span></th></tr></thead>
+            <tbody>
+                @foreach (var group in _groups)
+                {
+                    <tr @key="group.Key" class="@(group.Key == _opened ? "selected" : null)">
+                        <td>@group.Module</td>
+                        <td>@group.Group.Name</td>
+                        <td class="wide"><code>@group.Group.Kind</code></td>
+                        <td class="number">@group.Group.Count</td>
+                        <td>@group.Group.Last.ToString("MM-dd HH:mm:ss")</td>
+                        <td>
+                            <div class="actions">
+                                <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" AriaLabel="@($"Show dead {group.Group.Name}")" OnClick="() => Show(group)">Show</BbButton>
+                                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Disabled="IsBusy" OnClick="() => Retry(group)">Try all again</BbButton>
+                                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Disabled="IsBusy" OnClick="() => Discard(group)">Discard all</BbButton>
+                            </div>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+
+    @if (Opened is { } opened)
+    {
+        @foreach (var item in _dead)
+        {
+            <div class="bar" @key="item.Id">
+                <div class="wide">
+                    <div>@item.Failure</div>
+                    <div class="muted">Given up at @item.DeadAt.ToString("MM-dd HH:mm:ss") after @item.Attempts attempts</div>
+                    @if (item.Payload is not null)
+                    {
+                        <label class="muted" for="@($"payload-{item.Id}")">Data</label>
+                        <BbInput Id="@($"payload-{item.Id}")" UpdateTiming="UpdateTiming.Immediate" Value="@Edited(item)" ValueChanged="@(value => _edits[item.Id] = value ?? "")" />
+                    }
+                </div>
+                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Disabled="IsBusy" OnClick="() => Retry(opened, item)">@(Edited(item) == item.Payload ? "Try again" : "Correct and try again")</BbButton>
             </div>
         }
     }
@@ -114,10 +202,11 @@
 }
 
 <Behind>
-    <Part Name="Outbox and jobs" File="Shop.Host/Demo/DemoEndpoints.cs">Events and jobs are rows, saved in the same commit as the decision that caused them. Work that keeps failing is given up and stays as dead.</Part>
+    <Part Name="MapRyoikiOperations" File="Shop.Host/Program.cs">Lists dead work by cause, tries it again, corrects its data and discards it. Pauses recurring jobs and runs them at once. A policy decides who may do that.</Part>
+    <Part Name="Outbox and jobs" File="Shop.Host/Demo/DemoEndpoints.cs">Events and jobs are rows, saved in the same commit as the decision that caused them. Work that keeps failing is given up and stays as dead. The latest of each queue is only shown in development.</Part>
     <Part Name="IEventTransport" File="Shop.Host/Demo/DemoServices.cs">Replaced by one that also writes down each delivery. One for a message broker would take the same place.</Part>
     <Part Name="TimeProvider" File="Shop.Host/Demo/DemoServices.cs">Ryoiki asks it for the time everywhere, so a clock that can be moved is enough to test three days.</Part>
-    <Part Name="ConfigureWorkers" File="Shop.Host/Program.cs">Gives up after 4 attempts here instead of 8, and forgets finished work after 7 days.</Part>
+    <Part Name="ConfigureWorkers" File="Shop.Host/Program.cs">Gives up after 4 attempts here instead of 16, and forgets finished work after 7 days.</Part>
     <Part Name="AddRyoiki()" File="Shop.Host/Program.cs">The health check is degraded while there is dead work. Traces and <code>ryoiki.*</code> metrics are in the Aspire dashboard.</Part>
 </Behind>
 
@@ -127,6 +216,12 @@
     private IReadOnlyList<WorkQueue>? _queues;
     private IReadOnlyList<DeliveredEvent>? _events;
     private string? _selected;
+    private IReadOnlyList<ModuleSchedule>? _schedules;
+    private IReadOnlyList<DeadWorkGroup>? _groups;
+    private IReadOnlyList<DeadItem> _dead = [];
+    private Problem? _refused;
+    private string? _opened;
+    private readonly Dictionary<Guid, string> _edits = [];
 
     protected override bool IsLive => true;
 
@@ -134,13 +229,15 @@
     private WorkQueue? Selected =>
         _queues?.FirstOrDefault(queue => $"{queue.Module}/{queue.Name}" == _selected) ?? _queues?.OrderByDescending(queue => queue.Dead).FirstOrDefault();
 
+    private DeadWorkGroup? Opened => _groups?.FirstOrDefault(group => group.Key == _opened);
+
     protected override async Task Load()
     {
         var clock = await Shop.Get("/demo/clock");
         Problem = clock.Problem;
         if (!clock.Ok)
         {
-            (_clock, _queues, _events) = (null, null, null);
+            (_clock, _queues, _events, _schedules, _groups, _refused) = (null, null, null, null, null, null);
             return;
         }
 
@@ -148,14 +245,95 @@
         _health = (await Shop.Get("/health")).Body;
         _queues = await Shop.Get("/demo/queues") is { Ok: true } queues ? queues.Read<IReadOnlyList<WorkQueue>>() : _queues;
         _events = await Shop.Get("/demo/events") is { Ok: true } events ? events.Read<IReadOnlyList<DeliveredEvent>>() : _events;
+        if (await LoadSchedules())
+        {
+            await LoadDead();
+        }
     }
+
+    /// <summary>False if this user may not see them. The same goes for dead work then.</summary>
+    private async Task<bool> LoadSchedules()
+    {
+        List<ModuleSchedule> all = [];
+        foreach (var module in _queues?.Select(queue => queue.Module).Distinct() ?? [])
+        {
+            var schedules = await Shop.Get($"/ops/{module}/schedules");
+            if (!schedules.Ok)
+            {
+                (_refused, _schedules, _groups, _dead) = (schedules.Problem, null, null, []);
+                return false;
+            }
+
+            all.AddRange(schedules.Read<IReadOnlyList<Schedule>>().Select(schedule => new ModuleSchedule(module, schedule)));
+        }
+
+        (_refused, _schedules) = (null, all);
+        return true;
+    }
+
+    private async Task LoadDead()
+    {
+        List<DeadWorkGroup> all = [];
+        foreach (var queue in _queues?.Where(queue => queue.Dead > 0) ?? [])
+        {
+            var path = $"/ops/{queue.Module}/{(queue.Name == "outbox" ? "events" : "jobs")}/dead";
+            var groups = await Shop.Get($"{path}/groups");
+            if (!groups.Ok)
+            {
+                (_refused, _groups, _dead) = (groups.Problem, null, []);
+                return;
+            }
+
+            all.AddRange(groups.Read<IReadOnlyList<DeadGroup>>().Select(group => new DeadWorkGroup(queue.Module, path, group)));
+        }
+
+        (_refused, _groups) = (null, all);
+        _dead = Opened is { } opened && await Shop.Get(
+            $"{opened.Path}?name={Uri.EscapeDataString(opened.Group.Name)}&kind={Uri.EscapeDataString(opened.Group.Kind)}") is { Ok: true } dead
+            ? dead.Read<Page<DeadItem>>().Items
+            : [];
+    }
+
+    private Task Change(ModuleSchedule recurring, string what, string done) => Do(() => Shop.Post($"{recurring.Path}/{what}", null), done);
 
     private Task Advance(int hours, string done) => Do(() => Shop.Post("/demo/clock", new { Hours = hours }), done);
 
-    private Task Retry(WorkQueue queue, WorkItem work)
+    private string? Edited(DeadItem item) => _edits.GetValueOrDefault(item.Id) ?? item.Payload;
+
+    private Task Show(DeadWorkGroup group)
     {
-        // Stay here to see it run, also when this queue has no more dead work.
-        _selected = $"{queue.Module}/{queue.Name}";
-        return Do(() => Shop.Post($"/demo/queues/{queue.Module}/{queue.Name}/{work.Id}/retry"), $"{work.Name} runs again.");
+        _opened = _opened == group.Key ? null : group.Key;
+        return Refresh();
+    }
+
+    private Task Retry(DeadWorkGroup group) => Change(group, "retry", $"{group.Group.Name} runs again.");
+
+    private Task Discard(DeadWorkGroup group) => Change(group, "discard", $"{group.Group.Name} is gone.");
+
+    /// <summary>Only what was already dead when it was shown.</summary>
+    private Task Change(DeadWorkGroup group, string what, string done) => Do(
+        () => Shop.Post($"{group.Path}/{what}", new { group.Group.Name, group.Group.Kind, Until = group.Group.Last.AddMilliseconds(1) }), done);
+
+    private async Task Retry(DeadWorkGroup group, DeadItem item)
+    {
+        var edited = Edited(item);
+        object? body = null;
+        if (edited != item.Payload)
+        {
+            try
+            {
+                body = new { Payload = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(edited!) };
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                Toasts.Error("The data is not JSON.", "");
+                return;
+            }
+        }
+
+        if ((await Do(() => Shop.Post($"{group.Path}/{item.Id}/retry", body), $"{item.Name} runs again.")).Ok)
+        {
+            _edits.Remove(item.Id);
+        }
     }
 }

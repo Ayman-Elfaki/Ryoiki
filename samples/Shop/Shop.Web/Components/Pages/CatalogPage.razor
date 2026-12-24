@@ -118,7 +118,7 @@
             <ul class="plain log">
                 @foreach (var entry in _audit.Take(30))
                 {
-                    <li><BbBadge Variant="@(entry.Succeeded ? BadgeVariant.SoftSuccess : BadgeVariant.SoftDestructive)">@(entry.Succeeded ? "done" : "refused")</BbBadge> @entry.Feature <code class="muted">@entry.Message</code></li>
+                    <li><BbBadge Variant="@(entry.Succeeded ? BadgeVariant.SoftSuccess : BadgeVariant.SoftDestructive)">@(entry.Succeeded ? "done" : "refused")</BbBadge> @entry.Feature <span class="muted">by @Name(entry.By)</span> <code class="muted">@entry.Message</code></li>
                 }
             </ul>
         }
@@ -132,7 +132,7 @@
     <Part Name="[Load(Version = …)]" File="Shop.Catalog/Features/Products.cs">The price is sent with the version that the dialog was opened for. If the product changed since, for example because someone bought one, the answer is a 409.</Part>
     <Part Name="Removed<T>" File="Shop.Catalog/Domain/Product.cs">Discontinuing leads to a state that remembers the product. Removing deletes it, and is refused once someone has ordered it.</Part>
     <Part Name="AllOrNothing()" File="Shop.Catalog/Features/Products.cs">Moving a product sends the whole order. Every product gets its new position in one commit, or none does.</Part>
-    <Part Name="[Behavior]" File="Shop.Auditing/Auditing.cs">The audit log is a plugin. <code>[Audited]</code> on the module covers all of its features that change something, and the plugin brings its own endpoint.</Part>
+    <Part Name="[Behavior]" File="Shop.Auditing/Auditing.cs">The audit log is a plugin. <code>[Audited]</code> on the module covers all of its features that change something, and what they or an order cause in the background, with the user who caused it. The plugin brings its own endpoint.</Part>
     <Part Name="[Job(Every = …)]" File="Shop.Catalog/Background.cs">Every minute a job orders 25 more of whatever has fewer than 5 left.</Part>
     <Part Name="PriceChanged" File="Shop.Orders/Background.cs">A new price reaches open drafts through an event and a job. Placed orders keep theirs.</Part>
 </Behind>
@@ -165,6 +165,8 @@
         var audit = await Shop.Get("/audit");
         _audit = audit.Ok ? audit.Read<IReadOnlyList<AuditItem>>() : null;
     }
+
+    private static string Name(Guid? id) => Persona.All.FirstOrDefault(persona => persona.Id?.Value == id)?.Name ?? "someone else";
 
     /// <summary>Asks the value object itself, once the form was submitted.</summary>
     private string? Why<TValue, TInput>(TInput input, Func<TInput, Result<TValue>> parse) where TValue : notnull =>

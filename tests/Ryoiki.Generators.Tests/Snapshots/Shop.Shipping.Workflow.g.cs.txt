@@ -10,12 +10,22 @@ partial record Shipping
         internal static global::System.Threading.Tasks.Task<global::Ryoiki.Delivery> OnClosed(global::System.IServiceProvider services, global::Ryoiki.EventEnvelope envelope, string handler, global::System.Threading.CancellationToken cancellationToken)
         {
             var message = envelope.Read<global::Shop.Closed>();
+            global::Ryoiki.Telemetry.Trace("cart_id", message.CartId);
             global::System.Func<global::Shop.Shipping, global::Ryoiki.Decision<global::Shop.Shipping>?> advance = current => current switch
             {
                 _ => null,
             };
             global::System.Func<global::Shop.Shipping, bool> isEarly = static current => false;
-            return global::Ryoiki.EntityFrameworkCore.Inbox.Once(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Shop.ShopDb>(services), envelope, handler, global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::System.TimeProvider>(services), () => global::Ryoiki.WorkflowRuntime.Deliver<global::Shop.Shipping, global::Shop.CartId>(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IWorkflowStore<global::Shop.Shipping, global::Shop.CartId>>(services), message.CartId, "shop.closed", () => global::Shop.Shipping.Begin(message).As<global::Shop.Shipping>(), advance, isEarly, cancellationToken), cancellationToken);
+
+            global::Ryoiki.NextWork Wrap(global::Ryoiki.NextWork run)
+            {
+                var work = global::Ryoiki.WorkRuntime.Current(services);
+                var next0 = run;
+                run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.WatchedWork<global::Shop.Closed>>(services).Handle(message, work, next0, cancellationToken);
+                return run;
+            }
+
+            return global::Ryoiki.EntityFrameworkCore.Inbox.Once(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Shop.ShopDb>(services), envelope, handler, global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::System.TimeProvider>(services), () => global::Ryoiki.WorkflowRuntime.Deliver<global::Shop.Shipping, global::Shop.CartId>(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IWorkflowStore<global::Shop.Shipping, global::Shop.CartId>>(services), message.CartId, "shop.closed", () => global::Shop.Shipping.Begin(message).As<global::Shop.Shipping>(), advance, isEarly, cancellationToken), cancellationToken, Wrap);
         }
 
         internal static global::System.Threading.Tasks.Task<global::Ryoiki.Delivery> OnPackedUp(global::System.IServiceProvider services, global::Ryoiki.EventEnvelope envelope, string handler, global::System.Threading.CancellationToken cancellationToken)
@@ -27,7 +37,16 @@ partial record Shipping
                 _ => null,
             };
             global::System.Func<global::Shop.Shipping, bool> isEarly = static current => false;
-            return global::Ryoiki.EntityFrameworkCore.Inbox.Once(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Shop.ShopDb>(services), envelope, handler, global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::System.TimeProvider>(services), () => global::Ryoiki.WorkflowRuntime.Deliver<global::Shop.Shipping, global::Shop.CartId>(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IWorkflowStore<global::Shop.Shipping, global::Shop.CartId>>(services), message.CartId, "shop.packed", null, advance, isEarly, cancellationToken), cancellationToken);
+
+            global::Ryoiki.NextWork Wrap(global::Ryoiki.NextWork run)
+            {
+                var work = global::Ryoiki.WorkRuntime.Current(services);
+                var next0 = run;
+                run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.WatchedWork<global::Shop.PackedUp>>(services).Handle(message, work, next0, cancellationToken);
+                return run;
+            }
+
+            return global::Ryoiki.EntityFrameworkCore.Inbox.Once(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Shop.ShopDb>(services), envelope, handler, global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::System.TimeProvider>(services), () => global::Ryoiki.WorkflowRuntime.Deliver<global::Shop.Shipping, global::Shop.CartId>(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IWorkflowStore<global::Shop.Shipping, global::Shop.CartId>>(services), message.CartId, "shop.packed", null, advance, isEarly, cancellationToken), cancellationToken, Wrap);
         }
 
         internal static global::System.Threading.Tasks.Task<global::Ryoiki.Delivery> OnShipped(global::System.IServiceProvider services, global::Ryoiki.EventEnvelope envelope, string handler, global::System.Threading.CancellationToken cancellationToken)
@@ -39,7 +58,16 @@ partial record Shipping
                 _ => null,
             };
             global::System.Func<global::Shop.Shipping, bool> isEarly = static current => false;
-            return global::Ryoiki.EntityFrameworkCore.Inbox.Once(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Shop.ShopDb>(services), envelope, handler, global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::System.TimeProvider>(services), () => global::Ryoiki.WorkflowRuntime.Deliver<global::Shop.Shipping, global::Shop.CartId>(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IWorkflowStore<global::Shop.Shipping, global::Shop.CartId>>(services), message.CartId, "shop.shipped", null, advance, isEarly, cancellationToken), cancellationToken);
+
+            global::Ryoiki.NextWork Wrap(global::Ryoiki.NextWork run)
+            {
+                var work = global::Ryoiki.WorkRuntime.Current(services);
+                var next0 = run;
+                run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.WatchedWork<global::Shop.Shipped>>(services).Handle(message, work, next0, cancellationToken);
+                return run;
+            }
+
+            return global::Ryoiki.EntityFrameworkCore.Inbox.Once(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Shop.ShopDb>(services), envelope, handler, global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::System.TimeProvider>(services), () => global::Ryoiki.WorkflowRuntime.Deliver<global::Shop.Shipping, global::Shop.CartId>(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IWorkflowStore<global::Shop.Shipping, global::Shop.CartId>>(services), message.CartId, "shop.shipped", null, advance, isEarly, cancellationToken), cancellationToken, Wrap);
         }
 
         internal static global::System.Threading.Tasks.Task<global::Ryoiki.Delivery> OnSigned(global::System.IServiceProvider services, global::Ryoiki.EventEnvelope envelope, string handler, global::System.Threading.CancellationToken cancellationToken)
@@ -51,21 +79,58 @@ partial record Shipping
                 _ => null,
             };
             global::System.Func<global::Shop.Shipping, bool> isEarly = static current => current is global::Shop.Shipping.Waiting;
-            return global::Ryoiki.EntityFrameworkCore.Inbox.Once(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Shop.ShopDb>(services), envelope, handler, global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::System.TimeProvider>(services), () => global::Ryoiki.WorkflowRuntime.Deliver<global::Shop.Shipping, global::Shop.CartId>(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IWorkflowStore<global::Shop.Shipping, global::Shop.CartId>>(services), message.CartId, "shop.signed", null, advance, isEarly, cancellationToken), cancellationToken);
+
+            global::Ryoiki.NextWork Wrap(global::Ryoiki.NextWork run)
+            {
+                var work = global::Ryoiki.WorkRuntime.Current(services);
+                var next0 = run;
+                run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.WatchedWork<global::Shop.Signed>>(services).Handle(message, work, next0, cancellationToken);
+                return run;
+            }
+
+            return global::Ryoiki.EntityFrameworkCore.Inbox.Once(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Shop.ShopDb>(services), envelope, handler, global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::System.TimeProvider>(services), () => global::Ryoiki.WorkflowRuntime.Deliver<global::Shop.Shipping, global::Shop.CartId>(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IWorkflowStore<global::Shop.Shipping, global::Shop.CartId>>(services), message.CartId, "shop.signed", null, advance, isEarly, cancellationToken), cancellationToken, Wrap);
         }
 
         internal static async global::System.Threading.Tasks.Task<global::Ryoiki.Delivery> WaitingGiveUp(global::System.IServiceProvider services, string? args, global::System.Threading.CancellationToken cancellationToken)
         {
             var timeout = global::System.Text.Json.JsonSerializer.Deserialize<global::Ryoiki.TimeoutArgs>(args ?? "null", global::Ryoiki.StoredJson.Options)!;
-            var delivery = await global::Ryoiki.WorkflowRuntime.Expire<global::Shop.Shipping, global::Shop.CartId, global::Shop.Shipping.Waiting>(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IWorkflowStore<global::Shop.Shipping, global::Shop.CartId>>(services), timeout, null, static state => state.GiveUp().As<global::Shop.Shipping>(), cancellationToken);
-            return delivery is global::Ryoiki.Delivery.Done ? global::Ryoiki.Delivery.From(await global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop").Commit(cancellationToken)) : delivery;
+
+            global::Ryoiki.NextWork Wrap(global::Ryoiki.NextWork run)
+            {
+                var work = global::Ryoiki.WorkRuntime.Current(services);
+                var next0 = run;
+                run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.WatchedWork<global::Ryoiki.TimeoutArgs>>(services).Handle(timeout, work, next0, cancellationToken);
+                return run;
+            }
+
+            return await Wrap(() => global::Ryoiki.WorkRuntime.Run(global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop"), Execute))();
+
+            async global::System.Threading.Tasks.Task<global::Ryoiki.Delivery> Execute()
+            {
+                var delivery = await global::Ryoiki.WorkflowRuntime.Expire<global::Shop.Shipping, global::Shop.CartId, global::Shop.Shipping.Waiting>(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IWorkflowStore<global::Shop.Shipping, global::Shop.CartId>>(services), timeout, null, static state => state.GiveUp().As<global::Shop.Shipping>(), cancellationToken);
+                return delivery is global::Ryoiki.Delivery.Done ? global::Ryoiki.Delivery.From(await global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop").Commit(cancellationToken)) : delivery;
+            }
         }
 
         internal static async global::System.Threading.Tasks.Task<global::Ryoiki.Delivery> PackedLose(global::System.IServiceProvider services, string? args, global::System.Threading.CancellationToken cancellationToken)
         {
             var timeout = global::System.Text.Json.JsonSerializer.Deserialize<global::Ryoiki.TimeoutArgs>(args ?? "null", global::Ryoiki.StoredJson.Options)!;
-            var delivery = await global::Ryoiki.WorkflowRuntime.Expire<global::Shop.Shipping, global::Shop.CartId, global::Shop.Shipping.Packed>(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IWorkflowStore<global::Shop.Shipping, global::Shop.CartId>>(services), timeout, static state => state.Until, static state => state.Lose().As<global::Shop.Shipping>(), cancellationToken);
-            return delivery is global::Ryoiki.Delivery.Done ? global::Ryoiki.Delivery.From(await global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop").Commit(cancellationToken)) : delivery;
+
+            global::Ryoiki.NextWork Wrap(global::Ryoiki.NextWork run)
+            {
+                var work = global::Ryoiki.WorkRuntime.Current(services);
+                var next0 = run;
+                run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.WatchedWork<global::Ryoiki.TimeoutArgs>>(services).Handle(timeout, work, next0, cancellationToken);
+                return run;
+            }
+
+            return await Wrap(() => global::Ryoiki.WorkRuntime.Run(global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop"), Execute))();
+
+            async global::System.Threading.Tasks.Task<global::Ryoiki.Delivery> Execute()
+            {
+                var delivery = await global::Ryoiki.WorkflowRuntime.Expire<global::Shop.Shipping, global::Shop.CartId, global::Shop.Shipping.Packed>(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IWorkflowStore<global::Shop.Shipping, global::Shop.CartId>>(services), timeout, static state => state.Until, static state => state.Lose().As<global::Shop.Shipping>(), cancellationToken);
+                return delivery is global::Ryoiki.Delivery.Done ? global::Ryoiki.Delivery.From(await global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop").Commit(cancellationToken)) : delivery;
+            }
         }
     }
 }

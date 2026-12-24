@@ -46,8 +46,10 @@ public sealed class HttpTests(Postgres postgres)
         await shop.Services.RunDueWork(Token);
         Assert.Equal("Completed", await shop.Scalar<string>("SELECT state FROM orders.fulfilments"));
 
-        // The plugin's behavior wrapped the two features that asked for it.
-        Assert.Equal([true, true], shop.Services.GetRequiredService<AuditLog>().Entries.Select(entry => entry.Succeeded));
+        // The plugin's behaviors are around the two features that asked for it, and the handler of a module that did.
+        Assert.Equal(
+            [("AddLines", true), ("PlaceOrder", true), ("catalog.ReserveOrderedProducts", true)],
+            shop.Services.GetRequiredService<AuditLog>().Entries.Select(entry => (entry.Feature, entry.Succeeded)));
     }
 
     [Fact]
@@ -79,6 +81,17 @@ public sealed class HttpTests(Postgres postgres)
         var response = await shop.For(_customer).PostAsync(
             $"/orders/{Guid.NewGuid()}/lines", new StringContent(body, Encoding.UTF8, type), Token);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Who_opens_an_order_learns_where_it_is()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var client = shop.For(_customer);
+        var opened = await client.PostAsJsonAsync("/orders", new { }, Token);
+        Assert.Equal(HttpStatusCode.Created, opened.StatusCode);
+        var order = await (await client.GetAsync(opened.Headers.Location, Token)).Json();
+        Assert.Equal((await opened.Json()).GetProperty("id").GetGuid(), order.GetProperty("id").GetGuid());
     }
 
     [Fact]

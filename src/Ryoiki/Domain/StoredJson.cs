@@ -18,6 +18,29 @@ public static class StoredJson
 
     public static JsonSerializerOptions Options { get; } = Create();
 
+    /// <summary>For what a person has changed. Nobody has checked that yet, and a typing error must not go unnoticed.</summary>
+    private static readonly JsonSerializerOptions Edited = new(Options)
+    {
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        AllowDuplicateProperties = false,
+        Converters = { new ParsingConverterFactory(), CheckedTimes.WithOffset, CheckedTimes.WithHours },
+    };
+
+    /// <summary>Checks data that a person has changed, and returns it as it would have been stored.</summary>
+    public static Result<string> Check(string json, Type type)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize(json, type, Edited) is { } value
+                ? JsonSerializer.Serialize(value, type, Options)
+                : new Error.Validation("payload", "Must not be null.");
+        }
+        catch (Exception exception) when (exception is JsonException or InvalidValueException)
+        {
+            return new Error.Validation("payload", exception.Message);
+        }
+    }
+
     private static JsonSerializerOptions Create()
     {
         var options = new JsonSerializerOptions

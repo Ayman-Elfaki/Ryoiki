@@ -22,8 +22,11 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
     private readonly List<ArgumentModel> _arguments = [];
     private ITypeSymbol? _message;
 
-    /// <summary>What a valid feature shows its behaviors.</summary>
-    public WrappedFeature? Wrapped { get; private set; }
+    /// <summary>The list of messages that a batch takes instead of one.</summary>
+    private ITypeSymbol? _batch;
+
+    /// <summary>What a valid feature, event handler or job shows its behaviors.</summary>
+    public Wrapped? Wrapped { get; private set; }
 
     public HandlerModel? Feature(AttributeData attribute)
     {
@@ -42,7 +45,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
 
         // Reads never commit, so whatever they decide or queue would be lost.
         var reads = Reads(type, attribute);
-        var kind = verb == "GET" ? "Verb.Get feature" : "feature with a Query";
+        var kind = verb switch { "GET" => "Verb.Get feature", "QUERY" => "Verb.Query feature", _ => "feature with a Query" };
         if (reads && model.Outcome is Outcome.Decision or Outcome.Decisions)
         {
             return Fail(type, $"is a {kind} but returns a Decision; reads never write");
@@ -53,7 +56,44 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(type, $"is a {kind} but takes an IJobScheduler; reads never commit, so the job would never run");
         }
 
+        var retry = type.Attribute("RetryOnConflictAttribute");
+        var retries = retry?.ConstructorArguments.FirstOrDefault().Value as int? ?? 0;
+        if (retry is not null && (reads ? $"is a {kind}, which never commits, so there is no conflict to retry after"
+            : retries < 1 ? "has a [RetryOnConflict] that never retries. Use a number of at least 1, or remove it"
+            : model.Outcome == Outcome.Decisions ? "returns a list of decisions, some of which would already be saved when it starts over. Return AllOrNothing() of the list"
+            : null) is { } pointless)
+        {
+            return Fail(type, pointless);
+        }
+
+        var keep = TimeSpan.Zero;
+        if (type.Attribute("IdempotentAttribute") is { } idempotent)
+        {
+            var length = idempotent.Named<string>("KeepFor");
+            keep = TimeSpan.FromDays(1);
+            if ((route is null ? "is [Idempotent] but has no route, so no request could bring a key. Who calls it from code knows whether it did so before"
+                : reads ? $"is a {kind}, which changes nothing. So it can be repeated without being [Idempotent]"
+                : type.Has("PublicAttribute") ? "is [Idempotent] but also [Public]. A key belongs to a caller, or strangers could see each other's responses. Require a policy"
+                : model.Outcome == Outcome.Decisions ? "is [Idempotent] but returns a list of decisions, which commit one by one. Return AllOrNothing() of the list, so that all of it is done or nothing"
+                : length is not null && !Duration.TryParse(length, out keep) ? $"has an invalid KeepFor '{length}'. {Duration.Format}"
+                : null) is { } unrepeatable)
+            {
+                return Fail(type, unrepeatable);
+            }
+        }
+
+        var canCheck = type.Has("ValidateOnlyAttribute");
+        if (canCheck && (route is null ? "has a [ValidateOnly], but no route that a request could ask to be checked. Call its Handler"
+            : reads ? $"is a {kind}, which changes nothing. So nobody needs to ask for [ValidateOnly]"
+            : _message?.PublicProperties().Any(property => string.Equals(property.Name, "ValidateOnly", StringComparison.OrdinalIgnoreCase)) == true
+                ? "has a [ValidateOnly], but its message has a property of the same name, which a request could not tell apart"
+            : null) is { } uncheckable)
+        {
+            return Fail(type, uncheckable);
+        }
+
         var wire = new List<WireModel>();
+        string? body = null;
         if (_message is INamedTypeSymbol message)
         {
             if (message.PrimaryParameters().IsEmpty && message.PublicProperties().Any())
@@ -66,18 +106,36 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 return Fail(message, $"would ignore {ignored.Name} in a request, because it is not a parameter of {message.Name}. Make it one");
             }
 
-            wire.AddRange(message.PrimaryParameters().Select(parameter => WireParser.Property(parameter)));
+            if (!IfMatch(message, route, reads, kind, out var ifMatch))
+            {
+                return null;
+            }
+
+            wire.AddRange(message.PrimaryParameters().Select(WireParser.Input).Select(property => property.Name == ifMatch
+                ? property with { Source = WireSource.IfMatch, Default = null, AllowsAny = property.Nullable && !_arguments.Any(argument => argument.Load is { IsPrecondition: true, IsOptional: true }) }
+                : property));
+            if (!Sources(message, route, verb, wire, keep > TimeSpan.Zero, retries > 0, out body))
+            {
+                return null;
+            }
+
             if (route is not null && (wire.Select(Unreadable).FirstOrDefault(found => found is not null) ?? Twins(wire)) is { } unreadable)
             {
                 return Fail(message, $"cannot be read from a request: {unreadable}");
             }
 
-            if (verb is "GET" or "DELETE" && wire.FirstOrDefault(IsNested) is { } nested)
+            if (route is not null && wire.FirstOrDefault(property => IsNested(property) && (verb is "GET" or "DELETE" || body is not null
+                || property.Source is WireSource.Header or WireSource.Cookie || (property.Kind == WireKind.Change && IsInRoute(route, property.Name)))) is { } nested)
             {
-                return Fail(message, $"cannot read {nested.Name} from a route or query string");
+                return Fail(message, $"cannot read {nested.Name} from {nested.Source switch
+                {
+                    WireSource.Header => "a header",
+                    WireSource.Cookie => "a cookie",
+                    _ => body == "Form" ? "a form, which only has texts and files" : "a route or query string",
+                }}");
             }
 
-            if (verb is "POST" or "PUT" or "PATCH" && wire.Select(Unwritable).FirstOrDefault(found => found is not null) is { } unwritable)
+            if (verb is "POST" or "PUT" or "PATCH" or "QUERY" && wire.Select(Unwritable).FirstOrDefault(found => found is not null) is { } unwritable)
             {
                 return Fail(message, $"has a default for {unwritable.Name} that JSON cannot write, so OpenAPI could not describe the message. Make it nullable with a default of null, and decide in Handle");
             }
@@ -88,7 +146,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(type, problem);
         }
 
-        if (Policies() is not { } policies || Behaviors(type) is not { } behaviors)
+        if (Policies() is not { } policies || Behaviors(isWork: false) is not { } behaviors)
         {
             return null;
         }
@@ -109,10 +167,9 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(respond, "must return the response itself from Respond. The decision is already made by then, so there is nothing to wait for or to reject");
         }
 
-        var validate = type.GetMembers("Validate").OfType<IMethodSymbol>().FirstOrDefault();
-        if (validate is not null && !IsValidation(validate))
+        if (!Validation(out var validate))
         {
-            return Fail(validate, "must declare Validate as static IEnumerable<Violation> Validate(message)");
+            return null;
         }
 
         var returned = Returned(out _);
@@ -128,26 +185,200 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(type, unanswerable);
         }
 
+        if (Misplaced(response, route, reads, kind) is { } misplaced)
+        {
+            return Fail(type, misplaced);
+        }
+
+        if (!Streamed(response, route, reads, out var stream))
+        {
+            return null;
+        }
+
+        if (keep > TimeSpan.Zero && response is not null && JsonShape.Problem(response) is { } unrepeated)
+        {
+            return Fail(type, $"is [Idempotent], so its response is saved and read again, but it {unrepeated}");
+        }
+
+        if (!ETag(response, route, out var etag))
+        {
+            return null;
+        }
+
         if (compilation.GetTypeByMetadataName("Ryoiki.Success") is { } success)
         {
-            Wrapped = new WrappedFeature(type, _message ?? success, response ?? success);
+            Wrapped = new Wrapped(type, _message ?? success, response ?? success);
         }
 
         return model with
         {
+            Traced = DomainParser.Traced(_message).ToEquatable(),
+            Behaviors = behaviors.ToEquatable(),
             Feature = new FeatureModel(
                 verb,
                 route,
                 reads,
                 response?.FullName() ?? "global::Ryoiki.Success",
                 model.Outcome == Outcome.Decision && respond is not null,
-                validate is not null,
+                validate,
                 (_message?.IsPublic() ?? true) && (response?.IsPublic() ?? true) && type.IsPublic(),
                 type.Has("PublicAttribute"),
                 policies.ToEquatable(),
-                behaviors.ToEquatable(),
-                wire.ToEquatable()),
+                wire.ToEquatable(),
+                retries,
+                keep.Ticks,
+                etag,
+                canCheck,
+                body,
+                stream),
         };
+    }
+
+    /// <summary>Finds the property that <c>If-Match</c> fills. False if it cannot.</summary>
+    private bool IfMatch(INamedTypeSymbol message, string? route, bool reads, string kind, out string? name)
+    {
+        name = null;
+        var marked = DomainParser.Marked(message, "IfMatchAttribute").ToList();
+        if (marked is [])
+        {
+            return true;
+        }
+
+        name = marked[0].Name;
+        var match = name;
+        if ((marked.Count > 1 ? $"has {marked.Count} [IfMatch] properties, but a request has only one such header"
+            : route is null ? $"has an [IfMatch] on {match}, but no route, so there is no header to read"
+            : reads ? $"is a {kind}, which nobody can overwrite anything with. So [IfMatch] on {match} has no use"
+            : marked[0].Type.Unwrap().Type.SpecialType != SpecialType.System_Int64 ? $"has an [IfMatch] on {match}, which must be a long or long? that holds a version"
+            : !_arguments.Any(argument => argument.Load?.IsPrecondition == true) ? $"has an [IfMatch] on {match}, but nothing compares it. Name it in [Load(Version = nameof({match}))]"
+            : IsInRoute(route, match) ? $"has {match} in its route, but also an [IfMatch] on it"
+            : null) is not { } problem)
+        {
+            return true;
+        }
+
+        Fail(message, problem);
+        return false;
+    }
+
+    private static bool IsInRoute(string route, string name) =>
+        Placeholder.Matches(route).Cast<Match>().Any(placeholder => string.Equals(placeholder.Groups[2].Value, name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Checks what a message takes from elsewhere than the route, JSON and the query string. False if a request cannot have it.</summary>
+    private bool Sources(INamedTypeSymbol message, string? route, string? verb, List<WireModel> wire, bool isIdempotent, bool startsOver, out string? body)
+    {
+        body = null;
+        string[] all = ["HeaderAttribute", "CookieAttribute", "RawBodyAttribute", "IfMatchAttribute"];
+        var problems = wire.SelectMany(property =>
+        {
+            var marks = all.Where(name => DomainParser.Marked(message, name).Any(marked => marked.Name == property.Name)).Select(name => $"[{name.Replace("Attribute", "")}]").ToList();
+            var isFile = property.Kind is WireKind.File or WireKind.Files;
+            return new[]
+            {
+                marks.Count > 1 ? $"reads {property.Name} from {string.Join(" and ", marks)}. Keep one" : null,
+                marks.Count == 1 && route is null ? $"has {marks[0]} on {property.Name}, but no route, so there is no request to read" : null,
+                (marks.Count == 1 || isFile) && route is not null && IsInRoute(route, property.Name) ? $"has {property.Name} in its route, but {(isFile ? "that is a file" : $"also {marks[0]} on it")}" : null,
+                property.Source is WireSource.Header or WireSource.Cookie && !IsToken(property.Key) ? $"reads {property.Name} from '{property.Key}', which cannot be the name of a header or cookie" : null,
+                property is { Source: WireSource.Cookie, Kind: WireKind.List or WireKind.Collection or WireKind.NonEmpty } ? $"reads {property.Name} from a cookie, which has only one value" : null,
+                property.Source == WireSource.RawBody && property.Kind is not (WireKind.Bytes or WireKind.Text or WireKind.Stream)
+                    ? $"has a [RawBody] on {property.Name}, which must be a byte[], a string or a Stream" : null,
+                property is { Kind: WireKind.Stream, Nullable: true } ? $"has a {property.Name} that may be null, but a request always has a Stream, which may be empty" : null,
+                property.Kind == WireKind.Stream && isIdempotent ? $"is [Idempotent], so it has to know the whole request before it runs. Make {property.Name} a byte[]" : null,
+                property.Kind == WireKind.Stream && startsOver ? $"has a [RetryOnConflict], but {property.Name} can be read only once, so it would be empty when it starts over. Make it a byte[]" : null,
+                (property.Source == WireSource.RawBody || (isFile && route is not null)) && verb is "GET" or "DELETE" ? $"needs a body for {property.Name}, which a {verb} request does not have" : null,
+            };
+        }).Where(problem => problem is not null).ToList();
+        var raw = wire.Where(property => property.Source == WireSource.RawBody).ToList();
+        var isForm = type.Has("FormAttribute");
+        var hasFiles = wire.Any(property => property.Kind is WireKind.File or WireKind.Files);
+        var same = wire.Where(property => property.Key is not null).GroupBy(property => (property.Source, property.Key!.ToLowerInvariant())).FirstOrDefault(group => group.Count() > 1);
+        var problem = problems.FirstOrDefault()
+            ?? (verb == "QUERY" && (isForm || hasFiles) ? "is a form, but no browser sends one with QUERY, and it is not protected like one. Take JSON or a [RawBody], or use Verb.Post"
+                : raw.Count > 1 ? $"has {raw.Count} [RawBody] properties, but a request has only one body"
+                : raw.Count > 0 && (isForm || hasFiles) ? "reads its body as a form and also as it is. Keep one"
+                : same is not null ? $"reads both {string.Join(" and ", same.Select(property => property.Name))} from '{same.First().Key}'"
+                : null);
+        if (problem is not null)
+        {
+            Fail(message, problem);
+            return false;
+        }
+
+        body = raw is [var only] ? only.Kind == WireKind.Stream ? "Stream" : "Raw"
+            : (isForm || hasFiles) && route is not null ? "Form"
+            : null;
+        return true;
+    }
+
+    /// <summary>What a name in the headers of HTTP is made of.</summary>
+    private static bool IsToken(string? name) => name is { Length: > 0 } && name.All(character =>
+        character is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' || "!#$%&'*+-.^_`|~".IndexOf(character) >= 0);
+
+    /// <summary>Why a response that decides about the status is of no use here.</summary>
+    private static string? Misplaced(ITypeSymbol? response, string? route, bool reads, string kind) =>
+        !(response.IsRyoiki("Created") || response.IsRyoiki("Created`1") || response.IsRyoiki("Accepted") || response.IsRyoiki("Accepted`1")) ? null
+        : route is null ? $"returns {response!.Name}, which is an answer to a request, but it has no route"
+        : reads ? $"is a {kind}, which neither creates nor begins anything. So it cannot answer with {response!.Name}"
+        : null;
+
+    /// <summary>Finds the format of a response whose items are sent one by one. False if they cannot be.</summary>
+    private bool Streamed(ITypeSymbol? response, string? route, bool reads, out string? stream)
+    {
+        stream = null;
+        if (type.Attribute("StreamedAttribute") is not { } attribute)
+        {
+            return true;
+        }
+
+        var isEvents = attribute.ConstructorArguments is [{ Value: 1 }];
+        var item = response is INamedTypeSymbol { Name: "IAsyncEnumerable", TypeArguments: [var found] } && response.ContainingNamespace.ToDisplayString() == "System.Collections.Generic" ? found : null;
+        var data = item is INamedTypeSymbol { Name: "SseItem", TypeArguments: [var inner] } && item.ContainingNamespace.ToDisplayString() == "System.Net.ServerSentEvents" ? inner : null;
+        if ((route is null ? "is [Streamed], but has no route. Code that calls its Handler gets the items one by one anyway"
+            : !reads ? "is [Streamed], but commits before the first item is read. Stream it from a feature that only reads"
+            : item is null ? "is [Streamed], so it must return an IAsyncEnumerable of items, or a Result of it"
+            : data is not null && !isEvents ? "returns events, which only [Streamed(StreamFormat.ServerSentEvents)] can send"
+            : null) is { } problem)
+        {
+            Fail(type, problem);
+            return false;
+        }
+
+        stream = $"{(data is not null ? "TypedEvents" : isEvents ? "Events" : "Lines")}<{(data ?? item!).AnnotatedName()}>";
+        return true;
+    }
+
+    /// <summary>Finds the property of the response that is its <c>ETag</c>. False if it cannot be one.</summary>
+    private bool ETag(ITypeSymbol? response, string? route, out string? name)
+    {
+        name = null;
+        var isInside = response.IsRyoiki("Created`1") || response.IsRyoiki("Accepted`1");
+        response = isInside ? ((INamedTypeSymbol)response!).TypeArguments[0] : response;
+        foreach (var other in type.GetTypeMembers().Where(other => !SymbolEqualityComparer.Default.Equals(other, response) || route is null))
+        {
+            if (DomainParser.Marked(other, "ETagAttribute").FirstOrDefault() is { } unused)
+            {
+                Fail(unused, $"has an [ETag] on {other.Name}.{unused.Name}, but {(route is null ? "no route" : $"does not answer with a {other.Name}")}, so nobody would ever see it");
+                return false;
+            }
+        }
+
+        var marked = response is null || route is null ? [] : DomainParser.Marked(response, "ETagAttribute").ToList();
+        if (marked is [])
+        {
+            return true;
+        }
+
+        name = (isInside ? "Value." : "") + marked[0].Name.Escaped();
+        if ((marked.Count > 1 ? $"has {marked.Count} [ETag] properties in its response, but a response has only one"
+            : !DomainParser.IsKey(marked[0].Type.Unwrap().Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated))
+                ? $"cannot use {marked[0].Name} as its [ETag]. It must be a whole number such as a version, a string, a Guid, an enum, an ID or a [Value] of one of these"
+            : null) is not { } problem)
+        {
+            return true;
+        }
+
+        Fail(type, problem);
+        return false;
     }
 
     /// <summary>Why a response could not be returned, or would lose data on its way to a client.</summary>
@@ -170,12 +401,13 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         2 => "PUT",
         3 => "PATCH",
         4 => "DELETE",
+        5 => "QUERY",
         _ => null,
     };
 
     /// <summary>Whether a feature only reads. Every other one commits.</summary>
     public static bool Reads(INamedTypeSymbol feature, AttributeData attribute) =>
-        attribute.ConstructorArguments is [{ Value: 0 }, _] || Message(feature)?.Name == "Query";
+        attribute.ConstructorArguments is [{ Value: 0 or 5 }, _] || Message(feature)?.Name == "Query";
 
     private static INamedTypeSymbol? Message(INamedTypeSymbol feature) =>
         feature.GetTypeMembers().FirstOrDefault(nested => nested.Name is "Command" or "Query");
@@ -190,14 +422,24 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
 
         _message = @event;
         var attribute = @event.Attribute("EventAttribute")!;
+        var everyHost = type.Attribute("OnAttribute")?.Named<bool>("EveryHost") == true;
         return Background(Handle()) is { } model
-            ? model.Outcome == Outcome.Decisions
+            ? everyHost && model.Outcome is Outcome.Decision or Outcome.Decisions
+                ? Fail(type, "runs on every host, so each of them would save its decision. Decide in a handler that runs once")
+            : everyHost && model.Arguments.FirstOrDefault(argument => argument.Kind is ArgumentKind.JobScheduler or ArgumentKind.UnitOfWork) is { } saved
+                ? Fail(type, $"runs on every host, so each of them would {(saved.Kind == ArgumentKind.JobScheduler ? "queue the same job" : "save the same")}. Do that in a handler that runs once")
+            : everyHost && DomainParser.Marked(@event, "SecretAttribute").FirstOrDefault() is { } secret
+                ? Fail(type, $"runs on every host, but {@event.Name}.{secret.Name} is a [Secret], which is removed as soon as the event is handled once. Raise another event without it")
+            : everyHost && model.GaveUp is not null
+                ? Fail(type, "has a GaveUp, but runs on every host, so each of them could raise the same event. The log says when a host has given up")
+            : model.Outcome == Outcome.Decisions
                 ? Fail(type, "handles an event, so everything it decides must commit together. Return AllOrNothing() of the list or a tuple, or queue a job for each")
                 : model with
                 {
                     Kind = HandlerKind.Event,
                     EventName = attribute.ConstructorArguments[0].Value as string ?? "",
                     EventVersion = DomainParser.Version(attribute),
+                    EveryHost = everyHost,
                 }
             : null;
     }
@@ -234,7 +476,77 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(type, "is recurring, so nothing could supply its Args");
         }
 
-        return Background(Handle()) is { } model
+        var timeZone = attribute.Named<string>("TimeZone");
+        if (timeZone is not null && (cron is null || string.IsNullOrWhiteSpace(timeZone)))
+        {
+            return Fail(type, cron is null ? "has a TimeZone without a Cron that it is for" : "has a TimeZone without a name");
+        }
+
+        if (!Lasts("UniqueFor", out var uniqueFor) || !Lasts("ExpiresAfter", out var expiresAfter) || !Lasts("Timeout", out var timeout))
+        {
+            return null;
+        }
+
+        if (timeout > TimeSpan.FromDays(49))
+        {
+            return Fail(type, "has a Timeout of more than 49 days");
+        }
+
+        if (expiresAfter > TimeSpan.Zero && _message is null && (cron ?? every) is null)
+        {
+            return Fail(type, "has an ExpiresAfter, but neither Args nor a schedule, so nothing says when its time is");
+        }
+
+        JobKeyModel? key = null;
+        if (attribute.Named<string>("Key") is { } name)
+        {
+            if (_message?.PublicProperties().FirstOrDefault(property => property.Name == name) is not { } property)
+            {
+                return Fail(type, _message is null
+                    ? "has a Key but no Args that it could be in"
+                    : $"has the Key '{name}', but its Args have no such property. Use nameof(Args.…)");
+            }
+
+            if (!DomainParser.IsKey(property.Type))
+            {
+                return Fail(type, $"cannot use '{name}' as its Key. {DomainParser.KeyTypes}");
+            }
+
+            key = new(property.Name.Escaped(), property.Type.FullName(), attribute.Named<bool>("Unique"), uniqueFor.Ticks);
+        }
+        else if (attribute.Named<bool>("Unique") || uniqueFor > TimeSpan.Zero)
+        {
+            return Fail(type, $"sets {(uniqueFor > TimeSpan.Zero ? "UniqueFor" : "Unique")} without a Key that says which jobs are the same");
+        }
+
+        var batch = attribute.Named<int>("Batch");
+        var list = _message is null ? null : compilation.GetTypeByMetadataName("System.Collections.Generic.IReadOnlyList`1")?.Construct(_message);
+        var lists = HandleMethod()?.Parameters.Count(parameter => SymbolEqualityComparer.Default.Equals(parameter.Type, list)) ?? 0;
+        if (attribute.NamedArguments.Any(argument => argument.Key == "Batch"))
+        {
+            if ((batch < 2 ? "has a Batch of less than 2, so each would run alone. Remove it"
+                : _message is null ? "has a Batch but no Args that it could collect"
+                : uniqueFor > TimeSpan.Zero ? "sets both Batch and UniqueFor. A batch commits at once, so it could not leave out what has already run"
+                : lists != 1 ? "runs in batches, so Handle must take one IReadOnlyList<Args>"
+                : null) is { } wrong)
+            {
+                return Fail(type, wrong);
+            }
+
+            _batch = list;
+        }
+        else if (lists > 0)
+        {
+            return Fail(type, "takes a list of Args, but runs one job at a time. Set Batch, or take Args");
+        }
+
+        var handled = Background(Handle());
+        if (handled?.Outcome == Outcome.Decisions && _batch is not null)
+        {
+            return Fail(type, "runs in batches, so everything it decides must commit together. Return AllOrNothing() of the list or a tuple");
+        }
+
+        return handled is { } model
             ? model with
             {
                 Kind = HandlerKind.Job,
@@ -243,41 +555,150 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 EveryTicks = interval.Ticks,
                 Queue = queue,
                 ArgsArePublic = _message?.IsPublic() ?? false,
+                TimeZone = timeZone,
+                Key = key,
+                ExpiresAfterTicks = expiresAfter.Ticks,
+                TimeoutTicks = timeout.Ticks,
+                Batch = batch,
             }
             : null;
+
+        bool Lasts(string property, out TimeSpan duration)
+        {
+            duration = TimeSpan.Zero;
+            var text = attribute.Named<string>(property);
+            if (text is null || Duration.TryParse(text, out duration))
+            {
+                return true;
+            }
+
+            Fail(type, $"has an invalid {property} '{text}'. {Duration.Format}");
+            return false;
+        }
     }
 
-    /// <summary>The behaviors that a type's own attributes stand for.</summary>
-    public static IEnumerable<string>? Behaviors(INamedTypeSymbol type, Action<ISymbol, string>? report)
+    /// <summary>
+    /// The behaviors that a type's own attributes stand for: those around a feature, and those around an event handler, job or
+    /// workflow. A module can have both. For anything else an attribute without a behavior that fits would do nothing.
+    /// </summary>
+    public static (List<string> Features, List<string> Work)? Behaviors(INamedTypeSymbol type, Action<ISymbol, string>? report)
     {
-        var behaviors = new List<string>();
+        var (features, work) = (new List<string>(), new List<string>());
         foreach (var attribute in type.GetAttributes())
         {
-            if (attribute.AttributeClass?.Attribute("BehaviorAttribute") is not { } marker)
+            var markers = attribute.AttributeClass?.Attributes("BehaviorAttribute").ToList() ?? [];
+            var (around, before) = (0, features.Count + work.Count);
+            foreach (var marker in markers)
+            {
+                if (marker.ConstructorArguments.FirstOrDefault().Value is not INamedTypeSymbol { Arity: 1 or 2 } behavior)
+                {
+                    report?.Invoke(type, $"{type.Name} uses [{attribute.AttributeClass!.Name}], whose behavior must be an open generic such as typeof(AuditBehavior<,>) for features or typeof(AuditWork<>) for events and jobs");
+                    return null;
+                }
+
+                var name = behavior.OriginalDefinition.FullName();
+                (behavior.Arity == 2 ? features : work).Add(name.Substring(0, name.LastIndexOf('<')));
+                around |= behavior.Arity;
+            }
+
+            var isFeature = type.Has("FeatureAttribute");
+            if (markers.Count > 0 && !type.Has("ModuleAttribute") && (around & (isFeature ? 2 : 1)) == 0)
+            {
+                report?.Invoke(type, isFeature
+                    ? $"{type.Name} uses [{attribute.AttributeClass!.Name}], which is only for events and jobs. Add [Behavior(typeof(…<,>))] with an IBehavior<TMessage, TResponse> to the attribute"
+                    : $"{type.Name} uses [{attribute.AttributeClass!.Name}], which is only for features. Add [Behavior(typeof(…<>))] with an IWorkBehavior<TMessage> to the attribute");
+                return null;
+            }
+        }
+
+        return (features, work);
+    }
+
+    private IEnumerable<string>? Behaviors(bool isWork) => Behaviors(type, report) is var (features, work) ? isWork ? work : features : null;
+
+    private HandlerModel? Background(HandlerModel? model)
+    {
+        if (Checked(model) is not { } handler || Behaviors(isWork: true) is not { } behaviors)
+        {
+            return null;
+        }
+
+        if ((_batch ?? _message ?? compilation.GetTypeByMetadataName("Ryoiki.Success")) is { } message)
+        {
+            Wrapped = new Wrapped(type, message, null);
+        }
+
+        return handler with { Behaviors = behaviors.ToEquatable(), Traced = DomainParser.Traced(_message).ToEquatable() };
+    }
+
+    private HandlerModel? Checked(HandlerModel? model) => model?.Outcome is Outcome.Value or Outcome.ResultOfValue
+        ? Fail(type, "runs in the background, so Handle must return Result, a Decision, Decisions, or nothing")
+        : model?.Arguments.FirstOrDefault(argument => argument.Load?.Version is not null) is { } versioned
+            ? Fail(type, $"runs in the background, so if '{versioned.Name}' had another version it would be tried again and again. Compare what matters in Handle")
+        : model is not null && FailureRules(type, report) is { } rules && GaveUp(out var arguments)
+            ? model with { OnError = rules.ToEquatable(), GaveUp = arguments }
+            : null;
+
+    /// <summary>What the <c>[OnError]</c> attributes of a handler, job or workflow say, or null if one of them cannot work.</summary>
+    public static IEnumerable<FailureRuleModel>? FailureRules(INamedTypeSymbol type, Action<ISymbol, string>? report)
+    {
+        string[] reactions = ["Retry", "GiveUp", "Skip", "Pause"];
+        var rules = new List<FailureRuleModel>();
+        foreach (var attribute in type.GetAttributes())
+        {
+            var exception = attribute.AttributeClass.IsRyoiki("OnErrorAttribute`1") ? attribute.AttributeClass!.TypeArguments[0] : null;
+            if (exception is null && !attribute.AttributeClass.IsRyoiki("OnErrorAttribute"))
             {
                 continue;
             }
 
-            if (marker.ConstructorArguments.FirstOrDefault().Value is not INamedTypeSymbol { Arity: 2 } behavior)
+            var code = exception is null ? attribute.ConstructorArguments.FirstOrDefault().Value as string : null;
+            var reaction = attribute.ConstructorArguments.LastOrDefault().Value is int value && value >= 0 && value < reactions.Length ? reactions[value] : null;
+            var pause = attribute.Named<string>("For");
+            var length = TimeSpan.Zero;
+            var problem =
+                exception?.IsReachable() == false ? $"has an [OnError] for {exception.Name}, which is private, so generated code cannot use it. Make it internal"
+                : exception is null && string.IsNullOrWhiteSpace(code) ? "has an [OnError] without a code"
+                : reaction is null ? "has an [OnError] with an unknown reaction"
+                : reaction == "Pause" && pause is null ? "pauses its queue, but does not say for how long. Add For = \"00:05:00\""
+                : reaction != "Pause" && pause is not null ? $"says For = \"{pause}\" for Reaction.{reaction}, but only a pause takes time"
+                : pause is not null && !Duration.TryParse(pause, out length) ? $"has an invalid duration '{pause}'. {Duration.Format}"
+                : rules.Any(rule => rule.Exception == exception?.FullName() && rule.Code == code) ? $"has two rules for {exception?.Name ?? code}"
+                : null;
+            if (problem is not null)
             {
-                report?.Invoke(type, $"{type.Name} uses [{attribute.AttributeClass.Name}], whose behavior must be an open generic such as typeof(AuditBehavior<,>)");
+                report?.Invoke(type, $"{type.Name} {problem}");
                 return null;
             }
 
-            var name = behavior.OriginalDefinition.FullName();
-            behaviors.Add(name.Substring(0, name.LastIndexOf('<')));
+            rules.Add(new FailureRuleModel(exception?.FullName(), code, reaction!, length.Ticks));
         }
 
-        return behaviors;
+        return rules;
     }
 
-    private IEnumerable<string>? Behaviors(INamedTypeSymbol symbol) => Behaviors(symbol, report);
+    /// <summary>Reads the method that makes an event of having given up. False if it cannot be called.</summary>
+    private bool GaveUp(out string? arguments)
+    {
+        arguments = null;
+        var methods = type.GetMembers("GaveUp").OfType<IMethodSymbol>().ToList();
+        if (methods is [])
+        {
+            return true;
+        }
 
-    private HandlerModel? Background(HandlerModel? model) => model?.Outcome is Outcome.Value or Outcome.ResultOfValue
-        ? Fail(type, "runs in the background, so Handle must return Result, a Decision, Decisions, or nothing")
-        : model?.Arguments.FirstOrDefault(argument => argument.Load?.Version is not null) is { } versioned
-            ? Fail(type, $"runs in the background, so if '{versioned.Name}' had another version it would be tried again and again. Compare what matters in Handle")
-            : model;
+        var names = methods[0].Parameters.Select(parameter =>
+            SymbolEqualityComparer.Default.Equals(parameter.Type, _message) ? "message" : parameter.Type.IsRyoiki("Failure") ? "failure" : null).ToList();
+        if (methods is not [{ IsStatic: true, IsGenericMethod: false }] || names.Contains(null) || names.Distinct().Count() < names.Count
+            || !(methods[0].ReturnType.IsRyoiki("IEvent") || methods[0].ReturnType.Has("EventAttribute")))
+        {
+            Fail(methods[0], $"must declare GaveUp once, as static IEvent? GaveUp({(_message is null ? "" : $"{_message.Name} message, ")}Failure failure)");
+            return false;
+        }
+
+        arguments = string.Join(", ", names);
+        return true;
+    }
 
     private IMethodSymbol? HandleMethod() =>
         type.GetMembers("Handle").OfType<IMethodSymbol>().Where(method => method.IsStatic).ToList() is [var single] ? single : null;
@@ -386,13 +807,16 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
 
         var kind = parameter.Type switch
         {
-            _ when SymbolEqualityComparer.Default.Equals(parameter.Type, _message) => ArgumentKind.Message,
+            _ when SymbolEqualityComparer.Default.Equals(parameter.Type, _batch ?? _message) => ArgumentKind.Message,
+            _ when _batch is not null && SymbolEqualityComparer.Default.Equals(parameter.Type, _message) => null,
             { Name: "CancellationToken" } => ArgumentKind.Token,
             var service when service.IsRyoiki("IJobScheduler") => ArgumentKind.JobScheduler,
             var service when service.IsRyoiki("IUnitOfWork") => ArgumentKind.UnitOfWork,
-            _ => ArgumentKind.Service,
+            _ => (ArgumentKind?)ArgumentKind.Service,
         };
-        return new ArgumentModel(parameter.Name, parameter.SourceName(compilation), kind);
+        return kind is null
+            ? FailArgument(parameter, "is a single message, but the job runs in batches. Take IReadOnlyList<Args>")
+            : new ArgumentModel(parameter.Name, parameter.SourceName(compilation), kind.Value);
     }
 
     private LoadModel? Load(IParameterSymbol parameter, AttributeData attribute)
@@ -405,7 +829,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         }
 
         var max = attribute.Named<int>("Max");
-        var properties = _message?.PublicProperties().ToList() ?? [];
+        var properties = _batch is null ? _message?.PublicProperties().ToList() ?? [] : [];
         var isOptional = !isList && parameter.NullableAnnotation == NullableAnnotation.Annotated;
         if (attribute.Named<string>("Version") is { } seen)
         {
@@ -430,6 +854,11 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             if (isList)
             {
                 return FailLoad(parameter, "loads a list, which needs a specification: [Load<TSpecification>(Max = ...)]");
+            }
+
+            if (_batch is not null)
+            {
+                return FailLoad(parameter, "would be loaded by the ID in a message, but a batch has many. Load a list with a specification that a static method builds from the batch");
             }
 
             var key = attribute.Named<string>("Key");
@@ -481,7 +910,8 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
 
         LoadModel Model(bool byId, string? expression, string? builder, IEnumerable<ArgumentModel> arguments) => new(
             aggregate.FullName(), id.FullName(), state.FullName(), isList, isOptional, max, byId, expression, builder?.Escaped(),
-            arguments.ToEquatable(), attribute.Named<string>("Version") is { } version ? $"message.{version.Escaped()}" : null);
+            arguments.ToEquatable(), attribute.Named<string>("Version") is { } version ? $"message.{version.Escaped()}" : null,
+            attribute.Named<string>("Version") is { } header && _message is not null && DomainParser.Marked(_message, "IfMatchAttribute").Any(property => property.Name == header));
     }
 
     private List<PolicyModel>? Policies()
@@ -590,11 +1020,62 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             .Select(argument => new PolicyModel(policy.FullName(), contract.FullName(), PolicyScope.State, argument.Load!.State, argument.Name)),
     };
 
-    private bool IsValidation(IMethodSymbol method) =>
-        method is { IsStatic: true, Parameters: [var message] }
-        && SymbolEqualityComparer.Default.Equals(message.Type, _message)
-        && method.ReturnType.AllInterfaces.Append(method.ReturnType).Any(sequence =>
-            sequence is INamedTypeSymbol { Name: "IEnumerable", TypeArguments: [var item] } && item.IsRyoiki("Violation"));
+    /// <summary>Reads the <c>Validate</c> method. False if it cannot be called.</summary>
+    private bool Validation(out ValidateModel? validate)
+    {
+        validate = null;
+        var methods = type.GetMembers("Validate").OfType<IMethodSymbol>().ToList();
+        if (methods is [])
+        {
+            return true;
+        }
+
+        // Others may be about a part of the message.
+        var about = methods.Where(method => method.Parameters.Any(IsMessage)).ToList();
+        if (about is not [{ IsStatic: true, IsGenericMethod: false } method] || method.Parameters.Count(IsMessage) != 1 || Returns(method) is not { } returns)
+        {
+            return Refuse(about.FirstOrDefault() ?? methods[0], "must declare Validate once, as static IEnumerable<Violation> Validate(message), and may take services after it. To wait for something, return an IAsyncEnumerable<Violation> or a Task of the sequence");
+        }
+
+        var arguments = new List<ArgumentModel>();
+        foreach (var parameter in method.Parameters)
+        {
+            if (Argument(parameter, allowLoad: false) is not { } argument)
+            {
+                return false;
+            }
+
+            if (argument.Kind is ArgumentKind.JobScheduler or ArgumentKind.UnitOfWork)
+            {
+                return Refuse(parameter, $"takes an {parameter.Type.Name} in Validate, which only looks and changes nothing. Do it in Handle");
+            }
+
+            arguments.Add(argument);
+        }
+
+        validate = new ValidateModel(
+            arguments.ToEquatable(), arguments.Any(argument => argument.Kind == ArgumentKind.Service), returns.IsAsync, returns.IsStream);
+        return true;
+
+        bool IsMessage(IParameterSymbol parameter) => SymbolEqualityComparer.Default.Equals(parameter.Type, _message);
+
+        static (bool IsAsync, bool IsStream)? Returns(IMethodSymbol method)
+        {
+            var (returned, isAsync) = method.ReturnType.UnwrapTask();
+            return Violations(returned, "IEnumerable") ? (isAsync, false)
+                : !isAsync && Violations(returned, "IAsyncEnumerable") ? (false, true)
+                : null;
+        }
+
+        static bool Violations(ITypeSymbol? returned, string sequence) => returned?.AllInterfaces.Cast<ITypeSymbol>().Append(returned).Any(contract =>
+            contract is INamedTypeSymbol { TypeArguments: [var item] } && contract.Name == sequence && item.IsRyoiki("Violation")) == true;
+
+        bool Refuse(ISymbol symbol, string problem)
+        {
+            Fail(symbol, problem);
+            return false;
+        }
+    }
 
     private static string? RouteProblem(string route, List<WireModel> wire)
     {
@@ -634,7 +1115,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
     }
 
     private static bool IsNested(WireModel wire) =>
-        wire.Kind is WireKind.Object or WireKind.Json
+        wire.Kind is WireKind.Object or WireKind.Json or WireKind.Change
         || (wire.Kind is WireKind.List or WireKind.Collection or WireKind.NonEmpty && wire.Children.Any(IsNested));
 
     /// <summary>The first property that the serializer could not create, or that has the name of another one. JSON ignores the case.</summary>
@@ -680,6 +1161,40 @@ internal static class WireParser
     public static IPropertySymbol? Ignored(INamedTypeSymbol message) =>
         message.SetApart().FirstOrDefault(property => property.SetMethod!.DeclaredAccessibility == Accessibility.Public);
 
+    /// <summary>A property of the message itself, which can come from anywhere in the request.</summary>
+    public static WireModel Input(IParameterSymbol parameter)
+    {
+        var model = Property(parameter);
+        if (Marked(parameter, "HeaderAttribute") is { } header)
+        {
+            return model with { Source = WireSource.Header, Key = header.ConstructorArguments.FirstOrDefault().Value as string };
+        }
+
+        if (Marked(parameter, "CookieAttribute") is { } cookie)
+        {
+            return model with { Source = WireSource.Cookie, Key = cookie.ConstructorArguments.FirstOrDefault().Value as string };
+        }
+
+        var type = parameter.Type.Unwrap().Type;
+        if (Marked(parameter, "RawBodyAttribute") is not null)
+        {
+            var kind = type is IArrayTypeSymbol { Rank: 1, ElementType.SpecialType: SpecialType.System_Byte } ? WireKind.Bytes
+                : type.SpecialType == SpecialType.System_String ? WireKind.Text
+                : type.Name == "Stream" && type.ContainingNamespace.ToDisplayString() == "System.IO" ? WireKind.Stream
+                : WireKind.Json;
+            return model with { Source = WireSource.RawBody, Kind = kind, Problem = null, Default = null, Children = default };
+        }
+
+        return IsFile(type) ? model with { Kind = WireKind.File, Problem = null }
+            : type is INamedTypeSymbol { Name: "IReadOnlyList", TypeArguments: [var item] } && IsFile(item) ? model with { Kind = WireKind.Files, Problem = null }
+            : model;
+    }
+
+    public static bool IsFile(ITypeSymbol type) => type.Name == "IFormFile" && type.ContainingNamespace.ToDisplayString() == "Microsoft.AspNetCore.Http";
+
+    private static AttributeData? Marked(IParameterSymbol parameter, string name) => parameter.Attribute(name)
+        ?? parameter.ContainingType.GetMembers(parameter.Name).OfType<IPropertySymbol>().FirstOrDefault()?.Attribute(name);
+
     public static WireModel Property(IParameterSymbol parameter, int depth = 0) =>
         Property(parameter.Name, parameter.Type, depth) with { Default = Default(parameter) };
 
@@ -694,7 +1209,7 @@ internal static class WireParser
         var (type, nullable) = parameter.Type.Unwrap();
         if (parameter.ExplicitDefaultValue is not { } value)
         {
-            return nullable || !type.IsValueType || type.Has("IdAttribute") ? null : $"default({type.FullName()})";
+            return nullable || !type.IsValueType || type.Has("IdAttribute") || type.IsRyoiki("Change`1") ? null : $"default({type.FullName()})";
         }
 
         var literal = value switch
@@ -734,6 +1249,11 @@ internal static class WireParser
         if (type.TypeKind == TypeKind.Enum || DomainParser.IsPrimitive(type))
         {
             return model with { Kind = WireKind.Scalar };
+        }
+
+        if (type is INamedTypeSymbol { TypeArguments: [var changed] } && type.IsRyoiki("Change`1"))
+        {
+            return model with { Kind = WireKind.Change, Children = new[] { Property(name, changed, depth + 1) }.ToEquatable() };
         }
 
         if (depth >= MaxDepth)

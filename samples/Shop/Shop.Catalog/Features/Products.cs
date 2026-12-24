@@ -103,8 +103,11 @@ public static partial class ImportProduct
         ProductId.New(), command.Sku, command.Name, command.Category, command.Price, command.Stock);
 }
 
-/// <summary>Whoever sends the version that they looked at does not overwrite what someone else changed since.</summary>
-[Feature(Verb.Put, "/products/{id}/price"), Require<Staff>]
+/// <summary>
+/// Whoever sends the version that they looked at does not overwrite what someone else changed since. Orders reserve units all the time,
+/// and that has nothing to do with the price, so without a version it starts over if one comes in between.
+/// </summary>
+[Feature(Verb.Put, "/products/{id}/price"), Require<Staff>, RetryOnConflict]
 public static partial class ChangePrice
 {
     public sealed partial record Command(ProductId Id, Money Price, long? Version);

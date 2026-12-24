@@ -8,7 +8,17 @@ partial class Announce
     internal static global::System.Threading.Tasks.Task<global::Ryoiki.Delivery> Deliver(global::System.IServiceProvider services, global::Ryoiki.EventEnvelope envelope, string handler, global::System.Threading.CancellationToken cancellationToken)
     {
         var message = envelope.Read<global::Shop.Closed>();
-        return global::Ryoiki.EntityFrameworkCore.Inbox.Once(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Shop.ShopDb>(services), envelope, handler, global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::System.TimeProvider>(services), () => Execute(services, message, cancellationToken), cancellationToken);
+        global::Ryoiki.Telemetry.Trace("cart_id", message.CartId);
+
+        global::Ryoiki.NextWork Wrap(global::Ryoiki.NextWork run)
+        {
+            var work = global::Ryoiki.WorkRuntime.Current(services);
+            var next0 = run;
+            run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.WatchedWork<global::Shop.Closed>>(services).Handle(message, work, next0, cancellationToken);
+            return run;
+        }
+
+        return global::Ryoiki.EntityFrameworkCore.Inbox.Once(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Shop.ShopDb>(services), envelope, handler, global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::System.TimeProvider>(services), () => Execute(services, message, cancellationToken), cancellationToken, Wrap);
     }
 
     private static async global::System.Threading.Tasks.Task<global::Ryoiki.Delivery> Execute(global::System.IServiceProvider services, global::Shop.Closed message, global::System.Threading.CancellationToken cancellationToken)
@@ -19,5 +29,11 @@ partial class Announce
             return global::Ryoiki.Delivery.From(error);
         }
         return new global::Ryoiki.Delivery.Done();
+    }
+
+    internal static global::Ryoiki.IEvent? OnGaveUp(global::Ryoiki.EventEnvelope envelope, global::Ryoiki.Failure failure)
+    {
+        var message = envelope.Read<global::Shop.Closed>();
+        return global::Shop.Announce.GaveUp(failure, message);
     }
 }

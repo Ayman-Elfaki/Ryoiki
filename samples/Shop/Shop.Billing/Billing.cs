@@ -23,7 +23,8 @@ public closed partial record Payment(PaymentId Id)
     public sealed partial record Received(PaymentId Id, OrderId Order, Money Amount, DateTimeOffset At) : Payment(Id);
 }
 
-[Feature(Verb.Post, "/payments"), Require<SignedIn>]
+/// <summary>Nobody wants to pay twice because an answer got lost, so a client sends the same key when it tries again.</summary>
+[Feature(Verb.Post, "/payments"), Require<SignedIn>, Idempotent]
 public static partial class ReceivePayment
 {
     public sealed partial record Command(OrderId Order, Money Amount);

@@ -7,7 +7,18 @@ Nothing has been published yet. Until 1.0, any version may break.
 ### Breaking
 
 - A feature with a route needs `[Require<TPolicy>]` or `[Public]` (RYK012). Editors offer both as a fix.
-- Every module database needs a migration: the queue tables have a `trace_parent` column and another index.
+- Every module database needs a migration: the queue tables have new columns (such as `trace_parent`, `failure_kind`, `key` and `secret`)
+  and other indexes, `inbox` has `outcome`, `reason` and `failure_kind`, and there are four new tables, `work_keys`,
+  `work_locks`, `work_limits` and `work_schedules`. An aggregate cannot use these names (RYK008).
+- What failed is tried again up to 20 % later than `WorkerOptions.RetryDelay` says. Set `Jitter = 0` for the exact time.
+- `EventEnvelope` has `Attempt` and `IsLast`, and an `IEventTransport` that runs handlers itself calls
+  `EventSubscription.Handle` instead of `Deliver`. One that wraps another transport has to pass on `GiveUp` as well.
+- `EventEnvelope` has a `Context` and a `HasSecret`. An `IEventTransport` that makes envelopes itself has to pass both on.
+- The ID of the signed-in user is now stored with every event and job that they cause. Rows without it can still be read.
+- An attribute that only has an `IBehavior` on an event handler, job or workflow is an error, because it never ran there (RYK010).
+- `After`, `At` or `Key` in the `[On]` of an event handler is an error, because they only mean something on the methods of a workflow (RYK010).
+- `IJobScheduler` has the new methods `Cancel` and `Reschedule`, and `Enqueue` takes a `key` and an `expires`. This only concerns your
+  own implementations.
 - More code that used to compile and then failed is rejected:
   - a feature with a `Query`, or a `Verb.Get` one, that returns a `Decision` or takes an `IJobScheduler` (RYK010);
   - a cron expression that cannot be run, and two features with the same verb and route (RYK010);
@@ -69,7 +80,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 - A 409 from `[Load]` no longer names the state of the aggregate. The log does.
 - A `[Load]` parameter that may be null, such as `[Load] Order.Draft? order`, is null if there is none. It used to answer 404 all the same.
 - `IAggregateStore` has new methods `Save`, `Guard`, `IsAt` and `Remove`, `IModulePump` a new method `GetStatus`, and `ICurrentUser` a new method
-  `Claims`. Own implementations need them. `IRowMapper.Timeouts` takes the state instead of its name.
+  `Claims`. Own implementations need them. `IModulePump` and `QueueStatus` are in the package and namespace `Ryoiki` now. `IRowMapper.Timeouts` takes the state instead of its name.
 - Attributes of ASP.NET Core on a feature, its `Handle` method or its module, such as `[Authorize]`, `[EnableRateLimiting]` or
   `[RequestSizeLimit]`, take effect. They compiled and did nothing. `[Public]` next to `[Authorize]` is an error (RYK012).
 
@@ -98,9 +109,59 @@ Nothing has been published yet. Until 1.0, any version may break.
 - OpenAPI describes the lengths, bounds and patterns of values.
 - Code fixes for RYK002 and RYK012, and a link from every rule to its documentation.
 - The sample has a web interface, a catalog module, and starts with one command through Aspire.
+- `Ryoiki.Testing` can `Track` which events and jobs an action causes, let time pass step by step with `RunUntil`, put something else
+  in the place of a handler or job, and clear the queues. See `docs/testing.md`.
+- `docs/wolverine.md` compares Ryoiki with Wolverine: the terms, the tests for each scenario, and what is missing and why.
+- `[OnError<TException>(Reaction.GiveUp)]` and `[OnError("code", Reaction.Skip)]` say what to do about a failure of an event
+  handler, job or workflow: `Retry`, `GiveUp`, `Skip` or `Pause`. `ConfigureWorkers(workers => workers.OnError<…>(…))` does so
+  for the whole host.
+- `GaveUp` next to `Handle` raises an event when an event handler or job is given up.
+- `WorkerOptions.Breaker` pauses a queue in which too much fails. The health check reports it.
+- `[Idempotent]` answers a repeated request, with the same `Idempotency-Key`, like the first one.
+- `[ETag]` and `[IfMatch]` say in the headers of HTTP what a client has seen, with 304 and 412.
+- `[ValidateOnly]` lets a request ask whether it would be accepted.
+- `[Header]`, `[Cookie]`, `[Form]`, `IFormFile` and `[RawBody]` fill a message from more than JSON.
+- `Change<T>` tells what a request left out from what it set to null, for JSON Merge Patch.
+- `Created<T>` and `Accepted<T>` answer with 201 and 202 and a `Location`.
+- `[Streamed]` sends an `IAsyncEnumerable<T>` as JSON lines or server-sent events.
+- `[RetryOnConflict]` runs a feature again when someone else was faster.
+- `IDeadWork` lists, groups, retries, corrects and discards events and jobs that were given up, and
+  `app.MapRyoikiOperations<TPolicy>("/ops")` does so over HTTP. `WorkerOptions.KeepDead` deletes them after a while.
+- `[Job(Key = nameof(Args.Order))]` generates `Cancel` and `Reschedule` for jobs that still wait. They take part in the commit of the
+  handler that calls them.
+- `[Job]` has `Unique` and `UniqueFor`, so that jobs with one key do not repeat the same work, `ExpiresAfter` for work that is
+  pointless when it is late, and a `TimeZone` for `Cron`.
+- Order per key: jobs with the same `Key` never overlap and run in order on all hosts, and so do events with
+  `[Event(Key = nameof(OrderId))]`, also when one is retried. `ConfigureWorkers(workers => workers.Events(...))` lets a host handle several
+  events at once.
+- `[Job(Batch = 100)]` with `Handle(IReadOnlyList<Args> batch)` runs many jobs in one commit. If that fails, each runs alone.
+- `Limit` of a queue says how many may start within a time, on all hosts together.
+- `[Job(Timeout = "00:05:00")]` gives a job more or less time than its queue does.
+- `ISchedules` lists, pauses, resumes and triggers recurring jobs, and so does `MapRyoikiOperations`.
+- The metrics `ryoiki.queue.waiting` and `ryoiki.queue.dead`.
+- `[Behavior]` also works around event handlers, jobs and workflows, with an `IWorkBehavior<TMessage>`. `next()` includes the commit.
+- `IWorkContext` tells an event handler or job who caused it, with an ID that everything of one request has in common, and
+  carries short values of your own along.
+- `Validate` can take services and be asynchronous. It then runs after the policies about the user and the message.
+- `[Traced]` on a property of a message adds it to the trace.
+- `[Feature(Verb.Query, "/orders/search")]` answers the HTTP method `QUERY`: a read that takes its query from the body.
+- `[On(EveryHost = true)]` runs an event handler on every host, for example to empty a cache. `WorkerOptions.EveryHost` says whether a
+  host without workers does so too.
+- `[Secret]` on a property of an event or of the `Args` of a job removes it from the database as soon as the work is over, and
+  leaves the messages of its failures out.
+- `[On(IfMissing = Otherwise.Ignore, IfLate = Otherwise.Ignore)]` lets a workflow ignore an event that finds no instance, or that none of
+  its states will handle any more.
+- `[Workflow(History = true)]` keeps every step of a workflow with its cause, and `[Workflow(KeepEnded = "30.00:00:00")]` deletes
+  workflows some time after they have ended. A workflow that uses one of them needs a migration.
 
 ### Fixed
 
+- A `[Consumes]` on a feature no longer breaks the OpenAPI document, which now has its content types.
+- With `EnableRetryOnFailure`, a feature could answer with a conflict although its decision was saved, if the connection broke
+  at the end of the commit.
+- Hosts that deleted finished work at the same moment could wait for each other until the database stopped one of them, which logged
+  an error. Only one of them cleans a queue at a time now.
+- `[ResponseCache]` on a feature did nothing, because ASP.NET Core only reads it in controllers. Its headers are written now.
 - Generic types in OpenAPI, such as a `Page<Item>` in two features, shared a name that did not say which `Item` it was about.
 - A state could not have a property named `Position` or `ParentId`, although only the rows of entities have such columns (RYK008).
 - `Min` and `Max` of a `[Value]` were compared as `double`. A `long` or `decimal` slightly above its maximum passed, and a `float`

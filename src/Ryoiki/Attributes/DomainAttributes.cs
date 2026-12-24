@@ -55,7 +55,20 @@ public sealed class AggregateAttribute : Attribute
 
 /// <summary>A long-running, event-driven process: an aggregate whose transitions are triggered by <see cref="OnAttribute"/>.</summary>
 [AttributeUsage(AttributeTargets.Class)]
-public sealed class WorkflowAttribute : Attribute;
+public sealed class WorkflowAttribute : Attribute
+{
+    /// <summary>
+    /// Whether every step is kept in a table of its own, such as <c>shipping_history</c>: which event or timeout led from which state to
+    /// which, and when. Queries find it in <c>Reads</c>. It is deleted together with the workflow.
+    /// </summary>
+    public bool History { get; set; }
+
+    /// <summary>
+    /// How long a workflow is kept after it has ended, such as "30.00:00:00". It has ended once nothing leads out of its state any more.
+    /// Without it, workflows are kept forever.
+    /// </summary>
+    public string? KeepEnded { get; set; }
+}
 
 /// <summary>Something that happened. The name is the stable wire name and must never change once published.</summary>
 [AttributeUsage(AttributeTargets.Class)]
@@ -64,6 +77,12 @@ public sealed class EventAttribute(string name) : Attribute
     public string Name { get; } = name;
 
     public int Version { get; set; } = 1;
+
+    /// <summary>
+    /// The property that says what the event is about, such as the ID of an order. Of the events of one module with the same key, each is
+    /// handled only after those before it are done or given up. The type of the property counts as part of the key.
+    /// </summary>
+    public string? Key { get; set; }
 }
 
 /// <summary>

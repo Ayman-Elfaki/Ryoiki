@@ -11,7 +11,7 @@ namespace Boards;
 [Module("boards"), Audience("everyone")]
 public static partial class BoardsModule
 {
-    static partial void OnConfigureServices(IServiceCollection services) => services.AddScoped<OfficeScope>().AddScoped<Pause>().AddScoped<SlidePlan>();
+    static partial void OnConfigureServices(IServiceCollection services) => services.AddScoped<OfficeScope>().AddScoped<Pause>().AddScoped<SlidePlan>().AddSingleton<Wire>();
 }
 
 public sealed partial class BoardsDb(DbContextOptions<BoardsDb> options, OfficeScope scope) : ModuleDbContext(options)
@@ -22,6 +22,7 @@ public sealed partial class BoardsDb(DbContextOptions<BoardsDb> options, OfficeS
     {
         builder.Entity<ClockRow>().Property(row => row.Wall).HasColumnType("timestamp");
         builder.Entity<LockerRow>().HasQueryFilter(row => Office == null || row.Office == Office);
+        builder.Entity<ParcelRow>().HasQueryFilter(row => Office == null || row.Office == Office);
         builder.HasSequence<long>("locker_numbers");
         builder.HasConflict("one_label", "locker.label_taken", "Another locker has this label.")
             .HasConflict("no_ghosts", "locker.unknown_office", "There is no such office.");
@@ -68,6 +69,12 @@ public closed partial record Board(BoardId Id)
         public Decision<Open> Take(Open other) => this with { Columns = [.. Columns, .. other.Columns] };
 
         public Decision<Removed<Open>> Remove() => this.AsRemoved();
+
+        public Decision<Open> Ping(int number) => this.Raise(new Pinged(number));
+
+        public Decision<Open> Tell(IEvent what) => this.Raise(what);
+
+        public Decision<Open> Set(AlarmSet alarm) => this.Raise(alarm);
 
         /// <summary>Adds a card to the first column.</summary>
         public Decision<Open> Add(string text) => this with { Columns = Columns.With(Columns[0].With(Card.Create(text))) };

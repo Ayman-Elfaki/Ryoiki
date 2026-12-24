@@ -21,7 +21,7 @@ The database is new at every start.
 2. **Be someone else.** Switch users at the top. Alice and Bob are customers, Sam is staff, and Mia is a manager. In the
    Catalog, change a price as Sam: open drafts follow, placed orders keep theirs.
 3. **Break something.** Pay too little. The event is refused, tried again, and after about 20 seconds it is dead work in
-   Operations.
+   Operations. Switch to Sam to correct the amount and try it again.
 4. **Wait three days.** Leave an order unpaid and move the clock in Operations. The order is cancelled and its units are
    for sale again.
 5. **Run the Lab.** It sends real requests and compares the answers with what the documentation promises.
@@ -66,6 +66,7 @@ The database is new at every start.
 | `[Feature]` without a route, called from code | `ImportProduct` in [Products](Shop.Catalog/Features/Products.cs), called in [Database](Shop.Host/Database.cs) | The first products |
 | `Validate` | `EditProduct`, [`MergeOrders`](Shop.Orders/Features/Orders.cs) | The API: change nothing, or merge an order with itself |
 | `Respond` | `OpenOrder`, and with two states `ChangeOrder` in [Orders](Shop.Orders/Features/Orders.cs) | An order, Change order |
+| `Created<T>` | `OpenOrder` in [Orders](Shop.Orders/Features/Orders.cs) | The API: 201 and a `Location` |
 | `[Public]` | `BrowseProducts` in [Products](Shop.Catalog/Features/Products.cs) | Store, not signed in |
 | `[Require<SignedIn>]`, for a whole module | [`OrdersModule`](Shop.Orders/OrdersModule.cs) | Lab, "Strangers" |
 | An attribute of ASP.NET Core | `[EndpointSummary]` on `BrowseProducts` in [Products](Shop.Catalog/Features/Products.cs) | The OpenAPI document |
@@ -82,6 +83,8 @@ The database is new at every start.
 | Several aggregates in one commit | `MergeOrders`, `ChangeOrder` in [Orders](Shop.Orders/Features/Orders.cs) | Lab, "Both or neither" |
 | Any number of aggregates in one commit | `ArrangeProducts` in [Products](Shop.Catalog/Features/Products.cs) | Catalog, ↑ |
 | Versions and conflicts | Every aggregate | Lab, "Lost race" |
+| `[RetryOnConflict]` | `ChangePrice` in [Products](Shop.Catalog/Features/Products.cs) | Lab, "Drafts follow the price" |
+| `[Idempotent]` | `ReceivePayment` in [Billing](Shop.Billing/Billing.cs) | Lab, "Paid once" |
 | `[Aggregate(Stamped = true)]` | [`Product`](Shop.Catalog/Domain/Product.cs), read by `BrowseProducts` | Catalog, Changed |
 | `Reads` for queries | `ListOrders` in [Orders](Shop.Orders/Features/Orders.cs) | Orders |
 | `ToPage`, `Cursor` | `ListOrders`, and `BrowseProducts` in [Products](Shop.Catalog/Features/Products.cs) | Store, Next |
@@ -95,16 +98,23 @@ The database is new at every start.
 | A new version of an event | `OrderPlacedV1` in the [contracts](Shop.Orders.Contracts/Orders.cs) | Lab, "An event from last year" |
 | A handler that decides about an aggregate | `CancelUnpaidOrder` in [Background](Shop.Orders/Background.cs) | Lab, "Three days later" |
 | `[Job]` queued by a handler | `RepriceDrafts` in [Background](Shop.Orders/Background.cs) | Lab, "Drafts follow the price" |
-| `[Job(Queue = …)]`, `workers.Queue(…)` | `RepriceDrafts` in [Background](Shop.Orders/Background.cs), [Program](Shop.Host/Program.cs) | Lab, "Drafts follow the price" |
+| `[Job(Key = …)]`, `Cancel`, `Reschedule`, `ExpiresAfter` | `RemindOfDraft` in [Background](Shop.Orders/Background.cs), moved and cancelled by the [features](Shop.Orders/Features/Orders.cs) | Operations, jobs of orders, after placing an order |
+| `[Job(Queue = …, Timeout = …)]` | `RepriceDrafts` in [Background](Shop.Orders/Background.cs) | Lab, "Drafts follow the price" |
+| `[Job(Batch = …)]`, `workers.Queue(…)` with a `Limit` | `SendReceipt` in [Background](Shop.Orders/Background.cs), [Program](Shop.Host/Program.cs) | Operations, jobs of orders, after placing an order |
+| `[Event(Key = …)]`, `workers.Events(…)` | The contracts of the [orders](Shop.Orders.Contracts/Orders.cs) and the [catalog](Shop.Catalog.Contracts/Catalog.cs), [Program](Shop.Host/Program.cs) | Operations, events |
 | `[Job(Cron = …)]` | `ExpireDrafts` in [Background](Shop.Orders/Background.cs) | Operations, +31 days |
 | `[Job(Every = …)]` | `ReorderStock` in the [catalog](Shop.Catalog/Background.cs) | Decaf beans, one minute after the start |
+| `ISchedules` | [Program](Shop.Host/Program.cs), `MapRyoikiOperations` | Operations as Sam, pause and run now |
 | A list of decisions | `ExpireDrafts`, `ReorderStock` | The same |
 | Work that may run twice | `ReserveStock` in the [catalog](Shop.Catalog/Background.cs) | [CatalogTests](../../tests/Ryoiki.Integration.Tests/CatalogTests.cs) |
 | `[Workflow]` | `Fulfilment` in [Background](Shop.Orders/Background.cs) | An order, payment workflow |
 | `[On(After = …)]` | `GiveUp` in `Fulfilment` | Lab, "Three days later" |
 | `[On(At = …)]` | `Remind` in `Fulfilment` | Lab, "Two days later" |
 | `[On(Key = …)]` | `Replace` in `Fulfilment` | An order, Change order |
-| Retries and dead work | [Demo endpoints](Shop.Host/Demo/DemoEndpoints.cs) | Lab, "Paid too little", then Operations |
+| `[On(IfMissing = …, IfLate = …)]` | `Pay` and `Replace` in `Fulfilment` | |
+| `[Workflow(History = true, KeepEnded = …)]` | `Fulfilment`, read by `GetOrder` in [Orders](Shop.Orders/Features/Orders.cs) | An order, payment workflow. One that nobody pays: Operations, +3 days, and after +31 days it is gone |
+| `[OnError]`, `GaveUp` | `ReserveStock` in the [catalog](Shop.Catalog/Background.cs), heard by `ReportFailedReservation` in [Background](Shop.Orders/Background.cs) | [CatalogTests](../../tests/Ryoiki.Integration.Tests/CatalogTests.cs) |
+| Retries and dead work | [Program](Shop.Host/Program.cs), `MapRyoikiOperations` | Lab, "Paid too little", then Operations as Sam |
 
 ### Modules, host and extensions
 
@@ -113,7 +123,7 @@ The database is new at every start.
 | `[Module]`, contracts and lookups | [`ICatalogLookup`](Shop.Catalog.Contracts/Catalog.cs), [`IOrderLookup`](Shop.Orders.Contracts/Orders.cs) | Store, adding a product |
 | `OnConfigureServices`, `OnMapEndpoints` | [`CatalogModule`](Shop.Catalog/CatalogModule.cs) | Catalog, CSV |
 | `OnRowsConfigured`, `HasConflict` | [`CatalogDb`](Shop.Catalog/CatalogModule.cs), [`OrdersDb`](Shop.Orders/OrdersModule.cs) | Lab, "One SKU, one product" |
-| `[Behavior]` on a feature and on a module | [`AuditedAttribute`](Shop.Auditing/Auditing.cs) | Catalog, audit log, as Sam |
+| `[Behavior]` on a feature and on a module, also around its background work, `IWorkContext` | [`AuditedAttribute`](Shop.Auditing/Auditing.cs) | Catalog, audit log, as Sam |
 | `[ModuleContribution]`, services and endpoints | [`AuditingContribution`](Shop.Auditing/Auditing.cs) | Catalog, audit log, as Sam |
 | `[RyoikiHost]`, `AddRyoiki`, `MapRyoiki` | [Program](Shop.Host/Program.cs) | |
 | `ConfigureWorkers` | [Program](Shop.Host/Program.cs) | Operations |
@@ -121,14 +131,16 @@ The database is new at every start.
 | A replaced `IEventTransport` | [`RecordingTransport`](Shop.Host/Demo/DemoServices.cs) | Operations, events |
 | A replaced `TimeProvider` | [`DemoClock`](Shop.Host/Demo/DemoServices.cs) | Operations, clock |
 | Traces and metrics | [Program](Shop.Host/Program.cs) | Aspire dashboard. One trace runs from the web app to the last job |
+| `[Traced]` | `PlaceOrder`, `OrderPlaced`, `SendReceipt` | Aspire dashboard: `ryoiki.message.id`, `order_id` and `order` |
 | Health check | [Program](Shop.Host/Program.cs) | Operations: degraded while there is dead work |
 | OpenAPI | [Program](Shop.Host/Program.cs) | <http://localhost:5080/openapi/v1.json> |
-| `Ryoiki.Testing` | [CatalogTests](../../tests/Ryoiki.Integration.Tests/CatalogTests.cs) | `RunDueWork`, `ShouldBeAccepted`, `ShouldBeRejected` |
+| `Ryoiki.Testing` | [CatalogTests](../../tests/Ryoiki.Integration.Tests/CatalogTests.cs) | `RunDueWork`, `ShouldBeAccepted`, `ShouldBeRejected`; more in [Testing](../../docs/testing.md) |
 
 ### Not shown
 
 - Replacing `ICurrentUser`, `IJobScheduler` or `IAggregateStore`. It works like the replacements above.
 - An event handler that returns a tuple. It works like `MergeOrders`.
+- A `Validate` that asks a service. See [Concepts](../../docs/concepts.md#features).
 - The analyzers, because code they reject does not compile. See [Diagnostics](../../docs/diagnostics.md).
 
 ## Not for production

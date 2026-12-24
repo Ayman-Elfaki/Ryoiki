@@ -5,7 +5,7 @@ namespace Ryoiki.EntityFrameworkCore;
 
 public static class HealthCheckExtensions
 {
-    /// <summary>Reports events and jobs that were given up, or that should have run by now, in any module.</summary>
+    /// <summary>Reports events and jobs that were given up, or that should have run by now, in any module, and queues that this host has paused.</summary>
     /// <param name="overdueAfter">How late work may be. Five minutes if left out.</param>
     public static IHealthChecksBuilder AddRyoiki(this IHealthChecksBuilder builder, TimeSpan? overdueAfter = null) =>
         builder.Add(new HealthCheckRegistration(
@@ -30,6 +30,12 @@ internal sealed class QueueHealthCheck(IEnumerable<IModulePump> pumps, TimeSpan 
             if (status.Dead + status.Overdue > 0)
             {
                 problems.Add($"{queue}: {status.Dead} dead, {status.Overdue} overdue");
+            }
+
+            if (status.PausedUntil is { } until)
+            {
+                data[$"{queue}.pausedUntil"] = until;
+                problems.Add($"{queue}: paused until {until:u}");
             }
         }
 

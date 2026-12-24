@@ -18,6 +18,12 @@ public enum Verb
     Put,
     Patch,
     Delete,
+
+    /// <summary>
+    /// Reads like <see cref="Get"/>, but sends what it asks for in the body. For searches that are too long for an address, or contain what
+    /// should not be in one. Defined by RFC 10008, so make sure that what is between the caller and the host knows it.
+    /// </summary>
+    Query,
 }
 
 /// <summary>
@@ -110,6 +116,34 @@ public sealed class OnAttribute : Attribute
 
     /// <summary>In a workflow: the event property that identifies the instance, when more than one could.</summary>
     public string? Key { get; set; }
+
+    /// <summary>
+    /// In a workflow: what becomes of the event if there is no instance for it. It goes for the event, whatever state would handle it.
+    /// Do not ignore an event that may come before the one that starts the workflow: it would be lost.
+    /// </summary>
+    public Otherwise IfMissing { get; set; }
+
+    /// <summary>
+    /// In a workflow: what becomes of the event if neither the current state nor any later one handles it. One that is only too early is
+    /// tried again in any case.
+    /// </summary>
+    public Otherwise IfLate { get; set; }
+
+    /// <summary>
+    /// On a static class: the handler runs on every host and not only on one of them, for example to empty a cache in memory. A host that is
+    /// down misses the event, because what it held in memory is gone as well.
+    /// </summary>
+    public bool EveryHost { get; set; }
+}
+
+/// <summary>What becomes of an event that a workflow cannot handle.</summary>
+public enum Otherwise
+{
+    /// <summary>It fails: one without an instance is tried again until it is given up, and one that is too late is given up at once.</summary>
+    Fail,
+
+    /// <summary>Nothing happens. The inbox and the log say why.</summary>
+    Ignore,
 }
 
 /// <summary>Background work. Recurring when <see cref="Cron"/> or <see cref="Every"/> is set, otherwise queued with its <c>Args</c>.</summary>
@@ -118,8 +152,14 @@ public sealed class JobAttribute(string name) : Attribute
 {
     public string Name { get; } = name;
 
-    /// <summary>A five-field cron expression, in UTC.</summary>
+    /// <summary>A five-field cron expression, in UTC unless there is a <see cref="TimeZone"/>.</summary>
     public string? Cron { get; set; }
+
+    /// <summary>
+    /// The time zone of <see cref="Cron"/>, such as "Europe/Berlin". What falls into the hour that the clocks skip runs right after it,
+    /// and a fixed time in the hour that comes twice runs once.
+    /// </summary>
+    public string? TimeZone { get; set; }
 
     /// <summary>A fixed interval, such as "00:05:00", or "1.00:00:00" for a day.</summary>
     public string? Every { get; set; }
@@ -129,17 +169,192 @@ public sealed class JobAttribute(string name) : Attribute
     /// so that nothing else waits for it.
     /// </summary>
     public string? Queue { get; set; }
+
+    /// <summary>
+    /// The property of <c>Args</c> that says what the job is about, such as the ID of an order. Jobs with the same key never run at the
+    /// same time, and of those that are due the one that was queued first runs first. It also generates <c>Cancel</c> and <c>Reschedule</c>,
+    /// which find the waiting jobs by it.
+    /// </summary>
+    public string? Key { get; set; }
+
+    /// <summary>
+    /// Of the jobs with the same <see cref="Key"/> only the one that was queued last runs. The others are skipped, also those that would
+    /// have been tried again. What already runs goes on.
+    /// </summary>
+    public bool Unique { get; set; }
+
+    /// <summary>
+    /// After a job has succeeded, skips others with the same <see cref="Key"/> for this long, such as "01:00:00". One that fails does not
+    /// count.
+    /// </summary>
+    public string? UniqueFor { get; set; }
+
+    /// <summary>
+    /// How long after its time the job may still start, such as "00:10:00". After that it is skipped, or given up if it has failed before.
+    /// </summary>
+    public string? ExpiresAfter { get; set; }
+
+    /// <summary>
+    /// How long the job may run, such as "00:05:00", if that is not as long as its queue allows. Then its token is cancelled and it is tried
+    /// again.
+    /// </summary>
+    public string? Timeout { get; set; }
+
+    /// <summary>
+    /// How many of these jobs may run at once, with <c>Handle(IReadOnlyList&lt;Args&gt; batch)</c> and in one commit. Whatever is due is
+    /// taken, so a batch can also be smaller. If it fails, each of its jobs runs alone.
+    /// </summary>
+    public int Batch { get; set; }
 }
 
 /// <summary>
-/// Turns your own attribute into a pipeline step: every feature (or module) carrying it is wrapped by
-/// <paramref name="behavior"/>, an open generic implementing <see cref="IBehavior{TMessage,TResponse}"/>.
+/// Says what to do when an event handler, a job or a workflow throws <typeparamref name="TException"/> or something derived from it.
+/// The rule for the most specific exception counts. Without one it is tried again.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
+public sealed class OnErrorAttribute<TException>(Reaction reaction) : Attribute where TException : Exception
+{
+    public Reaction Reaction { get; } = reaction;
+
+    /// <summary>How long the queue waits, such as "00:05:00". Only for <see cref="Reaction.Pause"/>, which needs it.</summary>
+    public string? For { get; set; }
+}
+
+/// <summary>The same for an error that it returns.</summary>
+/// <param name="code">The <see cref="Error.Code"/>.</param>
+[AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
+public sealed class OnErrorAttribute(string code, Reaction reaction) : Attribute
+{
+    public string Code { get; } = code;
+
+    public Reaction Reaction { get; } = reaction;
+
+    /// <inheritdoc cref="OnErrorAttribute{TException}.For"/>
+    public string? For { get; set; }
+}
+
+/// <summary>
+/// Runs a feature again, from loading on, when someone else changes in the meantime what its decision rests on. Its caller only gets the
+/// conflict if that happens every time. What <c>Handle</c> does outside the database is done again as well.
+/// </summary>
+/// <param name="times">How often, at most.</param>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class RetryOnConflictAttribute(int times = 3) : Attribute
+{
+    public int Times { get; } = times;
+}
+
+/// <summary>
+/// A client that got no answer can send the same request again and gets the answer to the first one, instead of doing everything
+/// twice. It has to send an <c>Idempotency-Key</c> of its own choice with every request, and the same one when it repeats it. The response
+/// is saved together with the decision, so one that fails does not use up the key.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class)]
+public sealed class IdempotentAttribute : Attribute
+{
+    /// <summary>How long a response is kept, such as "7.00:00:00" for a week. A day if it is not set.</summary>
+    public string? KeepFor { get; set; }
+}
+
+/// <summary>
+/// With <c>?validateOnly=true</c> an endpoint only checks the request: it reads and validates it, asks the policies and loads what it is
+/// about, but does not call <c>Handle</c>. The answer is 204, or the error that the real request would get. Behaviors do not run.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class ValidateOnlyAttribute : Attribute;
+
+/// <summary>
+/// Sends a property of a response as its <c>ETag</c>, usually the <c>Version</c> of an aggregate. A client that asks again with
+/// <c>If-None-Match</c> gets a 304 without a body if it is still the same. So it has to change whenever anything in the response does.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter)]
+public sealed class ETagAttribute : Attribute;
+
+/// <summary>
+/// Reads the version that a <see cref="LoadAttribute.Version"/> names from the <c>If-Match</c> header, which holds the <c>ETag</c> of what the
+/// caller has seen. If it is another one by now, the answer is a 412.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter)]
+public sealed class IfMatchAttribute : Attribute;
+
+/// <summary>
+/// Reads a property of a message from a header. A list takes several values, separated by commas or in headers of the same name. An
+/// empty header counts as none.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter)]
+public sealed class HeaderAttribute(string name) : Attribute
+{
+    public string Name { get; } = name;
+}
+
+/// <summary>Reads a property of a message from a cookie. An empty cookie counts as none.</summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter)]
+public sealed class CookieAttribute(string name) : Attribute
+{
+    public string Name { get; } = name;
+}
+
+/// <summary>
+/// Fills a <c>byte[]</c>, a <c>string</c> or a <c>Stream</c> with the body as it was sent, for example to check a signature. Everything else
+/// in the message comes from the route, the query string, headers or cookies then.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter)]
+public sealed class RawBodyAttribute : Attribute;
+
+/// <summary>
+/// Reads the message from the fields of an HTML form instead of JSON. An empty field counts as none. A message that holds an
+/// <c>IFormFile</c> comes from a form anyway. ASP.NET Core protects it from forms of other sites, unless the feature says
+/// <c>[RequireAntiforgeryToken(required: false)]</c>.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class FormAttribute : Attribute;
+
+/// <summary>How the items of a response are separated.</summary>
+public enum StreamFormat
+{
+    /// <summary>One JSON value in each line.</summary>
+    JsonLines,
+
+    /// <summary>What an <c>EventSource</c> in a browser reads. An <c>SseItem&lt;T&gt;</c> also has a type and an ID.</summary>
+    ServerSentEvents,
+}
+
+/// <summary>
+/// Sends each item of an <see cref="IAsyncEnumerable{T}"/> as soon as it is there, instead of an array when all are. Up to the first item
+/// a feature can still fail like any other. After that the client only sees that the response ends too early.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class StreamedAttribute(StreamFormat format = StreamFormat.JsonLines) : Attribute
+{
+    public StreamFormat Format { get; } = format;
+}
+
+/// <summary>
+/// Turns your own attribute into a pipeline step: every feature carrying it is wrapped by <paramref name="behavior"/>, an open generic
+/// implementing <see cref="IBehavior{TMessage,TResponse}"/>, and every event handler, job and workflow by one implementing
+/// <see cref="IWorkBehavior{TMessage}"/>. To allow it on all of them name one of each. On a module it goes for everything in it that
+/// the behaviors are for.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
 public sealed class BehaviorAttribute(Type behavior) : Attribute
 {
     public Type Behavior { get; } = behavior;
 }
+
+/// <summary>
+/// Adds a property of a message, an event or the <c>Args</c> of a job to the trace of whatever handles it, as
+/// <c>ryoiki.message.order_id</c>. Not for secrets or personal data: whoever sees the traces can read it.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter)]
+public sealed class TracedAttribute : Attribute;
+
+/// <summary>
+/// Keeps a property of an event or of the <c>Args</c> of a job out of everything that stays in the database. It is stored apart from the
+/// rest and removed as soon as the work is over, also if it was given up. Nor are the messages of its failures stored, because they could
+/// contain it. Whoever tries dead work again has to supply it once more.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter)]
+public sealed class SecretAttribute : Attribute;
 
 /// <summary>
 /// Announces a static class with <c>ConfigureServices(IServiceCollection)</c> and/or

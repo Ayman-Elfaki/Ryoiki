@@ -26,6 +26,12 @@ internal sealed class PumpWorker<TDb, TPump>(
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (options.Enabled && pump is IQueueControl { IsParallel: true } queue)
+        {
+            await queue.Serve(stoppingToken);
+            return;
+        }
+
         while (options.Enabled && !stoppingToken.IsCancellationRequested)
         {
             // Taken before the run, so a commit during it is not missed.
@@ -71,4 +77,33 @@ internal sealed class QueueNames(WorkerOptions options, IEnumerable<JobDefinitio
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+/// <summary>
+/// Reads how full the queues are for whoever collects metrics. A gauge that asks by itself could not wait for the database.
+/// </summary>
+internal sealed class QueueGauges(IEnumerable<IModulePump> pumps, WorkerOptions options, TimeProvider clock, ILogger<QueueGauges> logger)
+    : BackgroundService
+{
+    private static readonly TimeSpan Interval = TimeSpan.FromSeconds(30);
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (options.Enabled && !stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                foreach (var pump in Telemetry.CountsQueues ? pumps : [])
+                {
+                    Telemetry.Count(await pump.GetStatus(TimeSpan.Zero, stoppingToken));
+                }
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
+            {
+                logger.LogWarning(exception, "The queues could not be counted.");
+            }
+
+            await Task.Delay(Interval, clock, stoppingToken);
+        }
+    }
 }

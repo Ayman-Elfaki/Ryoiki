@@ -1,10 +1,14 @@
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Primitives;
+using Microsoft.Net.Http.Headers;
 
 namespace Ryoiki.AspNetCore;
 
@@ -67,6 +71,22 @@ public readonly struct WireNode
 [EditorBrowsable(EditorBrowsableState.Never)]
 public delegate bool WireReader<T>(WireNode node, [MaybeNullWhen(false)] out T value);
 
+/// <summary>What the body of a request is.</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public enum BodyKind
+{
+    Json,
+    Form,
+
+    /// <summary>Read as a whole, whatever it is.</summary>
+    Raw,
+
+    /// <summary>Left to the feature.</summary>
+    Stream,
+
+    None,
+}
+
 /// <summary>
 /// Reads a message from a request. It never stops at the first problem: every invalid input ends up in the response.
 /// Used by generated code.
@@ -74,42 +94,253 @@ public delegate bool WireReader<T>(WireNode node, [MaybeNullWhen(false)] out T v
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class RequestReader
 {
+    internal const string CheckName = "validateOnly";
+    internal const string KeyHeader = "Idempotency-Key";
+
     private readonly string _prefix;
     private readonly JsonElement? _json;
     private readonly RouteValueDictionaryView? _route;
     private readonly IQueryCollection? _query;
     private readonly List<Violation> _violations;
 
+    /// <summary>Null for an object inside of the body.</summary>
+    private readonly HttpRequest? _request;
+
+    /// <summary>What was read from elsewhere than the URL and the body.</summary>
+    private readonly SortedDictionary<string, string> _headers = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Where all inputs of a reader for headers or cookies come from.</summary>
+    private readonly Func<string, StringValues>? _source;
+
+    /// <summary>Whether an input that is there several times is a list.</summary>
+    private readonly bool _isList;
+
+    private IFormCollection? _form;
+    private byte[]? _raw;
+
     internal RequestReader(
-        string prefix, JsonElement? json, RouteValueDictionaryView? route, IQueryCollection? query, List<Violation> violations) =>
-        (_prefix, _json, _route, _query, _violations) = (prefix, json, route, query, violations);
+        string prefix, JsonElement? json, RouteValueDictionaryView? route, IQueryCollection? query, List<Violation> violations, HttpRequest? request = null) =>
+        (_prefix, _json, _route, _query, _violations, _request) = (prefix, json, route, query, violations, request);
+
+    private RequestReader(Func<string, StringValues> source, bool isList, List<Violation> violations)
+        : this("", null, null, null, violations) => (_source, _isList) = (source, isList);
 
     public bool IsValid => _violations.Count == 0;
 
     internal IReadOnlyList<Violation> Violations => _violations;
 
-    internal static async Task<RequestReader> Create(HttpContext http, bool hasBody)
+    /// <summary>Reads headers instead, by their names.</summary>
+    /// <param name="isList">Whether commas separate values. Otherwise they are part of the one value.</param>
+    public RequestReader Headers(bool isList) => new(
+        name =>
+        {
+            var sent = _request!.Headers[name];
+            _headers[name] = sent.ToString();
+            return isList ? _request.Headers.GetCommaSeparatedValues(name) : sent;
+        },
+        isList,
+        _violations);
+
+    /// <summary>Reads cookies instead, by their names.</summary>
+    public RequestReader Cookies() => new(
+        name => _headers[$"cookie {name}"] = _request!.Cookies[name] ?? "",
+        isList: false,
+        _violations);
+
+    internal static async Task<RequestReader> Create(HttpContext http, BodyKind body)
     {
         var violations = new List<Violation>();
-        JsonElement? json = null;
-        if (hasBody && await HasContent(http))
+        var json = body == BodyKind.Json && await HasContent(http) ? await ReadJson(http, violations) : null;
+        var reader = new RequestReader("", json, new RouteValueDictionaryView(http.Request.RouteValues), http.Request.Query, violations, http.Request);
+        if (body == BodyKind.Form)
         {
-            try
-            {
-                json = await JsonSerializer.DeserializeAsync<JsonElement>(http.Request.BodyReader, cancellationToken: http.RequestAborted);
-                if (json is not { ValueKind: JsonValueKind.Object })
-                {
-                    json = null;
-                    violations.Add(new Violation("$", "The body must be a JSON object."));
-                }
-            }
-            catch (JsonException)
-            {
-                violations.Add(new Violation("$", "The body is not valid JSON."));
-            }
+            reader._form = await ReadForm(http, violations);
+        }
+        else if (body == BodyKind.Raw)
+        {
+            using var content = new MemoryStream();
+            await http.Request.Body.CopyToAsync(content, http.RequestAborted);
+            reader._raw = content.ToArray();
         }
 
-        return new RequestReader("", json, new RouteValueDictionaryView(http.Request.RouteValues), http.Request.Query, violations);
+        return reader;
+    }
+
+    private static async Task<JsonElement?> ReadJson(HttpContext http, List<Violation> violations)
+    {
+        try
+        {
+            var json = await JsonSerializer.DeserializeAsync<JsonElement>(http.Request.BodyReader, cancellationToken: http.RequestAborted);
+            if (json is { ValueKind: JsonValueKind.Object })
+            {
+                return json;
+            }
+
+            violations.Add(new Violation("$", "The body must be a JSON object."));
+        }
+        catch (JsonException)
+        {
+            violations.Add(new Violation("$", "The body is not valid JSON."));
+        }
+
+        return null;
+    }
+
+    private static async Task<IFormCollection?> ReadForm(HttpContext http, List<Violation> violations)
+    {
+        // Set by ASP.NET Core, which only looks at the headers unless the host uses tokens. It would throw as soon as the form is read.
+        if (http.Features.Get<IAntiforgeryValidationFeature>() is { IsValid: false })
+        {
+            violations.Add(new Violation("$", "The form comes from another site, or its antiforgery token is missing or invalid."));
+            return null;
+        }
+
+        if (!http.Request.HasFormContentType)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await http.Request.ReadFormAsync(http.RequestAborted);
+        }
+        catch (Exception exception) when (exception is InvalidDataException or IOException and not BadHttpRequestException)
+        {
+            violations.Add(new Violation("$", "The form is incomplete, invalid or too large."));
+            return null;
+        }
+    }
+
+    /// <summary>The body as it was sent. Null if there is none.</summary>
+    public byte[]? Bytes(bool isRequired)
+    {
+        if (_raw is { Length: > 0 })
+        {
+            return _raw;
+        }
+
+        if (isRequired)
+        {
+            _violations.Add(new Violation("$", "The body is required."));
+        }
+
+        return null;
+    }
+
+    /// <summary>The body in the encoding that the request names, or else UTF-8.</summary>
+    public string? Text(bool isRequired)
+    {
+        if (Bytes(isRequired) is not { } bytes)
+        {
+            return null;
+        }
+
+        try
+        {
+            var encoding = MediaTypeHeaderValue.TryParse(_request!.ContentType, out var type) && type.Charset.HasValue
+                ? Encoding.GetEncoding(type.Charset.Value.Trim('"'), EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback)
+                : new UTF8Encoding(encoderShouldEmitUTF8Identifier: true, throwOnInvalidBytes: true);
+            using var reader = new StreamReader(new MemoryStream(bytes), encoding);
+            if (reader.ReadToEnd() is var text && !text.Contains('\0'))
+            {
+                return text;
+            }
+
+            _violations.Add(new Violation("$", ValueRules.NullCharacter));
+        }
+        catch (ArgumentException)
+        {
+            _violations.Add(new Violation("$", "The body is not text in the encoding that its Content-Type names, or else UTF-8."));
+        }
+
+        return null;
+    }
+
+    /// <summary>The body while it arrives.</summary>
+    public Stream Stream() => _request!.Body;
+
+    /// <summary>One uploaded file.</summary>
+    public IFormFile? File(string name, bool isRequired)
+    {
+        var files = Files(name, isRequired);
+        return files is null or [_] || new WireNode(name, null, default, _violations).Fail("Is given more than once.") ? files?[0] : null;
+    }
+
+    /// <summary>All files of one field. Null if there are none.</summary>
+    public IReadOnlyList<IFormFile>? Files(string name, bool isRequired)
+    {
+        if (_form?.Files.GetFiles(name) is { Count: > 0 } files)
+        {
+            return files;
+        }
+
+        if (isRequired)
+        {
+            new WireNode(name, null, default, _violations).Fail("Is required.");
+        }
+
+        return null;
+    }
+
+    /// <summary>Whether the request only asks what would become of it. One that asks in a way that is not understood must not run.</summary>
+    internal bool IsCheck()
+    {
+        var asked = _query?[CheckName] ?? default;
+        return asked.Count > 0 && ((asked is [{ } text] && bool.TryParse(text, out var isCheck))
+            ? isCheck
+            : new WireNode(CheckName, null, asked, _violations).Fail("Must be true or false."));
+    }
+
+    /// <summary>Null if there is none, which is an error.</summary>
+    internal string? IdempotencyKey()
+    {
+        var sent = _request!.Headers[KeyHeader];
+        if (sent is [{ Length: > 0 } key] && !string.IsNullOrWhiteSpace(key))
+        {
+            return key;
+        }
+
+        new WireNode(KeyHeader, null, sent, _violations).Fail(sent.Count > 1 ? "Is given more than once." : "Is required. Choose one for each request, and send the same one if you repeat it.");
+        return null;
+    }
+
+    /// <summary>The same for the same request. Called after everything has been read.</summary>
+    internal async Task<string> Fingerprint()
+    {
+        List<object?> request = [_request!.Path.Value, _request.QueryString.Value, _json?.GetRawText(), _headers];
+        if (_raw is not null)
+        {
+            request.Add(SHA256.HashData(_raw));
+        }
+
+        // What separates the parts of a form is another text every time.
+        foreach (var field in (_form ?? Enumerable.Empty<KeyValuePair<string, StringValues>>()).OrderBy(field => field.Key, StringComparer.Ordinal))
+        {
+            request.Add(field.Key);
+            request.Add(field.Value.ToArray());
+        }
+
+        foreach (var file in _form?.Files ?? Enumerable.Empty<IFormFile>())
+        {
+            await using var content = file.OpenReadStream();
+            request.AddRange([file.Name, file.FileName, file.ContentType, await SHA256.HashDataAsync(content, _request.HttpContext.RequestAborted)]);
+        }
+
+        return Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(request)));
+    }
+
+    /// <summary>The version in the <c>If-Match</c> header.</summary>
+    /// <param name="allowsAny">Whether the message can also say that any version will do.</param>
+    public long? IfMatch(bool isRequired, bool allowsAny)
+    {
+        var node = new WireNode(HeaderNames.IfMatch, null, _request?.Headers.IfMatch ?? default, _violations);
+        _headers[node.Path] = node.Text.ToString();
+        if (isRequired && node.IsMissing)
+        {
+            node.Fail("Is required. Send the ETag of what you have seen.");
+        }
+
+        return EntityTags.Read(_request, allowsAny, node.Fail);
     }
 
     /// <summary>Whether the request says anything about it, even if that is null. Otherwise its default counts.</summary>
@@ -138,12 +369,26 @@ public sealed class RequestReader
     public T? OptionalStruct<T>(string name, WireReader<T> read) where T : struct =>
         Find(name) is var node && !IsRepeated(node) && !node.IsMissing && read(node, out var value) ? value : null;
 
+    /// <summary>What becomes of a property that the request may leave out.</summary>
+    public Change<T> Change<T>(string name, WireReader<T> read) where T : notnull =>
+        Has(name) && Required(name, read) is var value && value is not null ? new(value) : default;
+
+    public Change<T?> ChangeOrNull<T>(string name, WireReader<T> read) where T : class => Has(name) ? new(Optional(name, read)) : default;
+
+    public Change<T?> ChangeOrNullStruct<T>(string name, WireReader<T> read) where T : struct => Has(name) ? new(OptionalStruct(name, read)) : default;
+
     private static bool IsRepeated(WireNode node) => node.IsRepeated && !node.Fail("Is given more than once.");
 
     // The route wins over the body: the URL names the thing being changed.
     private WireNode Find(string name)
     {
         var path = _prefix + name;
+        if (_source is not null)
+        {
+            var sent = _source(name);
+            return new WireNode(path, null, HasText(sent) ? sent : default, _violations, isRepeated: !_isList && sent.Count > 1);
+        }
+
         if (_route?.Find(name) is { } text)
         {
             return new WireNode(path, null, text, _violations);
@@ -172,8 +417,13 @@ public sealed class RequestReader
             }
         }
 
-        return new WireNode(path, null, _query?[name] ?? default, _violations);
+        // A form sends every field, also those that nobody has filled in.
+        return _form is not null && _form.TryGetValue(name, out var field)
+            ? new WireNode(path, null, HasText(field) ? field : default, _violations)
+            : new WireNode(path, null, _query?[name] ?? default, _violations);
     }
+
+    private static bool HasText(StringValues text) => text.Any(part => !string.IsNullOrEmpty(part));
 
     /// <summary>JSON can escape half a character. No property of a message has such a name.</summary>
     private static string? NameOf(JsonProperty property)
@@ -189,7 +439,7 @@ public sealed class RequestReader
     }
 
     /// <summary>Looks at the body itself, because a request without one need not say so in its headers.</summary>
-    private static async Task<bool> HasContent(HttpContext http)
+    internal static async Task<bool> HasContent(HttpContext http)
     {
         var start = await http.Request.BodyReader.ReadAsync(http.RequestAborted);
         http.Request.BodyReader.AdvanceTo(start.Buffer.Start);
@@ -208,10 +458,6 @@ public static class WireReaders
 {
     private const string NotFinite = "Must be a finite number.";
 
-    private const string NeedsOffset = "Must be a date and time with an offset, such as 2027-01-31T12:00:00Z.";
-
-    private const string NeedsHours = "Must be hours:minutes:seconds, such as 00:30:00, or 1.00:00:00 for a day.";
-
     /// <summary>For what generated code does not take apart. As strict about missing values as the generated code is.</summary>
     internal static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
@@ -224,8 +470,8 @@ public static class WireReaders
             new CheckedConverter<double>((value, _) => double.IsFinite(value) ? null : NotFinite),
             new CheckedConverter<float>((value, _) => float.IsFinite(value) ? null : NotFinite),
             new CheckedConverter<Half>((value, _) => Half.IsFinite(value) ? null : NotFinite),
-            new CheckedConverter<DateTimeOffset>((_, text) => HasOffset(text) ? null : NeedsOffset),
-            new CheckedConverter<TimeSpan>((_, text) => text.Contains(':') ? null : NeedsHours),
+            CheckedTimes.WithOffset,
+            CheckedTimes.WithHours,
             new ParsingConverterFactory(),
             new TextConverter(),
         },
@@ -298,10 +544,6 @@ public static class WireReaders
         return (WireNode node, [MaybeNullWhen(false)] out T value) =>
             Json(node, out value) && (items?.LacksOne(value) != true || node.Fail("Must not contain null."));
     }
-
-    /// <summary>Without one it would mean another moment on every server that is in another time zone.</summary>
-    private static bool HasOffset(string text) =>
-        text.IndexOf('T') is >= 0 and var time && text.AsSpan(time).IndexOfAny('Z', '+', '-') >= 0;
 
     public static WireReader<IReadOnlyList<T>> List<T>(WireReader<T> read) =>
         (WireNode node, [MaybeNullWhen(false)] out IReadOnlyList<T> value) =>
@@ -383,8 +625,8 @@ public static class WireReaders
         value = default;
         return node.Fail(typeof(T).IsEnum
             ? OneOf(typeof(T))
-            : typeof(T) == typeof(DateTimeOffset) ? NeedsOffset
-            : typeof(T) == typeof(TimeSpan) ? NeedsHours
+            : typeof(T) == typeof(DateTimeOffset) ? CheckedTimes.NeedsOffset
+            : typeof(T) == typeof(TimeSpan) ? CheckedTimes.NeedsHours
             : $"Must be a {FriendlyName(typeof(T))}.");
     }
 
@@ -430,72 +672,6 @@ public static class WireReaders
     }
 }
 
-/// <summary>
-/// Validates value objects inside input that is deserialized as a whole. Their own converter does not, because it reads
-/// stored data.
-/// </summary>
-internal sealed class ParsingConverterFactory : JsonConverterFactory
-{
-    public override bool CanConvert(Type type) => Contract(type) is not null;
-
-    public override JsonConverter CreateConverter(Type type, JsonSerializerOptions options) =>
-        (JsonConverter)Activator.CreateInstance(
-            typeof(ParsingConverter<,>).MakeGenericType(type, Contract(type)!.GetGenericArguments()[1]))!;
-
-    private static Type? Contract(Type type) => type.GetInterfaces().FirstOrDefault(contract =>
-        contract.IsGenericType && contract.GetGenericTypeDefinition() == typeof(IValue<,>));
-}
-
-internal sealed class ParsingConverter<TValue, TPrimitive> : JsonConverter<TValue>
-    where TValue : class, IValue<TValue, TPrimitive>
-    where TPrimitive : notnull
-{
-    public override TValue Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
-        Parse(JsonSerializer.Deserialize<TPrimitive>(ref reader, options));
-
-    public override TValue ReadAsPropertyName(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
-        Parse(((JsonConverter<TPrimitive>)options.GetConverter(typeof(TPrimitive))).ReadAsPropertyName(ref reader, typeof(TPrimitive), options));
-
-    private static TValue Parse(TPrimitive? primitive) =>
-        TValue.Parse(primitive) switch
-        {
-            TValue value => value,
-            Error.Validation invalid => throw new InvalidValueException(
-                $"Contains an invalid {typeof(TValue).Name}. {string.Join(" ", invalid.Violations.Select(violation => violation.Message))}"),
-            Error error => throw new InvalidValueException(error.Message),
-        };
-
-    public override void Write(Utf8JsonWriter writer, TValue value, JsonSerializerOptions options) =>
-        JsonSerializer.Serialize(writer, value.Value, options);
-}
-
-/// <summary>Reads as the framework does, and then has the last word about it.</summary>
-/// <param name="problem">Gets the value and its text, which is empty for a JSON number. Null when it is fine.</param>
-internal sealed class CheckedConverter<T>(Func<T, string, string?> problem) : JsonConverter<T> where T : struct
-{
-    private static readonly JsonSerializerOptions Plain = new(JsonSerializerDefaults.Web)
-    {
-        TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
-        Converters = { new JsonStringEnumConverter(allowIntegerValues: false) },
-    };
-
-    public override T Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
-    {
-        var text = reader.TokenType == JsonTokenType.String ? reader.GetString()! : "";
-        return Check(JsonSerializer.Deserialize<T>(ref reader, Plain), text);
-    }
-
-    public override T ReadAsPropertyName(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
-    {
-        var text = reader.GetString()!;
-        return Check(((JsonConverter<T>)Plain.GetConverter(type)).ReadAsPropertyName(ref reader, type, Plain), text);
-    }
-
-    private T Check(T value, string text) => problem(value, text) is { } message ? throw new InvalidValueException(message) : value;
-
-    public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => JsonSerializer.Serialize(writer, value, Plain);
-}
-
 /// <summary>Enums by name. Several names at once are for [Flags]: of any other enum they would make a value it does not have.</summary>
 internal sealed class EnumConverterFactory : JsonConverterFactory
 {
@@ -526,5 +702,3 @@ internal sealed class TextConverter : JsonConverter<string>
 
     public override void WriteAsPropertyName(Utf8JsonWriter writer, string value, JsonSerializerOptions options) => writer.WritePropertyName(value);
 }
-
-internal sealed class InvalidValueException(string message) : Exception(message);

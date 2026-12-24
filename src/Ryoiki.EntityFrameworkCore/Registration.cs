@@ -46,6 +46,7 @@ public static class ModuleRegistration
     {
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton(new WorkerOptions());
+        services.TryAddSingleton(provider => new HostFailureRules(provider.GetRequiredService<WorkerOptions>().Rules));
         services.TryAddSingleton<IEventTransport, InProcessTransport>();
         services.AddDbContext<TDb>((provider, options) =>
         {
@@ -58,8 +59,15 @@ public static class ModuleRegistration
         services.AddKeyedScoped<IUnitOfWork>(module, (provider, _) => provider.GetRequiredService<TDb>());
         services.AddKeyedScoped<IJobScheduler, JobScheduler<TDb>>(module);
 
+        services.AddSingleton<IDeadWork, DeadEvents<TDb>>();
+        services.AddSingleton<IDeadWork, DeadJobs<TDb>>();
+        services.AddSingleton<ISchedules>(provider => ActivatorUtilities.CreateInstance<Schedules<TDb>>(provider, module));
+
         AddPump<TDb, OutboxDispatcher<TDb>>(services);
         AddPump<TDb, JobRunner<TDb>>(services);
+        services.AddSingleton<HostListener<TDb>>();
+        services.AddSingleton<IHostListener>(provider => provider.GetRequiredService<HostListener<TDb>>());
+        services.AddSingleton<IHostedService>(provider => provider.GetRequiredService<HostListener<TDb>>());
         foreach (var queue in queues)
         {
             services.AddKeyedSingleton(queue, (provider, _) => ActivatorUtilities.CreateInstance<JobRunner<TDb>>(provider, queue));
@@ -68,7 +76,9 @@ public static class ModuleRegistration
                 provider.GetRequiredKeyedService<JobRunner<TDb>>(queue), provider.GetRequiredService<WorkerOptions>()));
         }
 
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, TimeZones>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, QueueNames>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, QueueGauges>());
     }
 
     private static void AddPump<TDb, TPump>(IServiceCollection services)

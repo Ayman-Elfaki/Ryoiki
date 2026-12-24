@@ -3,6 +3,8 @@ using System.Reflection;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Metadata;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -12,6 +14,28 @@ namespace Ryoiki.AspNetCore;
 
 /// <summary>Reads a message from a request; false when it recorded violations. Implemented by generated code.</summary>
 public delegate bool ReadRequest<TMessage>(RequestReader reader, out TMessage message);
+
+/// <summary>What an endpoint does besides running its feature. Set by generated code.</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class EndpointOptions<TMessage, TResponse>
+    where TMessage : notnull
+    where TResponse : notnull
+{
+    /// <summary>What the body is, for a verb that has one.</summary>
+    public BodyKind Body { get; init; }
+
+    /// <summary>Sends the items of the response one by one.</summary>
+    public ResponseStream<TResponse>? Stream { get; init; }
+
+    /// <summary>The part of the response that says whether it is still the same.</summary>
+    public Func<TResponse, object?>? ETag { get; init; }
+
+    /// <summary>Runs the feature, or answers like the first time if the request is a repeated one.</summary>
+    public Func<IServiceProvider, TMessage, IdempotencyKey, CancellationToken, Task<Result<TResponse>>>? Once { get; init; }
+
+    /// <summary>Runs only what comes before <c>Handle</c>.</summary>
+    public Func<IServiceProvider, TMessage, CancellationToken, Task<Result<Success>>>? Check { get; init; }
+}
 
 /// <summary>Called by generated code.</summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
@@ -36,18 +60,43 @@ public static class FeatureEndpoints
         bool isPublic,
         Type[] declarations,
         ReadRequest<TMessage> read,
-        Func<IServiceProvider, TMessage, CancellationToken, Task<Result<TResponse>>> handle)
+        Func<IServiceProvider, TMessage, CancellationToken, Task<Result<TResponse>>> handle,
+        EndpointOptions<TMessage, TResponse>? options = null)
         where TMessage : notnull
         where TResponse : notnull
     {
-        var hasBody = verb is "POST" or "PUT" or "PATCH";
+        var body = verb is "POST" or "PUT" or "PATCH" or "QUERY" ? options?.Body ?? BodyKind.Json : BodyKind.None;
+        object[] attributes = [.. declarations.SelectMany(Attributes).Select(Complete)];
+        var caching = attributes.OfType<ResponseCacheAttribute>().LastOrDefault() is { } attribute
+            ? new ResponseCaching(attribute, endpoints.ServiceProvider, $"{module}.{feature}")
+            : null;
         var endpoint = endpoints.MapMethods(route, [verb], async http =>
         {
-            var reader = await RequestReader.Create(http, hasBody);
-            var result = read(reader, out var message)
-                ? await handle(http.RequestServices, message, http.RequestAborted)
-                : new Error.Validation(reader.Violations);
-            await Write(http, result);
+            var reader = await RequestReader.Create(http, body);
+            var isCheck = options?.Check is not null && reader.IsCheck();
+            var key = options?.Once is not null && !isCheck ? reader.IdempotencyKey() : null;
+            if (!read(reader, out var message))
+            {
+                await Write<TResponse>(http, new Error.Validation(reader.Violations));
+            }
+            else if (isCheck)
+            {
+                await Write(http, await options!.Check!(http.RequestServices, message, http.RequestAborted));
+            }
+            else
+            {
+                var result = key is null
+                    ? await handle(http.RequestServices, message, http.RequestAborted)
+                    : await options!.Once!(http.RequestServices, message, new(key, await reader.Fingerprint()), http.RequestAborted);
+                if (options?.Stream is { } stream && result.TryGetValue(out TResponse? items))
+                {
+                    await stream.Write(http, items, caching);
+                }
+                else
+                {
+                    await Write(http, result, caching, options?.ETag, route);
+                }
+            }
         });
 
         endpoint.WithName($"{module}.{feature}").WithTags(module);
@@ -57,11 +106,16 @@ public static class FeatureEndpoints
             endpoint.AllowAnonymous();
         }
 
-        FeatureDescriptions.Describe<TMessage, TResponse>(endpoint, hasBody);
+        FeatureDescriptions.Describe(endpoint, body, verb, options);
 
         // The last one of a kind counts, so an attribute replaces what is said above, and that of a feature the one of its module.
-        endpoint.WithMetadata([.. declarations.SelectMany(Attributes)]);
+        endpoint.WithMetadata(attributes);
     }
+
+    /// <summary>The framework cannot describe a <c>[Consumes]</c> without a type. Any will do, because its schema is replaced by that of the message.</summary>
+    private static object Complete(object attribute) => attribute is IAcceptsMetadata { RequestType: null } accepts
+        ? new AcceptsMetadata([.. accepts.ContentTypes], typeof(string), accepts.IsOptional)
+        : attribute;
 
     /// <summary>Some attributes of ASP.NET Core only go on methods.</summary>
     private static IEnumerable<object> Attributes(Type declaration)
@@ -72,7 +126,8 @@ public static class FeatureEndpoints
             .Where(attribute => attribute.GetType().Assembly != typeof(FeatureAttribute).Assembly);
     }
 
-    private static Task Write<TResponse>(HttpContext http, Result<TResponse> result) where TResponse : notnull
+    internal static Task Write<TResponse>(
+        HttpContext http, Result<TResponse> result, ResponseCaching? caching = null, Func<TResponse, object?>? etag = null, string route = "") where TResponse : notnull
     {
         if (result.TryGetValue(out Error? error))
         {
@@ -87,9 +142,26 @@ public static class FeatureEndpoints
             return http.Response.WriteAsJsonAsync(problem, problem.GetType(), options: null, "application/problem+json", http.RequestAborted);
         }
 
+        // Not for errors, which may be over a moment later.
+        caching?.Write(http);
         if (result.TryGetValue(out TResponse? response) && response is not Success)
         {
-            return http.Response.WriteAsJsonAsync(response, http.RequestAborted);
+            var answer = response as IAnswer;
+            http.Response.StatusCode = answer?.Status ?? StatusCodes.Status200OK;
+            if (answer?.Location is { } location)
+            {
+                http.Response.Headers.Location = Locations.Complete(http, route, location);
+            }
+
+            if (etag?.Invoke(response) is { } version && EntityTags.Write(http, version))
+            {
+                http.Response.StatusCode = StatusCodes.Status304NotModified;
+                return Task.CompletedTask;
+            }
+
+            return answer is null ? http.Response.WriteAsJsonAsync(response, http.RequestAborted)
+                : answer.Body is { } body ? http.Response.WriteAsJsonAsync(body, typeof(TResponse).GetGenericArguments()[0], http.RequestAborted)
+                : Task.CompletedTask;
         }
 
         http.Response.StatusCode = StatusCodes.Status204NoContent;

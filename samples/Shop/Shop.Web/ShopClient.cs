@@ -34,7 +34,8 @@ public sealed class ShopClient(IHttpClientFactory clients, Session session, ILog
 
     public Task<Reply> Get(string path, Persona? by = null) => Send(HttpMethod.Get, path, null, by);
 
-    public Task<Reply> Post(string path, object? body = null, Persona? by = null) => Send(HttpMethod.Post, path, body, by);
+    /// <param name="key">The same one when a request is sent again, so that the shop does not do it twice.</param>
+    public Task<Reply> Post(string path, object? body = null, Persona? by = null, string? key = null) => Send(HttpMethod.Post, path, body, by, key);
 
     public Task<Reply> Put(string path, object body, Persona? by = null) => Send(HttpMethod.Put, path, body, by);
 
@@ -42,12 +43,17 @@ public sealed class ShopClient(IHttpClientFactory clients, Session session, ILog
 
     public Task<Reply> Delete(string path, Persona? by = null) => Send(HttpMethod.Delete, path, null, by);
 
-    private async Task<Reply> Send(HttpMethod method, string path, object? body, Persona? by)
+    private async Task<Reply> Send(HttpMethod method, string path, object? body, Persona? by, string? key = null)
     {
         using var request = new HttpRequestMessage(method, path);
         if (body is not null)
         {
             request.Content = JsonContent.Create(body);
+        }
+
+        if (key is not null)
+        {
+            request.Headers.Add("Idempotency-Key", key);
         }
 
         var persona = by ?? session.Current;

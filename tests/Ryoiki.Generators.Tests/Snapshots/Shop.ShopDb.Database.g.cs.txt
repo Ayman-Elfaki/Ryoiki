@@ -13,7 +13,13 @@ partial class ShopDb
     {
         global::Shop.CartRowMapper.Configure(builder);
         global::Shop.ShippingRowMapper.Configure(builder);
+        global::Shop.VisitRowMapper.Configure(builder);
     }
+
+    protected override global::System.Collections.Generic.IReadOnlyList<global::Ryoiki.EntityFrameworkCore.Retention> Retentions =>
+    [
+        global::Ryoiki.EntityFrameworkCore.Retention.Of<global::Shop.VisitRow>("Visit", global::System.TimeSpan.FromTicks(25920000000000L), "Gone"),
+    ];
 
     /// <summary>The module's stored data, for queries. Nothing read here is tracked or can be saved.</summary>
     public sealed class Reads(ShopDb database)
@@ -23,5 +29,9 @@ partial class ShopDb
         internal global::System.Linq.IQueryable<global::Shop.CartRow> Carts => _database.Set<global::Shop.CartRow>().AsNoTracking();
 
         internal global::System.Linq.IQueryable<global::Shop.ShippingRow> Shippings => _database.Set<global::Shop.ShippingRow>().AsNoTracking();
+
+        internal global::System.Linq.IQueryable<global::Shop.VisitRow> Visits => _database.Set<global::Shop.VisitRow>().AsNoTracking();
+
+        internal global::System.Linq.IQueryable<global::Shop.VisitHistoryRow> VisitHistory => _database.Set<global::Shop.VisitHistoryRow>().AsNoTracking();
     }
 }

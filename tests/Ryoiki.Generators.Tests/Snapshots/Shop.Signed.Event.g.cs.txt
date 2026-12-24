@@ -8,4 +8,6 @@ partial record Signed : global::Ryoiki.IEvent
     string global::Ryoiki.IEvent.EventName => "shop.signed";
 
     int global::Ryoiki.IEvent.EventVersion => 1;
+
+    string? global::Ryoiki.IEvent.EventKey => global::Ryoiki.JobKey.Typed("CartId", CartId);
 }

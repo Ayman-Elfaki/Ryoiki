@@ -10,10 +10,10 @@ internal static class Sources
         [Id] public readonly partial record struct ItemId;
         [Value<string>(MaxLength = 10, Pattern = "^[a-z]+$")] public sealed partial record Name;
         [Value<int>(Min = 1)] public sealed partial record Amount;
-        [Event("shop.closed")] public sealed partial record Closed(CartId CartId, DateTimeOffset At);
+        [Event("shop.closed")] public sealed partial record Closed([Traced] CartId CartId, DateTimeOffset At);
         [Event("shop.shipped", Version = 2)] public sealed partial record Shipped(CartId CartId);
         [Event("shop.packed")] public sealed partial record PackedUp(CartId CartId);
-        [Event("shop.signed")] public sealed partial record Signed(CartId CartId);
+        [Event("shop.signed", Key = nameof(CartId))] public sealed partial record Signed(CartId CartId);
         public sealed record Note(string Text);
 
         [Entity] public sealed partial record Item(ItemId Id, Name Name, Amount Amount)
@@ -64,6 +64,12 @@ internal static class Sources
             public Task<Result<TResponse>> Handle(TMessage message, Next<TResponse> next, CancellationToken token) => next();
         }
 
+        [Behavior(typeof(WatchedWork<>))] public sealed class WatchedAttribute : Attribute;
+        public sealed class WatchedWork<TMessage> : IWorkBehavior<TMessage>
+        {
+            public Task<Delivery> Handle(TMessage message, WorkInfo work, NextWork next, CancellationToken token) => next();
+        }
+
         [Feature(Verb.Post, "/carts"), Public] public static partial class StartCart
         {
             public sealed record Response(CartId Id);
@@ -86,9 +92,12 @@ internal static class Sources
             static Decision<Cart.Done> Handle(Command command, [Load<Holding>] Cart.Open cart, TimeProvider clock) => cart.Close(clock.GetUtcNow());
         }
 
+        [RetryOnConflict(2)]
         [Feature(Verb.Post, "/carts/{id}/absorb"), Require<MayAbsorb>] public static partial class AbsorbCart
         {
-            public sealed partial record Command(CartId Id, CartId From);
+            public sealed partial record Command([Traced] CartId Id, CartId From);
+            static async Task<IEnumerable<Violation>> Validate(Command command, ShopDb.Reads reads, CancellationToken token) =>
+                await reads.Carts.AnyAsync(row => row.Id == command.From, token) ? [] : [new Violation("from", "Does not exist.")];
             public sealed record Response(CartId Id, DateTimeOffset At);
             static (Decision<Cart.Open>, Decision<Cart.Done>) Handle(
                 Command command, [Load(Key = "Id")] Cart.Open cart, [Load(Key = "From")] Cart.Open other, TimeProvider clock) =>
@@ -110,21 +119,87 @@ internal static class Sources
                     is { } found ? found : new Error.NotFound("cart");
         }
 
+        [RetryOnConflict(2), Idempotent(KeepFor = "12:00:00"), ValidateOnly]
+        [Feature(Verb.Put, "/carts/{id}/item"), Require<MayRefill>] public static partial class RefillCart
+        {
+            public sealed partial record Command(CartId Id, Name Name, Amount Amount, [IfMatch] long? Version);
+            static IEnumerable<Violation> Validate(Command command, IClockFace clock) => [];
+            public sealed record Response(CartId Id, [ETag] int Items);
+            static Decision<Cart.Open> Handle(Command command, [Load(Version = nameof(Command.Version))] Cart.Open cart) =>
+                cart.Add(Item.Create(command.Name, command.Amount));
+            static Response Respond(Cart.Open cart) => new(cart.Id, cart.Items.Count);
+        }
+
+        public sealed class MayRefill : IPolicy<RefillCart.Command, Cart.Open>
+        {
+            public ValueTask<bool> Allows(ICurrentUser user, RefillCart.Command message, Cart.Open cart, CancellationToken token) => new(true);
+        }
+
+        [Feature(Verb.Post, "/carts/{id}/label"), Public] public static partial class LabelCart
+        {
+            public sealed partial record Command(
+                CartId Id, [Header("X-Tenant")] Name Tenant, [Cookie("tags")] int? Tag, IReadOnlyList<Amount> Amounts,
+                Microsoft.AspNetCore.Http.IFormFile File, IReadOnlyList<Microsoft.AspNetCore.Http.IFormFile>? More);
+            static Created<string> Handle(Command command) => new($"/carts/{command.Id}", command.File.FileName);
+        }
+
+        [Feature(Verb.Post, "/hooks"), Public] public static partial class ReceiveHook
+        {
+            public sealed partial record Command([Header("X-Codes")] IReadOnlyList<int>? Codes, [RawBody] byte[] Body);
+            static Result Handle(Command command) => Result.Ok;
+        }
+
+        [Feature(Verb.Patch, "/carts/{id}"), Public] public static partial class PatchCart
+        {
+            public sealed partial record Command(CartId Id, Change<Name> Name, Change<Name?> Other, Change<int?> Limit);
+            static Accepted Handle(Command command) => new($"/carts/{command.Id}");
+        }
+
+        [Feature(Verb.Get, "/carts/news"), Public, Streamed(StreamFormat.ServerSentEvents)] public static partial class CartNews
+        {
+            static IAsyncEnumerable<string> Handle(IClockFace clock) => null!;
+        }
+
         public interface IClockFace;
         [Service] internal sealed class ClockFace : IClockFace;
 
-        [On] public static partial class Announce
+        [OnError<TimeoutException>(Reaction.Pause, For = "00:05:00")]
+        [OnError("face.odd", Reaction.Skip)]
+        [On, Watched] public static partial class Announce
         {
+            static Signed GaveUp(Failure failure, Closed closed) => new(closed.CartId);
             static Task<Result> Handle(Closed closed, IClockFace face, IJobScheduler jobs) => Task.FromResult(Result.Ok);
         }
 
-        [Job("limits", Every = "01:00:00")] public static partial class CheckLimits
+        [OnError<InvalidOperationException>(Reaction.GiveUp)]
+        [Job("limits", Every = "01:00:00"), Watched] public static partial class CheckLimits
         {
+            static IEvent? GaveUp(Failure failure) => null;
             static Limited Least() => new(5);
             static IEnumerable<Decision<Cart.Open>> Handle([Load<Limited>(Max = 10)] IReadOnlyList<Cart.Open> carts) => [];
         }
 
-        [Workflow]
+        [On(EveryHost = true), OnError<TimeoutException>(Reaction.Skip), Watched] public static partial class ForgetCart
+        {
+            static void Handle(Closed closed, IClockFace face) { }
+        }
+
+        [Job("nudge", Key = nameof(Args.Cart), Unique = true, UniqueFor = "01:00:00", ExpiresAfter = "1.00:00:00"), Watched] public static partial class Nudge
+        {
+            public sealed record Args(CartId Cart, string Text);
+            static void Handle(Args args) { }
+        }
+
+        [Job("tidy", Batch = 100, Key = nameof(Args.Cart), Timeout = "00:05:00")] public static partial class Tidy
+        {
+            public sealed record Args([Traced] CartId Cart);
+            static IEvent? GaveUp(Args args, Failure failure) => null;
+            static Limited Least(IReadOnlyList<Args> batch) => new(batch.Count);
+            static AllOrNothing<Cart.Open> Handle(IReadOnlyList<Args> batch, [Load<Limited>(Max = 10)] IReadOnlyList<Cart.Open> carts) =>
+                new[] { carts[0].Add(carts[0].Items[0]) }.AllOrNothing();
+        }
+
+        [Workflow, OnError("conflict", Reaction.Retry), Watched]
         public closed partial record Shipping(CartId Id)
         {
             [On] public static Decision<Waiting> Begin(Closed closed) => new Waiting(closed.CartId);
@@ -143,6 +218,26 @@ internal static class Sources
             }
 
             public sealed partial record Over(CartId Id) : Shipping(Id);
+        }
+
+        [Workflow(History = true, KeepEnded = "30.00:00:00")]
+        public closed partial record Visit(CartId Id)
+        {
+            [On] public static Decision<Here> Begin(Closed closed) => new Here(closed.CartId);
+
+            public sealed partial record Here(CartId Id) : Visit(Id)
+            {
+                [On(IfMissing = Otherwise.Ignore, IfLate = Otherwise.Ignore)] public Decision<Here> Stay(PackedUp packed) => this;
+                [On(IfMissing = Otherwise.Fail)] public Decision<Gone> Leave(Signed signed) => new Gone(Id);
+                [On(After = "01:00:00")] public Decision<Bored> Tire() => new Bored(Id);
+            }
+
+            public sealed partial record Bored(CartId Id) : Visit(Id)
+            {
+                [On] public Decision<Gone> Leave(Signed signed) => new Gone(Id);
+            }
+
+            public sealed partial record Gone(CartId Id) : Visit(Id);
         }
         """;
 }

@@ -17,12 +17,19 @@ internal static class Symbols
     public static string FullName(this ITypeSymbol type) =>
         type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString(Format);
 
+    /// <summary>The same with whether it may be null, as an argument of a generic type.</summary>
+    public static string AnnotatedName(this ITypeSymbol type) => type.ToDisplayString(Format);
+
     public static bool IsRyoiki(this ISymbol? symbol, string metadataName) =>
         symbol is not null && symbol.MetadataName == metadataName
         && symbol.ContainingNamespace is { Name: "Ryoiki", ContainingNamespace.IsGlobalNamespace: true };
 
     public static AttributeData? Attribute(this ISymbol symbol, string metadataName) =>
         symbol.GetAttributes().FirstOrDefault(attribute => attribute.AttributeClass.IsRyoiki(metadataName));
+
+    /// <summary>All of them, for an attribute that a declaration can have several times.</summary>
+    public static IEnumerable<AttributeData> Attributes(this ISymbol symbol, string metadataName) =>
+        symbol.GetAttributes().Where(attribute => attribute.AttributeClass.IsRyoiki(metadataName));
 
     public static bool Has(this ISymbol symbol, string metadataName) => symbol.Attribute(metadataName) is not null;
 

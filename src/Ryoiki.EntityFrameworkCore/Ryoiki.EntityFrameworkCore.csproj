@@ -6,6 +6,9 @@
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Ryoiki.Testing" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- PrivateAssets=none lets the generator inside Ryoiki reach projects that only reference this package. -->
     <ProjectReference Include="../Ryoiki/Ryoiki.csproj" PrivateAssets="none" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />

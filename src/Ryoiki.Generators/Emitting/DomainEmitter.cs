@@ -120,6 +120,10 @@ internal static class DomainEmitter
         {
             code.Line($"string global::Ryoiki.IEvent.EventName => {model.Name.Literal()};").Line();
             code.Line($"int global::Ryoiki.IEvent.EventVersion => {model.Version};");
+            if (model.Key is not null)
+            {
+                code.Line().Line($"string? global::Ryoiki.IEvent.EventKey => global::Ryoiki.JobKey.Typed({model.KeyType.Literal()}, {model.Key});");
+            }
         }
 
         return code.ToString();

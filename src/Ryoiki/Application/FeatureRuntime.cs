@@ -48,12 +48,28 @@ public static class FeatureRuntime
     }
 
     /// <summary>
+    /// Whether a commit failed because someone else was faster, so that the same feature may succeed from the start. An error that the
+    /// application has named itself, such as a name that is taken, stays.
+    /// </summary>
+    public static bool StartsOver(Result committed, IUnitOfWork unitOfWork)
+    {
+        if (!committed.TryGetValue(out Error? error) || error is not Error.Conflict { Code: "conflict" })
+        {
+            return false;
+        }
+
+        unitOfWork.Reset();
+        return true;
+    }
+
+    /// <summary>
     /// Compares what was loaded with the version that the caller has seen. Whoever has seen none can only create one, if that is
     /// possible at all. Otherwise nothing was said about it.
     /// </summary>
     /// <param name="mayCreate">Whether the feature also runs without the aggregate.</param>
+    /// <param name="isPrecondition">Whether it came from an <c>If-Match</c> header.</param>
     public static Result CheckVersion<TAggregate, TId>(
-        IAggregateStore<TAggregate, TId> store, TAggregate? loaded, long? seen, bool mayCreate)
+        IAggregateStore<TAggregate, TId> store, TAggregate? loaded, long? seen, bool mayCreate, bool isPrecondition = false)
         where TAggregate : class, IAggregate<TId>
         where TId : struct, IId<TId>
     {
@@ -64,7 +80,8 @@ public static class FeatureRuntime
             (_, null) => !mayCreate,
             var (aggregate, version) => store.IsAt(aggregate, version.Value),
         };
-        return isCurrent ? Result.Ok : new Error.Conflict($"Someone else changed this {typeof(TAggregate).Name} in the meantime.");
+        var reason = $"Someone else changed this {typeof(TAggregate).Name} in the meantime.";
+        return isCurrent ? Result.Ok : isPrecondition ? new Error.Conflict(reason, Error.Conflict.PreconditionFailed) : new Error.Conflict(reason);
     }
 
     /// <summary>Stages decisions that commit together. Two about the same aggregate would undo each other.</summary>
@@ -234,17 +251,24 @@ public static class FeatureRuntime
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class QueuedJobs : IJobScheduler
 {
-    private readonly List<(string Job, object? Args, DateTimeOffset Due)> _jobs = [];
+    /// <summary>In order, because a job can be queued after others with the same key were cancelled.</summary>
+    private readonly List<Action<IJobScheduler>> _calls = [];
 
-    public void Enqueue(string job, object? args, DateTimeOffset due) => _jobs.Add((job, args, due));
+    public void Enqueue(string job, object? args, DateTimeOffset due, string? key = null, DateTimeOffset? expires = null) =>
+        _calls.Add(scheduler => scheduler.Enqueue(job, args, due, key, expires));
+
+    public void Cancel(string job, string key) => _calls.Add(scheduler => scheduler.Cancel(job, key));
+
+    public void Reschedule(string job, string key, DateTimeOffset due, DateTimeOffset? expires = null) =>
+        _calls.Add(scheduler => scheduler.Reschedule(job, key, due, expires));
 
     public void MoveTo(IJobScheduler scheduler)
     {
-        foreach (var (job, args, due) in _jobs)
+        foreach (var call in _calls)
         {
-            scheduler.Enqueue(job, args, due);
+            call(scheduler);
         }
 
-        _jobs.Clear();
+        _calls.Clear();
     }
 }
