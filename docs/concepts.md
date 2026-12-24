@@ -47,6 +47,8 @@ The generator writes a mutable row class per aggregate, internal to the module, 
 copies the new state onto the row that was loaded, so EF Core updates only columns that changed.
 
 - `State` holds the name of the current state. Renaming a state type needs a data migration.
+- A row holds the parameters of a state or entity. Any other property that could be set does not compile (RYK008), because it
+  would be lost. One that is computed from the parameters is fine.
 - Columns a state does not have are set to null when the aggregate enters it. Data you still need must be part of the new state.
 - `Version` changes on every save, also when only a child changed. The loser of a race gets a `Conflict`.
 - Entities live in child tables. Other immutable records are stored as JSON, and so are events and job arguments. JSON must be
@@ -62,7 +64,8 @@ copies the new state onto the row that was loaded, so EF Core updates only colum
   as UTC. For the time on a clock, choose a column type in `OnRowsConfigured`, such as `timestamp`. Then nothing is converted.
 - An aggregate with several lists of entities is loaded with several queries, in a short transaction of its own (repeatable
   read), so that all of them see the same moment.
-- `OrdersDb.Reads` exposes the rows, untracked, for queries.
+- `OrdersDb.Reads` exposes the rows, untracked, for queries. Enum columns hold names there too, so SQL compares and sorts them
+  alphabetically, not in the order of the members.
 - Override `OnRowsConfigured` in your database class to add indexes, choose column names and the like.
 
 ## Specifications and `[Load]`

@@ -8,7 +8,7 @@ using Ryoiki.Generators.Support;
 namespace Ryoiki.Generators.Analyzers;
 
 /// <summary>
-/// RYK001, RYK002 and RYK006. C# cannot keep a record's constructor and <c>with</c> private to its aggregate, so this does.
+/// RYK001, RYK002, RYK006 and RYK014. C# cannot keep a record's constructor and <c>with</c> private to its aggregate, so this does.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
@@ -25,7 +25,7 @@ public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
     ];
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
-        [Rules.Construction, Rules.DefaultId, Rules.Writes];
+        [Rules.Construction, Rules.DefaultId, Rules.Writes, Rules.Ignored];
 
     public override void Initialize(AnalysisContext context)
     {
@@ -37,6 +37,7 @@ public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
         context.RegisterOperationAction(Invocation, OperationKind.Invocation);
         context.RegisterOperationAction(MethodReference, OperationKind.MethodReference);
         context.RegisterOperationAction(Property, OperationKind.PropertyReference);
+        context.RegisterOperationAction(Statement, OperationKind.ExpressionStatement);
         context.RegisterOperationAction(Default, OperationKind.DefaultValue);
         context.RegisterOperationAction(
             Assignment, OperationKind.SimpleAssignment, OperationKind.CompoundAssignment, OperationKind.CoalesceAssignment,
@@ -156,6 +157,22 @@ public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
         else if (method.Name == "Rehydrate" && method.ContainingType.Has("ValueAttribute`1") && !IsInside(context, method.ContainingType))
         {
             Report(context, Rules.Construction, $"{method.ContainingType.Name}.Rehydrate skips validation and is for stored data only. Use {method.ContainingType.Name}.Parse");
+        }
+    }
+
+    /// <summary>Decisions change nothing by themselves, so one that nobody takes is a change that never happens.</summary>
+    private static void Statement(OperationAnalysisContext context)
+    {
+        var value = ((IExpressionStatementOperation)context.Operation).Operation;
+        while (value is IConditionalAccessOperation access)
+        {
+            value = access.WhenNotNull;
+        }
+
+        if (value is not IAssignmentOperation && value.Type?.UnwrapTask().Type is INamedTypeSymbol { TypeArguments: [var state] } type
+            && type.IsRyoiki("Decision`1"))
+        {
+            Report(context, Rules.Ignored, $"This decides about {state.Name}, but the decision is ignored, so nothing would change. Return it, chain the next one with Then, or write _ = if that is intended");
         }
     }
 

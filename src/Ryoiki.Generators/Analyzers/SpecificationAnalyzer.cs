@@ -63,10 +63,17 @@ public sealed class SpecificationAnalyzer : DiagnosticAnalyzer
             ? null
             : $"{call.TargetMethod.Name} has no SQL equivalent here. Use comparisons, boolean logic, and Any, All or Count over child entities",
         IFieldReferenceOperation field => $"{field.Field.Name} is not stored, so it cannot be used in a query",
+        IBinaryOperation { OperatorKind: not (BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals) } binary
+            when (Enum(binary.LeftOperand.Type) ?? Enum(binary.RightOperand.Type)) is { } compared =>
+            $"{compared.Name} is stored by name, so SQL would compare the names and not the order of its members. Use == for each member you mean",
+        IConversionOperation { IsImplicit: false } conversion when Enum(conversion.Operand.Type) is { } converted && Enum(conversion.Type) is null =>
+            $"{converted.Name} is stored by name, so SQL has no number for it. Compare the {converted.Name} itself",
         IObjectCreationOperation or IDynamicInvocationOperation or IArrayElementReferenceOperation or IAwaitOperation =>
             "This cannot be expressed in SQL",
         _ => null,
     };
+
+    private static ITypeSymbol? Enum(ITypeSymbol? type) => type?.Unwrap().Type is { TypeKind: TypeKind.Enum } found ? found : null;
 
     private static bool IsColumn(ITypeSymbol owner, IPropertySymbol property) =>
         (owner is INamedTypeSymbol named && (owner.AggregateOf() is not null || owner.Has("EntityAttribute"))

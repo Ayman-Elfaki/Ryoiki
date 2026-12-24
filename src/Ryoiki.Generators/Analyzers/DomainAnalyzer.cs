@@ -56,6 +56,11 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
             Report(context, Rules.Value, type, $"{type.Name} {problem}");
         }
 
+        if (type.Has("EntityAttribute") || type.Has("ValueAttribute`1"))
+        {
+            Unsaved(context, type, type.SetApart());
+        }
+
         if (type.Has("EventAttribute"))
         {
             Serialized(context, type);
@@ -136,6 +141,11 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
             Report(context, Rules.Shape, type, $"{type.Name} has no states. Nest at least one sealed record deriving from it");
         }
 
+        foreach (var saved in states.Prepend(type))
+        {
+            Unsaved(context, saved, saved.SetApart().Where(property => SymbolEqualityComparer.Default.Equals(property.ContainingType, saved)));
+        }
+
         foreach (var nested in type.GetTypeMembers().Where(nested => nested.IsRecord && !RoleAttributes.Any(nested.Has)))
         {
             if (!SymbolEqualityComparer.Default.Equals(nested.BaseType, type))
@@ -156,6 +166,15 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
 
         Transitions(context, type, states);
         Storage(context, type, states);
+    }
+
+    /// <summary>Rows hold the parameters and nothing else. A property without a field of its own only shows what is there.</summary>
+    private static void Unsaved(SymbolAnalysisContext context, INamedTypeSymbol type, IEnumerable<IPropertySymbol> extra)
+    {
+        foreach (var property in extra.Where(property => property.SetMethod!.IsInitOnly && property.HasStorage()))
+        {
+            Report(context, Rules.Storage, property, $"{type.Name}.{property.Name} would not be saved, because it is not {(type.Has("ValueAttribute`1") ? "part of the value. Use a record for anything made of parts" : $"a parameter of {type.Name}. Make it one, or compute it from them")}");
+        }
     }
 
     private static void Transitions(SymbolAnalysisContext context, INamedTypeSymbol aggregate, List<INamedTypeSymbol> states)
@@ -253,6 +272,11 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
     /// <summary>Events and job arguments travel as JSON.</summary>
     private static void Serialized(SymbolAnalysisContext context, INamedTypeSymbol type)
     {
+        if (JsonShape.Loss(type) is { } loss)
+        {
+            Report(context, Rules.Storage, type, $"{type.Name} {loss}");
+        }
+
         foreach (var property in type.PublicProperties().Where(property => !property.IsImplicitlyDeclared || type.IsRecord))
         {
             if (JsonShape.Problem(property.Type.Unwrap().Type) is { } problem)
@@ -288,11 +312,11 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
 
             if (property.SetMethod is { IsInitOnly: false })
             {
-                report(place, $"{type.Name}.{property.Name} has a setter. Use init, or a transition that returns a new instance");
+                report(place, $"{type.Name}.{property.Name} has a setter. Make it a parameter of its record, and return a new instance to change it");
             }
 
             var (propertyType, _) = property.Type.Unwrap();
-            if (IsMutableCollection(propertyType))
+            if (JsonShape.IsMutable(propertyType))
             {
                 report(place, $"{type.Name}.{property.Name} is a mutable {propertyType.Name}. Use EntityList, NonEmpty or an immutable collection");
             }
@@ -318,7 +342,7 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
 
         foreach (var argument in named.TypeArguments)
         {
-            if (IsMutableCollection(argument))
+            if (JsonShape.IsMutable(argument))
             {
                 report(place, $"{type.Name} holds a mutable {argument.Name}. Use an immutable collection");
             }
@@ -328,12 +352,6 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
             }
         }
     }
-
-    private static bool IsMutableCollection(ITypeSymbol type) =>
-        type is IArrayTypeSymbol
-        || (type.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic"
-            && !type.Name.StartsWith("IReadOnly", StringComparison.Ordinal) && type.Name is not ("IEnumerable" or "KeyValuePair"))
-        || type.ContainingNamespace?.ToDisplayString() is "System.Collections.Concurrent" or "System.Collections.ObjectModel";
 
     private static bool PassesId(INamedTypeSymbol state) => state.DeclaringSyntaxReferences
         .Select(reference => reference.GetSyntax()).OfType<RecordDeclarationSyntax>()

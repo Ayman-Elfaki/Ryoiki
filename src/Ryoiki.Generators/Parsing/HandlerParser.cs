@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
@@ -175,9 +174,9 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(type, $"has an invalid cron expression '{cron}'; {problem}");
         }
 
-        if (every is not null && (!TimeSpan.TryParse(every, CultureInfo.InvariantCulture, out interval) || interval <= TimeSpan.Zero))
+        if (every is not null && !Duration.TryParse(every, out interval))
         {
-            return Fail(type, $"has an invalid interval '{every}'");
+            return Fail(type, $"has an invalid interval '{every}'. {Duration.Format}");
         }
 
         if (_message is not null && (cron ?? every) is not null)
