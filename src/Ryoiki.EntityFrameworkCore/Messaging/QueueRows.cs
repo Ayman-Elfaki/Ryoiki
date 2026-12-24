@@ -35,6 +35,17 @@ public abstract class QueueRow
 
     /// <summary>What the scope that caused this work knew, as JSON.</summary>
     public string? Context { get; set; }
+
+    /// <summary>
+    /// What is marked with <see cref="SecretAttribute"/>, as JSON, until the work is over. Then <see cref="Secrets.Removed"/>. Null if
+    /// nothing is.
+    /// </summary>
+    public string? Secret { get; set; }
+
+    /// <summary>What the work is about, with its secret as long as that is there. Null for a job without arguments.</summary>
+    internal string? Whole => this is { Stored: { } stored } ? Secret is Secrets.Removed ? stored : Secrets.Join(stored, Secret) : null;
+
+    private protected abstract string? Stored { get; }
 }
 
 /// <summary>An event committed together with the change that raised it.</summary>
@@ -43,12 +54,16 @@ public sealed class OutboxRow : QueueRow
     public int EventVersion { get; set; }
 
     public required string Payload { get; set; }
+
+    private protected override string? Stored => Payload;
 }
 
 /// <summary>One run of a job.</summary>
 public sealed class JobRow : QueueRow
 {
     public string? Args { get; set; }
+
+    private protected override string? Stored => Args;
 
     /// <summary>When it is too late to start it.</summary>
     public DateTimeOffset? ExpiresAt { get; set; }

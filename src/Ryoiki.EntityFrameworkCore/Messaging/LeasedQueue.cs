@@ -493,7 +493,7 @@ public abstract class LeasedQueue<TDb, TRow>(
                         (var delivery, apart) = await RunTogether(ready, stop);
                         return delivery;
                     },
-                    length, lease.Token, cancellationToken),
+                    length, lease.Token, ready.Exists(row => row.Secret is not null), cancellationToken),
                 [.. ready.Skip(1).Select(row => row.TraceParent)]);
             if (batch is not Delivery.Done { Skipped: null })
             {
@@ -518,6 +518,7 @@ public abstract class LeasedQueue<TDb, TRow>(
             await Leased(db, done).ExecuteUpdateAsync(
                 set => set
                     .SetProperty(row => row.DoneAt, now)
+                    .SetProperty(row => row.Secret, row => row.Secret == null ? null : Secrets.Removed)
                     .SetProperty(row => row.LeaseToken, (Guid?)null)
                     .SetProperty(row => row.LeaseUntil, (DateTimeOffset?)null),
                 CancellationToken.None);
@@ -615,7 +616,7 @@ public abstract class LeasedQueue<TDb, TRow>(
             {
                 var outcome = neverEnded
                     ? new Delivery.Retry("The last one never ended.") { Cause = new("interrupted", "The last attempt never ended.") }
-                    : await TryRun(row, stop => Run(row, stop), length, lease, cancellationToken);
+                    : await TryRun(row, stop => Run(row, stop), length, lease, row.Secret is not null, cancellationToken);
                 return outcome is Delivery.Retry last && row.Attempts >= _settings.MaxAttempts
                     ? await TryGiveUp(row, last, cancellationToken)
                     : outcome;
@@ -957,7 +958,7 @@ public abstract class LeasedQueue<TDb, TRow>(
     /// left behind: it may just be slow, and trying it again would run it twice at once.
     /// </summary>
     private async Task<Delivery> TryRun(
-        TRow row, Func<CancellationToken, Task<Delivery>> run, TimeSpan length, CancellationToken lease, CancellationToken cancellationToken)
+        TRow row, Func<CancellationToken, Task<Delivery>> run, TimeSpan length, CancellationToken lease, bool hasSecret, CancellationToken cancellationToken)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(lease, cancellationToken);
         await using var warning = lease.Register(() => logger.LogWarning(
@@ -976,6 +977,10 @@ public abstract class LeasedQueue<TDb, TRow>(
         {
             logger.LogError(exception, "{Queue} {Id} failed on attempt {Attempt}.", typeof(TRow).Name, row.Id, row.Attempts);
             delivery = FailureRuntime.React(exception, [], []);
+            if (hasSecret)
+            {
+                delivery = FailureRuntime.WithoutMessage(delivery);
+            }
         }
 
         return delivery;
@@ -992,7 +997,8 @@ public abstract class LeasedQueue<TDb, TRow>(
         {
             // It has no attempt left, so the next worker that gets it only does this again.
             logger.LogError(exception, "{Queue} {Id} could not be given up and will be asked again.", typeof(TRow).Name, row.Id);
-            return new Delivery.Retry($"{dead.Reason} That could not be recorded yet. {exception.GetType().Name}: {exception.Message}") { Cause = last.Cause, Pause = last.Pause };
+            var problem = row.Secret is null ? $"{exception.GetType().Name}: {exception.Message}" : exception.GetType().Name;
+            return new Delivery.Retry($"{dead.Reason} That could not be recorded yet. {problem}") { Cause = last.Cause, Pause = last.Pause };
         }
     }
 
@@ -1071,6 +1077,13 @@ public abstract class LeasedQueue<TDb, TRow>(
             .OrderBy(row => row.DueAt).ThenBy(row => row.Id).ToListAsync(cancellationToken);
     }
 
+    /// <summary>For work that someone has brought back to life by hand. There is nothing left that could be tried.</summary>
+    private protected static Delivery WithoutSecret()
+    {
+        const string problem = "Its [Secret] was removed when it was over. Try it again with a whole payload.";
+        return new Delivery.Dead(problem) { Cause = new("secret_removed", problem) };
+    }
+
     private async Task Settle(TDb db, TRow row, Delivery delivery)
     {
         DateTimeOffset? now = Clock.GetUtcNow();
@@ -1081,6 +1094,7 @@ public abstract class LeasedQueue<TDb, TRow>(
                 now.Value + Longer(_settings.Delay(row.Attempts), retry.Pause)),
             Delivery.Dead given => (null, now, given.Reason, row.DueAt),
         };
+        var isOver = delivery is not Delivery.Retry;
         var kind = failure is null ? null : delivery.Cause?.Kind ?? (delivery is Delivery.Dead ? Failure.Unknown : null);
 
         if (delivery is Delivery.Dead)
@@ -1109,6 +1123,7 @@ public abstract class LeasedQueue<TDb, TRow>(
             set => set
                 .SetProperty(r => r.DoneAt, done)
                 .SetProperty(r => r.DeadAt, dead)
+                .SetProperty(r => r.Secret, r => isOver && r.Secret != null ? Secrets.Removed : r.Secret)
                 .SetProperty(r => r.Failure, failure)
                 .SetProperty(r => r.FailureKind, kind)
                 .SetProperty(r => r.DueAt, due)

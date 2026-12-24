@@ -349,6 +349,14 @@ public sealed class BehaviorAttribute(Type behavior) : Attribute
 public sealed class TracedAttribute : Attribute;
 
 /// <summary>
+/// Keeps a property of an event or of the <c>Args</c> of a job out of everything that stays in the database. It is stored apart from the
+/// rest and removed as soon as the work is over, also if it was given up. Nor are the messages of its failures stored, because they could
+/// contain it. Whoever tries dead work again has to supply it once more.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter)]
+public sealed class SecretAttribute : Attribute;
+
+/// <summary>
 /// Announces a static class with <c>ConfigureServices(IServiceCollection)</c> and/or
 /// <c>MapEndpoints(IEndpointRouteBuilder)</c> to the host. Emitted for modules; other generators may emit it too.
 /// </summary>

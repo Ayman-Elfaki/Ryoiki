@@ -96,6 +96,24 @@ public static class FailureRuntime
         FailureRule? Find(IReadOnlyList<FailureRule> rules) => rules.FirstOrDefault(rule => rule.Code == cause.Code);
     }
 
+    /// <summary>
+    /// Leaves out the messages of a delivery that failed, because whatever an exception or an error says can contain the secret that it
+    /// is about. What was skipped on purpose keeps its reason, because nothing failed.
+    /// </summary>
+    public static Delivery WithoutMessage(Delivery delivery)
+    {
+        const string leftOut = "The message is left out, because it could contain a [Secret].";
+        var cause = delivery.Cause is { } known ? known with { Message = leftOut } : null;
+        var reason = cause is null ? leftOut : $"{cause}";
+        return delivery switch
+        {
+            Delivery.Retry retry => retry with { Reason = reason, Cause = cause },
+            Delivery.Dead dead => dead with { Reason = reason, Cause = cause },
+            Delivery.Done { Skipped: not null, IsExpected: false } skipped => skipped with { Skipped = reason, Cause = cause },
+            _ => delivery,
+        };
+    }
+
     private static Delivery Apply(Failure failure, FailureRule? rule) => rule?.Reaction switch
     {
         Reaction.GiveUp => new Delivery.Dead($"{failure}") { Cause = failure },

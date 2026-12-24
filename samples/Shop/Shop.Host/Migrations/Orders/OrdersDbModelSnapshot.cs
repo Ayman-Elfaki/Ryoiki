@@ -16,7 +16,7 @@ partial class OrdersDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224200408_PaymentHistory";
+    public override string LastMigrationId => "20261224221546_WorkSecrets";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -124,6 +124,10 @@ partial class OrdersDbModelSnapshot : ModelSnapshot
                     .HasColumnType("text")
                     .HasColumnName("name");
 
+                b.Property<string>("Secret")
+                    .HasColumnType("text")
+                    .HasColumnName("secret");
+
                 b.Property<string>("TraceParent")
                     .HasMaxLength(55)
                     .HasColumnType("character varying(55)")
@@ -202,6 +206,10 @@ partial class OrdersDbModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("text")
                     .HasColumnName("payload");
+
+                b.Property<string>("Secret")
+                    .HasColumnType("text")
+                    .HasColumnName("secret");
 
                 b.Property<string>("TraceParent")
                     .HasMaxLength(55)

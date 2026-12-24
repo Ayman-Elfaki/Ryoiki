@@ -428,6 +428,8 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 ? Fail(type, "runs on every host, so each of them would save its decision. Decide in a handler that runs once")
             : everyHost && model.Arguments.FirstOrDefault(argument => argument.Kind is ArgumentKind.JobScheduler or ArgumentKind.UnitOfWork) is { } saved
                 ? Fail(type, $"runs on every host, so each of them would {(saved.Kind == ArgumentKind.JobScheduler ? "queue the same job" : "save the same")}. Do that in a handler that runs once")
+            : everyHost && DomainParser.Marked(@event, "SecretAttribute").FirstOrDefault() is { } secret
+                ? Fail(type, $"runs on every host, but {@event.Name}.{secret.Name} is a [Secret], which is removed as soon as the event is handled once. Raise another event without it")
             : everyHost && model.GaveUp is not null
                 ? Fail(type, "has a GaveUp, but runs on every host, so each of them could raise the same event. The log says when a host has given up")
             : model.Outcome == Outcome.Decisions

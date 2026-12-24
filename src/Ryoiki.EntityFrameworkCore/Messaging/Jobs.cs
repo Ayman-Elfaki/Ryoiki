@@ -49,13 +49,15 @@ public sealed class JobRunner<TDb>(
 
         try
         {
-            return FailureRuntime.React(await definition.Run(scope.ServiceProvider, row.Args, cancellationToken), definition.OnError, Rules);
+            return Known(FailureRuntime.React(await definition.Run(scope.ServiceProvider, row.Whole, cancellationToken), definition.OnError, Rules));
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             logger.LogError(exception, "The job {Job} {Id} failed on attempt {Attempt}.", row.Name, row.Id, row.Attempts);
-            return FailureRuntime.React(exception, definition.OnError, Rules);
+            return Known(FailureRuntime.React(exception, definition.OnError, Rules));
         }
+
+        Delivery Known(Delivery delivery) => row.Secret is null ? delivery : FailureRuntime.WithoutMessage(delivery);
     }
 
     private protected override int BatchOf(TDb db, JobRow row) => Definition(db, row)?.Batch?.Size ?? 1;
@@ -82,12 +84,18 @@ public sealed class JobRunner<TDb>(
             scope.ServiceProvider, new WorkInfo($"{db.Module}.{definition.Name}", 1), together[0].Id, [.. together.Select(row => row.Context)]);
 
         // No [OnError], because that is about a job that fails and not about one that is in the same batch.
-        return (await definition.Batch!.Run(scope.ServiceProvider, [.. together.Select(row => row.Args)], cancellationToken), apart);
+        var delivery = await definition.Batch!.Run(scope.ServiceProvider, [.. together.Select(row => row.Whole)], cancellationToken);
+        return (together.TrueForAll(row => row.Secret is null) ? delivery : FailureRuntime.WithoutMessage(delivery), apart);
     }
 
     /// <summary>Why a job must not run any more although it is due. Null if it may.</summary>
     private async Task<Delivery?> Unwanted(TDb db, JobDefinition definition, JobRow row, CancellationToken cancellationToken)
     {
+        if (row.Secret is Secrets.Removed)
+        {
+            return WithoutSecret();
+        }
+
         var now = Clock.GetUtcNow();
         var same = db.Set<JobRow>().Where(other => other.Name == row.Name && other.Id != row.Id);
         if (definition.IsRecurring)
@@ -149,7 +157,7 @@ public sealed class JobRunner<TDb>(
     {
         try
         {
-            return Definition(db, row)?.GaveUp?.Invoke(row.Args, failure);
+            return Definition(db, row)?.GaveUp?.Invoke(row.Whole, failure);
         }
         catch (Exception exception)
         {
@@ -317,6 +325,7 @@ internal static class WaitingJobs
                 .SetProperty(row => row.DoneAt, now)
                 .SetProperty(row => row.Failure, reason)
                 .SetProperty(row => row.FailureKind, kind)
+                .SetProperty(row => row.Secret, row => row.Secret == null ? null : Secrets.Removed)
                 .SetProperty(row => row.LeaseToken, (Guid?)null)
                 .SetProperty(row => row.LeaseUntil, (DateTimeOffset?)null),
             cancellationToken);

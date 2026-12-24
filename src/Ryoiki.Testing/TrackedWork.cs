@@ -94,13 +94,8 @@ public static class Tracking
         var outer = WorkObserver.Current;
         WorkObserver.Current = work =>
         {
-            var (version, payload) = work.Row switch
-            {
-                OutboxRow raised => ((int?)raised.EventVersion, raised.Payload),
-                JobRow job => (null, job.Args),
-                _ => (null, null),
-            };
-            attempts.Enqueue(new(work.Module, work.Row.Name, version, work.Row.Id, work.Attempt, payload, work.Outcome) { Handler = work.Handler });
+            var version = (work.Row as OutboxRow)?.EventVersion;
+            attempts.Enqueue(new(work.Module, work.Row.Name, version, work.Row.Id, work.Attempt, work.Row.Whole, work.Outcome) { Handler = work.Handler });
             outer?.Invoke(work);
         };
 

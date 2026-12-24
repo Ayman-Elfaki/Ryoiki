@@ -627,6 +627,26 @@ Each host reads the events of its modules for itself, so there is no list of hos
 - `KeepDone` must be at least a minute, or the host does not start.
 - A [transport](extending.md#replaceable-services) of your own does not get these handlers. They always read the database.
 
+### Secrets
+
+An event or job may need something that must not stay, such as the token of an invitation. Mark it:
+
+```csharp
+[Event("users.invited")]
+public sealed partial record Invited(UserId UserId, [Secret] string Token);
+```
+
+It is then stored in a column of its own, and removed in the moment in which the work ends: done, skipped, cancelled, expired or given up. Until
+then it is there in plain text, because another attempt needs it. The `Args` of a job can have secrets as well.
+
+- An exception or error often repeats what it is about. So for such work `failure` only has the code or the type of the exception, and
+  `GaveUp` gets no more than that.
+- [Dead work](#dead-work) has lost its secrets. It can be tried again one by one, with a whole payload that contains them.
+- That goes for the database. The log and the trace have exceptions with their whole text, `ToString()` of a record shows every
+  property, and the database has its own backups. Whatever your handler saves or raises is up to you.
+- A secret can be neither the `Key` nor `[Traced]`, and only be a property of the event or `Args` itself, not of a record in it.
+- Work that was stored before you added `[Secret]` is stored as before.
+
 ### What goes along
 
 An event or job runs later and elsewhere, without the request that caused it. `IWorkContext` is a service that knows more, in features
@@ -908,6 +928,8 @@ await jobs.Discard(new() { Until = lastMonth });                   // deletes it
   there twice, and a time needs its offset. It is refused if nothing in this process knows how to read it.
 - What is given up again raises its `GaveUp` event again.
 - A job that is tried again no longer expires.
+- Work with a [secret](#secrets) has lost it, which `LacksSecret` says. `Retry` with a filter leaves it dead, and is refused if there is nothing
+  else. `Retry` with a payload has to contain the secret again.
 - Discarding tells nobody. A workflow whose timeout is discarded waits for it forever.
 
 The same over HTTP, for a tool or a page of your own:
@@ -1031,7 +1053,7 @@ public sealed partial record OrderPlaced([Traced] OrderId OrderId, Money Total);
 
 Features, handlers and jobs with that message then have a tag `ryoiki.message.order_id`. A batch has one with all of its values.
 It works for texts, numbers, dates, enums, IDs and values in a command, query, event or `Args`. Others can read traces, so leave out
-what is secret or personal.
+what is personal. What is a [`[Secret]`](#secrets) cannot be traced.
 
 ## What is not covered
 

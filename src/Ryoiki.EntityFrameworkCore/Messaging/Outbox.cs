@@ -15,16 +15,18 @@ public sealed class OutboxDispatcher<TDb>(
     ILogger<OutboxDispatcher<TDb>> logger) : LeasedQueue<TDb, OutboxRow>(scopes, clock, options, logger)
     where TDb : ModuleDbContext
 {
-    protected override Task<Delivery> Run(OutboxRow row, CancellationToken cancellationToken) =>
-        transport.Publish(Envelope(row), cancellationToken);
+    protected override Task<Delivery> Run(OutboxRow row, CancellationToken cancellationToken) => row.Secret is Secrets.Removed
+        ? Task.FromResult(WithoutSecret())
+        : transport.Publish(Envelope(row), cancellationToken);
 
     private protected override Task<Delivery> GiveUp(OutboxRow row, Delivery.Dead reason, CancellationToken cancellationToken) =>
         transport.GiveUp(Envelope(row), reason, cancellationToken);
 
     private EventEnvelope Envelope(OutboxRow row) => new(
-        row.Id, row.Name, row.EventVersion, row.Payload, row.CreatedAt, row.Attempts, IsLast: row.Attempts >= MaxAttempts)
+        row.Id, row.Name, row.EventVersion, row.Whole!, row.CreatedAt, row.Attempts, IsLast: row.Attempts >= MaxAttempts)
     {
         Context = row.Context,
+        HasSecret = row.Secret is not null,
     };
 
     /// <summary>All events of a module share it, because what happened to one thing can be told by several events. No job has this name.</summary>
@@ -165,7 +167,8 @@ public sealed class InProcessTransport(
         {
             // Not the handler, but what remembers how it ended.
             logger.LogError(exception, "The outcome of {Handler} for {Event} {Id} is lost.", subscription.Handler, envelope.Name, envelope.Id);
-            return FailureRuntime.React(exception, [], []);
+            var delivery = FailureRuntime.React(exception, [], []);
+            return envelope.HasSecret ? FailureRuntime.WithoutMessage(delivery) : delivery;
         }
         finally
         {

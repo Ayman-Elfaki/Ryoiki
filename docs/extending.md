@@ -107,7 +107,8 @@ An `IEventTransport` that runs handlers itself calls `EventSubscription.Handle`,
 remembers who is done with an event. `Deliver` only runs the handler. `EventEnvelope` says which attempt it is and whether it is
 the last one. If you make envelopes yourself, pass `Attempt` on: a handler that gave an event up takes a first attempt for
 someone who wants it tried anew. Pass `Context` on as well, or the handlers do not know what
-[goes along](concepts.md#what-goes-along) with the event. `GiveUp` is called when the attempts have run out without an answer, for example because the
+[goes along](concepts.md#what-goes-along) with the event. If `HasSecret` is set, the payload contains a [secret](concepts.md#secrets): pass that on
+as well, and neither store nor log the payload. `GiveUp` is called when the attempts have run out without an answer, for example because the
 process died. A transport that wraps another one has to pass both calls on.
 
 `IUnitOfWork.Reset` forgets everything that was loaded or changed, so that a feature can start over. An implementation of your

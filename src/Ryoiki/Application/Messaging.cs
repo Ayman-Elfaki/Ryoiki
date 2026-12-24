@@ -20,6 +20,12 @@ public sealed record EventEnvelope(
     /// <summary>What <see cref="IWorkContext"/> held when the event was raised. A transport that makes an envelope of its own has to pass this on.</summary>
     public string? Context { get; init; }
 
+    /// <summary>
+    /// Whether the event has a <see cref="SecretAttribute"/>. It is in <see cref="Payload"/>, so that must not be stored or logged, and the
+    /// messages of failures are not either. A transport that makes an envelope of its own has to pass this on.
+    /// </summary>
+    public bool HasSecret { get; init; }
+
     public T Read<T>() where T : IEvent =>
         JsonSerializer.Deserialize<T>(Payload, StoredJson.Options) ?? throw new JsonException($"Event {Name} has no payload.");
 }
@@ -98,6 +104,11 @@ public sealed record EventSubscription(
                 Logger(scope.ServiceProvider)?.LogError(exception, "{Handler} failed on {Event} {Id}.", Handler, envelope.Name, envelope.Id);
                 delivery = FailureRuntime.React(exception, OnError, host);
             }
+        }
+
+        if (envelope.HasSecret)
+        {
+            delivery = FailureRuntime.WithoutMessage(delivery);
         }
 
         if (delivery is Delivery.Retry last && envelope.IsLast)

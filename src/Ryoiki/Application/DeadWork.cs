@@ -82,7 +82,14 @@ public sealed record DeadFilter
 /// <param name="TraceId">The trace of what caused it.</param>
 public sealed record DeadItem(
     Guid Id, string Name, int? Version, string? Payload, string Failure, string Kind, int Attempts, DateTimeOffset CreatedAt,
-    DateTimeOffset DeadAt, string? TraceId);
+    DateTimeOffset DeadAt, string? TraceId)
+{
+    /// <summary>
+    /// Whether <see cref="Payload"/> lacks what is marked with <see cref="SecretAttribute"/>. That is gone, so this can only be tried again
+    /// with a whole payload.
+    /// </summary>
+    public bool LacksSecret { get; init; }
+}
 
 /// <summary>Dead work with the same name and the same cause.</summary>
 /// <param name="Kind">The code of the error, or the exception and the method it came from. <c>gave_up</c> if neither is known.</param>

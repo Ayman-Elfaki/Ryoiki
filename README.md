@@ -94,6 +94,7 @@ app.MapRyoiki();
 | `[Service]` | class | Pure domain service, or a service in the container |
 | `[On]` | class or workflow method | React to an event, or to time passing. A class can do so on every host |
 | `[Job(name)]` | static class | Scheduled or queued work |
+| `[Secret]` | property of an event or `Args` | Gone from the database when the work is over |
 | `[Workflow]` | record | A persisted process driven by events |
 | `[Behavior]`, `[ModuleContribution]`, `[RyoikiHost]` | attribute, assembly | Extension and host wiring |
 

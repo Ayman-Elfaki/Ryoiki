@@ -132,6 +132,24 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             }
         }
 
+        foreach (var secret in type.TypeKind is TypeKind.Class or TypeKind.Struct ? DomainParser.Marked(type, "SecretAttribute") : [])
+        {
+            var name = $"{type.Name}.{secret.Name}";
+            var key = type.Attribute("EventAttribute") ?? (type.Name == "Args" ? type.ContainingType?.Attribute("JobAttribute") : null);
+            if (!type.Has("EventAttribute") && !(IsMessage(type) && type.Name == "Args"))
+            {
+                Report(secret, $"{name} is a [Secret], but only events and the Args of a job are kept in the database, so only their own properties can be one");
+            }
+            else if (DomainParser.TracedProperties(type).Any(traced => SymbolEqualityComparer.Default.Equals(traced, secret)))
+            {
+                Report(secret, $"{name} is both a [Secret] and [Traced], but whoever sees the traces could read it");
+            }
+            else if (key?.Named<string>("Key") == secret.Name)
+            {
+                Report(secret, $"{name} is a [Secret], but also the Key, which stays in the database");
+            }
+        }
+
         foreach (var name in type.TypeKind is TypeKind.Class or TypeKind.Struct && !(IsMessage(type) && type.Name != "Args")
             ? new[] { "IfMatchAttribute", "HeaderAttribute", "CookieAttribute", "RawBodyAttribute" } : [])
         {

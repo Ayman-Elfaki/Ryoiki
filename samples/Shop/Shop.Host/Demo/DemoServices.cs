@@ -57,7 +57,8 @@ internal sealed class RecordingTransport(InProcessTransport inner, EventFeed fee
             Delivery.Retry retry => ("retry", retry.Reason),
             Delivery.Dead dead => ("dead", dead.Reason),
         };
-        feed.Add(new DeliveredEvent(clock.GetUtcNow(), envelope.Name, envelope.Version, envelope.Payload, outcome, reason));
+        var payload = envelope.HasSecret ? "Has a [Secret]" : envelope.Payload;
+        feed.Add(new DeliveredEvent(clock.GetUtcNow(), envelope.Name, envelope.Version, payload, outcome, reason));
         return delivery;
     }
 }

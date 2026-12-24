@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -54,7 +55,18 @@ internal abstract class DeadWork<TDb, TRow>(IServiceScopeFactory scopes, TimePro
             return invalid;
         }
 
-        var count = await Revive(Find(db, filter), null, null, cancellationToken);
+        var count = await Revive(Find(db, filter).Where(row => row.Secret != Secrets.Removed), null, null, cancellationToken);
+        var left = await Find(db, filter).CountAsync(row => row.Secret == Secrets.Removed, cancellationToken);
+        if (count == 0 && left > 0)
+        {
+            return new Error.Validation("payload", "What is a [Secret] was removed. Try this again one by one, each with its whole payload.");
+        }
+
+        if (left > 0)
+        {
+            logger.LogWarning("{Count} dead rows of {Queue} in {Module} stay dead, because their secrets were removed.", left, typeof(TRow).Name, Module);
+        }
+
         logger.LogInformation("{Count} dead rows of {Queue} in {Module} are tried again.", count, typeof(TRow).Name, Module);
         return count;
     });
@@ -76,6 +88,11 @@ internal abstract class DeadWork<TDb, TRow>(IServiceScopeFactory scopes, TimePro
         if (changed.TryGetValue(out Error? invalid))
         {
             return invalid;
+        }
+
+        if (Secrets.Of(type).Except(JsonNode.Parse(payload)!.AsObject().Select(property => property.Key)).ToList() is { Count: > 0 } missing)
+        {
+            return new Error.Validation("payload", $"Lacks {string.Join(" and ", missing)}, which is a [Secret] and was removed.");
         }
 
         if (await Revive(dead, row, (string)changed.Value, cancellationToken) == 0)
@@ -110,6 +127,10 @@ internal abstract class DeadWork<TDb, TRow>(IServiceScopeFactory scopes, TimePro
     /// <param name="changed">The only row, if there is a new payload.</param>
     /// <param name="payload">The new one, or null to keep the old one.</param>
     protected abstract Task<int> Update(IQueryable<TRow> rows, DateTimeOffset now, TRow? changed, string? payload, CancellationToken cancellationToken);
+
+    /// <summary>A new payload as it is stored, or nothing if there is none.</summary>
+    protected (string? Data, string? Secret) Apart(TRow? changed, string? payload) =>
+        payload is not null && changed is not null && PayloadType(changed) is { } type ? Secrets.Split(payload, type) : (null, null);
 
     protected static string? TraceId(TRow row) => row.TraceParent?.Split('-') is [_, var trace, ..] ? trace : null;
 
@@ -191,7 +212,10 @@ internal sealed class DeadEvents<TDb>(
 
     protected override DeadItem Item(OutboxRow row) => new(
         row.Id, row.Name, row.EventVersion, row.Payload, row.Failure ?? "", row.FailureKind ?? Failure.Unknown, row.Attempts, row.CreatedAt,
-        row.DeadAt!.Value, TraceId(row));
+        row.DeadAt!.Value, TraceId(row))
+    {
+        LacksSecret = row.Secret is Secrets.Removed,
+    };
 
     /// <summary>All handlers read it as the same type, because no two events of a host have the same name and version.</summary>
     protected override Type? PayloadType(OutboxRow row) => subscriptions
@@ -203,10 +227,12 @@ internal sealed class DeadEvents<TDb>(
         // Other data can be about something else.
         var key = payload is not null && changed is not null && PayloadType(changed) is { } type
             ? (JsonSerializer.Deserialize(payload, type, StoredJson.Options) as IEvent)?.EventKey : null;
+        var (data, secret) = Apart(changed, payload);
         return rows.ExecuteUpdateAsync(
             set => set
-                .SetProperty(row => row.Payload, row => payload ?? row.Payload)
-                .SetProperty(row => row.Key, row => payload == null ? row.Key : key)
+                .SetProperty(row => row.Payload, row => data ?? row.Payload)
+                .SetProperty(row => row.Secret, row => data == null ? row.Secret : secret)
+                .SetProperty(row => row.Key, row => data == null ? row.Key : key)
                 .SetProperty(row => row.DeadAt, (DateTimeOffset?)null)
                 .SetProperty(row => row.Attempts, 0)
                 .SetProperty(row => row.DueAt, now)
@@ -225,7 +251,10 @@ internal sealed class DeadJobs<TDb>(
 
     protected override DeadItem Item(JobRow row) => new(
         row.Id, row.Name, null, row.Args, row.Failure ?? "", row.FailureKind ?? Failure.Unknown, row.Attempts, row.CreatedAt,
-        row.DeadAt!.Value, TraceId(row));
+        row.DeadAt!.Value, TraceId(row))
+    {
+        LacksSecret = row.Secret is Secrets.Removed,
+    };
 
     protected override Type? PayloadType(JobRow row) =>
         Definition(row.Name)?.ArgsType;
@@ -237,10 +266,12 @@ internal sealed class DeadJobs<TDb>(
         // Other arguments can be about something else.
         var key = payload is not null && Definition(changed?.Name) is { Key: { } keyOf, ArgsType: { } type }
             ? keyOf(JsonSerializer.Deserialize(payload, type, StoredJson.Options)!) : null;
+        var (data, secret) = Apart(changed, payload);
         return rows.ExecuteUpdateAsync(
             set => set
-                .SetProperty(row => row.Args, row => payload ?? row.Args)
-                .SetProperty(row => row.Key, row => payload == null ? row.Key : key)
+                .SetProperty(row => row.Args, row => data ?? row.Args)
+                .SetProperty(row => row.Secret, row => data == null ? row.Secret : secret)
+                .SetProperty(row => row.Key, row => data == null ? row.Key : key)
                 .SetProperty(row => row.ExpiresAt, (DateTimeOffset?)null)
                 .SetProperty(row => row.DeadAt, (DateTimeOffset?)null)
                 .SetProperty(row => row.Attempts, 0)

@@ -7,13 +7,13 @@ Nothing has been published yet. Until 1.0, any version may break.
 ### Breaking
 
 - A feature with a route needs `[Require<TPolicy>]` or `[Public]` (RYK012). Editors offer both as a fix.
-- Every module database needs a migration: the queue tables have new columns (such as `trace_parent`, `failure_kind` and `key`)
+- Every module database needs a migration: the queue tables have new columns (such as `trace_parent`, `failure_kind`, `key` and `secret`)
   and other indexes, `inbox` has `outcome`, `reason` and `failure_kind`, and there are four new tables, `work_keys`,
   `work_locks`, `work_limits` and `work_schedules`. An aggregate cannot use these names (RYK008).
 - What failed is tried again up to 20 % later than `WorkerOptions.RetryDelay` says. Set `Jitter = 0` for the exact time.
 - `EventEnvelope` has `Attempt` and `IsLast`, and an `IEventTransport` that runs handlers itself calls
   `EventSubscription.Handle` instead of `Deliver`. One that wraps another transport has to pass on `GiveUp` as well.
-- `EventEnvelope` has a `Context`. An `IEventTransport` that makes envelopes itself has to pass it on.
+- `EventEnvelope` has a `Context` and a `HasSecret`. An `IEventTransport` that makes envelopes itself has to pass both on.
 - The ID of the signed-in user is now stored with every event and job that they cause. Rows without it can still be read.
 - An attribute that only has an `IBehavior` on an event handler, job or workflow is an error, because it never ran there (RYK010).
 - `After`, `At` or `Key` in the `[On]` of an event handler is an error, because they only mean something on the methods of a workflow (RYK010).
@@ -147,6 +147,8 @@ Nothing has been published yet. Until 1.0, any version may break.
 - `[Feature(Verb.Query, "/orders/search")]` answers the HTTP method `QUERY`: a read that takes its query from the body.
 - `[On(EveryHost = true)]` runs an event handler on every host, for example to empty a cache. `WorkerOptions.EveryHost` says whether a
   host without workers does so too.
+- `[Secret]` on a property of an event or of the `Args` of a job removes it from the database as soon as the work is over, and
+  leaves the messages of its failures out.
 - `[On(IfMissing = Otherwise.Ignore, IfLate = Otherwise.Ignore)]` lets a workflow ignore an event that finds no instance, or that none of
   its states will handle any more.
 - `[Workflow(History = true)]` keeps every step of a workflow with its cause, and `[Workflow(KeepEnded = "30.00:00:00")]` deletes

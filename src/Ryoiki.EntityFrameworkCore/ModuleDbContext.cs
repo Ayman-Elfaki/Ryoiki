@@ -186,32 +186,41 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
 
     /// <param name="traceParent">The trace that it belongs to, if that is not the current one.</param>
     /// <param name="context">What it takes along, if that is not what this scope knows.</param>
-    internal void Publish(IEvent @event, DateTimeOffset at, string? traceParent = null, string? context = null) => Set<OutboxRow>().Add(new OutboxRow
+    internal void Publish(IEvent @event, DateTimeOffset at, string? traceParent = null, string? context = null)
     {
-        Id = NextId(at),
-        Name = @event.EventName,
-        EventVersion = @event.EventVersion,
-        Payload = JsonSerializer.Serialize(@event, @event.GetType(), StoredJson.Options),
-        TraceParent = traceParent ?? Telemetry.TraceParent,
-        CreatedAt = at,
-        DueAt = at,
-        Key = @event.EventKey,
-        Context = context ?? Context,
-    });
+        var (payload, secret) = Secrets.Write(@event);
+        Set<OutboxRow>().Add(new OutboxRow
+        {
+            Id = NextId(at),
+            Name = @event.EventName,
+            EventVersion = @event.EventVersion,
+            Payload = payload,
+            Secret = secret,
+            TraceParent = traceParent ?? Telemetry.TraceParent,
+            CreatedAt = at,
+            DueAt = at,
+            Key = @event.EventKey,
+            Context = context ?? Context,
+        });
+    }
 
-    internal void Schedule(
-        string job, object? args, DateTimeOffset due, DateTimeOffset at, string? key = null, DateTimeOffset? expires = null) => Set<JobRow>().Add(new JobRow
+    internal void Schedule(string job, object? args, DateTimeOffset due, DateTimeOffset at, string? key = null, DateTimeOffset? expires = null)
     {
-        Id = NextId(at),
-        Name = job,
-        Args = args is null ? null : JsonSerializer.Serialize(args, args.GetType(), StoredJson.Options),
-        TraceParent = Telemetry.TraceParent,
-        CreatedAt = at,
-        DueAt = due,
-        Key = key,
-        ExpiresAt = expires,
-        Context = Context,
-    });
+        var (data, secret) = args is null ? (null, null) : Secrets.Write(args);
+        Set<JobRow>().Add(new JobRow
+        {
+            Id = NextId(at),
+            Name = job,
+            Args = data,
+            Secret = secret,
+            TraceParent = Telemetry.TraceParent,
+            CreatedAt = at,
+            DueAt = due,
+            Key = key,
+            ExpiresAt = expires,
+            Context = Context,
+        });
+    }
 
     internal void Cancel(string job, string key, DateTimeOffset at)
     {

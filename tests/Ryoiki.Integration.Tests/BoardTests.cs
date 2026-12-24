@@ -331,7 +331,8 @@ internal sealed class BoardApp : IAsyncDisposable
         Postgres postgres, BatchPlan? plan = null, Action<DbContextOptionsBuilder>? options = null,
         Action<NpgsqlDbContextOptionsBuilder>? database = null, HoldPlan? hold = null, Action<WorkerOptions>? workers = null,
         TimeProvider? clock = null, Action<IServiceCollection>? replace = null, PingPlan? ping = null, MovePlan? move = null, CollectPlan? collect = null,
-        WatchPlan? watch = null, RegionPlan? region = null, BoardApp? join = null)
+        WatchPlan? watch = null, RegionPlan? region = null, BoardApp? join = null,
+        InvitationPlan? invitation = null)
     {
         var connection = join?.Connection ?? await postgres.CreateDatabase();
         var services = new ServiceCollection().AddLogging().AddSingleton(plan ?? new BatchPlan((_, _) => []))
@@ -340,6 +341,7 @@ internal sealed class BoardApp : IAsyncDisposable
             .AddSingleton(collect ?? new CollectPlan((_, _) => Task.FromResult(Result.Ok)))
             .AddSingleton(watch ?? new WatchPlan())
             .AddSingleton(region ?? new RegionPlan())
+            .AddSingleton(invitation ?? new InvitationPlan((_, _) => Task.FromResult(Result.Ok)))
             .AddSingleton(hold ?? new HoldPlan((_, _) => Task.CompletedTask)).AddSingleton(clock ?? TimeProvider.System);
         BoardsModule.ConfigureServices(services);
         new RyoikiBuilder(services).UseDatabase((builder, _) =>
