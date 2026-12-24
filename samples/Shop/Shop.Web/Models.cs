@@ -32,7 +32,7 @@ public sealed record PaymentList(IReadOnlyList<PaymentItem> Payments);
 
 public sealed record PaymentItem(Guid Id, Money Amount, DateTimeOffset At);
 
-public sealed record AuditItem(string Feature, string Message, bool Succeeded);
+public sealed record AuditItem(string Feature, string Message, bool Succeeded, Guid? By);
 
 public sealed record ShopClock(DateTimeOffset Now, TimeSpan Ahead);
 

@@ -33,6 +33,7 @@ internal static class ModuleEmitter
             {
                 code.Line("services.TryAddSingleton(global::System.TimeProvider.System);");
                 code.Line("services.TryAddScoped<global::Ryoiki.ICurrentUser, global::Ryoiki.AnonymousUser>();");
+                code.Line("global::Ryoiki.WorkContext.AddTo(services);");
                 if (context.Database is { } database)
                 {
                     var queues = handlers.Select(handler => handler.Queue).OfType<string>().Distinct().OrderBy(queue => queue, StringComparer.Ordinal);

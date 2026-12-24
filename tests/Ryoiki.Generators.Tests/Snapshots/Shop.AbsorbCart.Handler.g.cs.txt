@@ -13,11 +13,23 @@ partial class AbsorbCart
         public async global::System.Threading.Tasks.Task<global::Ryoiki.Result<global::Shop.AbsorbCart.Response>> Handle(global::Shop.AbsorbCart.Command message, global::System.Threading.CancellationToken cancellationToken = default)
         {
             global::Ryoiki.Next<global::Shop.AbsorbCart.Response> run = () => Execute(message, cancellationToken);
+            var traced = run;
+            run = () =>
+            {
+                global::Ryoiki.Telemetry.Trace("id", message.Id);
+                return traced();
+            };
             return await global::Ryoiki.FeatureRuntime.Run("shop", "AbsorbCart", global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop"), run);
         }
 
         private async global::System.Threading.Tasks.Task<global::Ryoiki.Result<global::Shop.AbsorbCart.Response>> Execute(global::Shop.AbsorbCart.Command message, global::System.Threading.CancellationToken cancellationToken)
         {
+            global::System.Collections.Generic.List<global::Ryoiki.Violation> violations = [.. await global::Shop.AbsorbCart.Validate(message, global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Shop.ShopDb.Reads>(services), cancellationToken)];
+            if (violations.Count > 0)
+            {
+                return new global::Ryoiki.Error.Validation(violations);
+            }
+
             for (var retries = 2; ; retries--)
             {
                 var found_cart = await global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IAggregateStore<global::Shop.Cart, global::Shop.CartId>>(services).Load<global::Shop.Cart.Open>(message.Id, cancellationToken);

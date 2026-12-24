@@ -27,7 +27,16 @@ partial class Nudge
     {
         var message = global::System.Text.Json.JsonSerializer.Deserialize<global::Shop.Nudge.Args>(args ?? "null", global::Ryoiki.StoredJson.Options)
             ?? throw new global::System.Text.Json.JsonException("The job nudge was queued without arguments.");
-        return await global::Ryoiki.EntityFrameworkCore.JobRuns.Once(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Shop.ShopDb>(services), "nudge", global::Ryoiki.JobKey.Of(message.Cart), global::System.TimeSpan.FromTicks(36000000000L), global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::System.TimeProvider>(services), () => Execute(services, message, cancellationToken), cancellationToken);
+
+        global::Ryoiki.NextWork Wrap(global::Ryoiki.NextWork run)
+        {
+            var work = global::Ryoiki.WorkRuntime.Current(services);
+            var next0 = run;
+            run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.WatchedWork<global::Shop.Nudge.Args>>(services).Handle(message, work, next0, cancellationToken);
+            return run;
+        }
+
+        return await global::Ryoiki.EntityFrameworkCore.JobRuns.Once(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Shop.ShopDb>(services), "nudge", global::Ryoiki.JobKey.Of(message.Cart), global::System.TimeSpan.FromTicks(36000000000L), global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::System.TimeProvider>(services), () => Execute(services, message, cancellationToken), cancellationToken, Wrap);
     }
 
     private static async global::System.Threading.Tasks.Task<global::Ryoiki.Delivery> Execute(global::System.IServiceProvider services, global::Shop.Nudge.Args message, global::System.Threading.CancellationToken cancellationToken)

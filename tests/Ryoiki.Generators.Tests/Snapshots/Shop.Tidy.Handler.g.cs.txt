@@ -35,6 +35,7 @@ partial class Tidy
             return message;
         }
 
+        global::Ryoiki.Telemetry.TraceAll("cart", global::System.Linq.Enumerable.Select(message, static item => (object?)item.Cart));
         var loaded_carts = await global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.IAggregateStore<global::Shop.Cart, global::Shop.CartId>>(services).List<global::Shop.Cart.Open>(Least(message), 10, cancellationToken);
 
         var outcome = global::Shop.Tidy.Handle(message, loaded_carts);

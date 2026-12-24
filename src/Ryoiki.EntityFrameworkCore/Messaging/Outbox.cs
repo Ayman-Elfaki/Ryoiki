@@ -22,7 +22,10 @@ public sealed class OutboxDispatcher<TDb>(
         transport.GiveUp(Envelope(row), reason, cancellationToken);
 
     private EventEnvelope Envelope(OutboxRow row) => new(
-        row.Id, row.Name, row.EventVersion, row.Payload, row.CreatedAt, row.Attempts, IsLast: row.Attempts >= MaxAttempts);
+        row.Id, row.Name, row.EventVersion, row.Payload, row.CreatedAt, row.Attempts, IsLast: row.Attempts >= MaxAttempts)
+    {
+        Context = row.Context,
+    };
 
     /// <summary>All events of a module share it, because what happened to one thing can be told by several events. No job has this name.</summary>
     private const string AllEvents = "*events";
@@ -166,28 +169,37 @@ public sealed class InProcessTransport(
 public static class Inbox
 {
     /// <summary>Runs the handler unless it already processed this event, and commits its changes with the proof.</summary>
+    /// <param name="wrap">
+    /// Puts behaviors around the handler and the commit. They are not asked about an event that is already handled, which comes
+    /// again while another handler still needs it.
+    /// </param>
     public static async Task<Delivery> Once(
         ModuleDbContext db,
         EventEnvelope envelope,
         string handler,
         TimeProvider clock,
         Func<Task<Delivery>> handle,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<NextWork, NextWork>? wrap = null)
     {
         if (await Find(db, envelope, handler, cancellationToken) is { } known)
         {
             return known;
         }
 
-        var delivery = await handle();
-        if (delivery is not Delivery.Done)
-        {
-            db.Discard();
-            return delivery;
-        }
+        return await (wrap is null ? Handled() : wrap(Handled)());
 
-        db.Set<InboxRow>().Add(new InboxRow { EventId = envelope.Id, Handler = handler, HandledAt = clock.GetUtcNow() });
-        return Delivery.From(await ((IUnitOfWork)db).Commit(cancellationToken));
+        Task<Delivery> Handled() => WorkRuntime.Run(db, async () =>
+        {
+            var delivery = await handle();
+            if (delivery is not Delivery.Done)
+            {
+                return delivery;
+            }
+
+            db.Set<InboxRow>().Add(new InboxRow { EventId = envelope.Id, Handler = handler, HandledAt = clock.GetUtcNow() });
+            return Delivery.From(await ((IUnitOfWork)db).Commit(cancellationToken));
+        });
     }
 
     /// <inheritdoc cref="IInbox.Find"/>

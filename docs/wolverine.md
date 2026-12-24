@@ -14,9 +14,9 @@ In the last column, a name in code is a test class of this repository. **Planned
 | Cascading messages, return values | `CoreTests/Acceptance` | Decisions raise events; jobs are enqueued | `MessagingTests` |
 | Side effects, storage operations | `StorageActionCompliance` | A handler returns a `Decision`, the only thing that can change an aggregate | `PersistenceTests` |
 | Loading entities (`[Entity]`) | `using_storage_return_types_and_entity_attributes` | `[Load]`, specifications | `HttpTests`, `PersistenceTests` |
-| `Validate` before a handler | `simple_validation_handlers` | `Validate`, `[Value]` | `HttpTests`, `DataTests`. Asynchronous and with services: **planned** |
+| `Validate` before a handler | `simple_validation_handlers` | `Validate`, `[Value]` | `HttpTests`, `DataTests`. Asynchronous and with services: `SurroundingsTests` |
 | Fluent Validation, data annotations | `fluent_validation_middleware` | None | `Validate` and `[Value]` are checked by the compiler, and one rule belongs in one place |
-| Middleware | `middleware_usage` | `[Behavior]` on features | `HttpTests`. On event handlers and jobs: **planned** |
+| Middleware | `middleware_usage` | `[Behavior]` on features, event handlers, jobs and workflows | `HttpTests`, `SurroundingsTests` |
 | Error handling: retry, discard, dead letter, pause, per exception | `ErrorHandling/*` | `[OnError<T>(Reaction.…)]`, by exception or error code, and for the whole host; `Jitter`, `Breaker`. Without a rule everything is retried with a growing delay, then given up | `FailureTests`, `MessagingTests` |
 | Timeout of one handler | `CoreTests` | `[Job(Timeout = …)]`, or the lease of a queue | `BatchTests`, `QueueTests` |
 | Batches | `batch_processing`, `batch_item_isolation` | `[Job(Batch = …)]`. If one fails, each runs alone | `BatchTests` |
@@ -37,7 +37,7 @@ In the last column, a name in code is a test class of this repository. **Planned
 | Expiration | `discarding_expired_envelopes` | `[Job(ExpiresAfter = …)]`. Not for events, which must not get lost | `SchedulingTests` |
 | Recurring messages | `RecurringMessageCompliance` | `[Job(Cron = …, TimeZone = …)]`, `[Job(Every = …)]`, `ISchedules` to pause, resume and trigger | `MessagingTests`, `CronTests`, `ScheduleTests` |
 | Order within a group | `DurablePartitionedSlotExpansionCompliance` | `Key` of a job or event, on all hosts and also across retries | `OrderTests` |
-| Headers, correlation, user name | `correlation_id_from_request_through_to_message_context` | The trace | `MessagingTests`. Values of your own: **planned** |
+| Headers, correlation, user name | `correlation_id_from_request_through_to_message_context` | The trace, `IWorkContext` | `MessagingTests`, `SurroundingsTests`, `ContextTests` |
 | Transports, listeners, subscriptions, routing, sending failures, claim checks, encryption, interop, global partitioning, broadcast | `TransportCompliance` | None | Brokers are not covered. Everything runs in one process on one database |
 
 ## Durability
@@ -115,7 +115,7 @@ In the last column, a name in code is a test class of this repository. **Planned
 
 | Wolverine | Its tests | Ryoiki | Tests, or why not |
 |---|---|---|---|
-| Traces, metrics | `executing_activity_spans_async_handler` | `Telemetry` | `MessagingTests`, `DeadWorkTests`. Audited members: **planned** |
+| Traces, metrics | `executing_activity_spans_async_handler` | `Telemetry`, `[Traced]` for audited members | `MessagingTests`, `DeadWorkTests`, `SurroundingsTests` |
 | Health checks | `Wolverine.HealthChecks.Tests` | `AddHealthChecks().AddRyoiki()` | `MessagingTests`, `QueueTests` |
 | Application clock | `scheduling_reads_the_application_clock_6174` | `TimeProvider` everywhere | `MessagingTests` |
 | Graceful shutdown | `buffered_local_queue_shutdown_waits_for_in_flight_5254` | Work is ended or given back | `MessagingTests`, `QueueTests`, `DurabilityTests` |

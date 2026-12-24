@@ -25,8 +25,8 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
     /// <summary>The list of messages that a batch takes instead of one.</summary>
     private ITypeSymbol? _batch;
 
-    /// <summary>What a valid feature shows its behaviors.</summary>
-    public WrappedFeature? Wrapped { get; private set; }
+    /// <summary>What a valid feature, event handler or job shows its behaviors.</summary>
+    public Wrapped? Wrapped { get; private set; }
 
     public HandlerModel? Feature(AttributeData attribute)
     {
@@ -101,7 +101,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(type, problem);
         }
 
-        if (Policies() is not { } policies || Behaviors(type) is not { } behaviors)
+        if (Policies() is not { } policies || Behaviors(isWork: false) is not { } behaviors)
         {
             return null;
         }
@@ -122,10 +122,9 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(respond, "must return the response itself from Respond. The decision is already made by then, so there is nothing to wait for or to reject");
         }
 
-        var validate = type.GetMembers("Validate").OfType<IMethodSymbol>().FirstOrDefault();
-        if (validate is not null && !IsValidation(validate))
+        if (!Validation(out var validate))
         {
-            return Fail(validate, "must declare Validate as static IEnumerable<Violation> Validate(message)");
+            return null;
         }
 
         var returned = Returned(out _);
@@ -143,22 +142,23 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
 
         if (compilation.GetTypeByMetadataName("Ryoiki.Success") is { } success)
         {
-            Wrapped = new WrappedFeature(type, _message ?? success, response ?? success);
+            Wrapped = new Wrapped(type, _message ?? success, response ?? success);
         }
 
         return model with
         {
+            Traced = DomainParser.Traced(_message).ToEquatable(),
+            Behaviors = behaviors.ToEquatable(),
             Feature = new FeatureModel(
                 verb,
                 route,
                 reads,
                 response?.FullName() ?? "global::Ryoiki.Success",
                 model.Outcome == Outcome.Decision && respond is not null,
-                validate is not null,
+                validate,
                 (_message?.IsPublic() ?? true) && (response?.IsPublic() ?? true) && type.IsPublic(),
                 type.Has("PublicAttribute"),
                 policies.ToEquatable(),
-                behaviors.ToEquatable(),
                 wire.ToEquatable(),
                 retries),
         };
@@ -349,33 +349,61 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         }
     }
 
-    /// <summary>The behaviors that a type's own attributes stand for.</summary>
-    public static IEnumerable<string>? Behaviors(INamedTypeSymbol type, Action<ISymbol, string>? report)
+    /// <summary>
+    /// The behaviors that a type's own attributes stand for: those around a feature, and those around an event handler, job or
+    /// workflow. A module can have both. For anything else an attribute without a behavior that fits would do nothing.
+    /// </summary>
+    public static (List<string> Features, List<string> Work)? Behaviors(INamedTypeSymbol type, Action<ISymbol, string>? report)
     {
-        var behaviors = new List<string>();
+        var (features, work) = (new List<string>(), new List<string>());
         foreach (var attribute in type.GetAttributes())
         {
-            if (attribute.AttributeClass?.Attribute("BehaviorAttribute") is not { } marker)
+            var markers = attribute.AttributeClass?.Attributes("BehaviorAttribute").ToList() ?? [];
+            var (around, before) = (0, features.Count + work.Count);
+            foreach (var marker in markers)
             {
-                continue;
+                if (marker.ConstructorArguments.FirstOrDefault().Value is not INamedTypeSymbol { Arity: 1 or 2 } behavior)
+                {
+                    report?.Invoke(type, $"{type.Name} uses [{attribute.AttributeClass!.Name}], whose behavior must be an open generic such as typeof(AuditBehavior<,>) for features or typeof(AuditWork<>) for events and jobs");
+                    return null;
+                }
+
+                var name = behavior.OriginalDefinition.FullName();
+                (behavior.Arity == 2 ? features : work).Add(name.Substring(0, name.LastIndexOf('<')));
+                around |= behavior.Arity;
             }
 
-            if (marker.ConstructorArguments.FirstOrDefault().Value is not INamedTypeSymbol { Arity: 2 } behavior)
+            var isFeature = type.Has("FeatureAttribute");
+            if (markers.Count > 0 && !type.Has("ModuleAttribute") && (around & (isFeature ? 2 : 1)) == 0)
             {
-                report?.Invoke(type, $"{type.Name} uses [{attribute.AttributeClass.Name}], whose behavior must be an open generic such as typeof(AuditBehavior<,>)");
+                report?.Invoke(type, isFeature
+                    ? $"{type.Name} uses [{attribute.AttributeClass!.Name}], which is only for events and jobs. Add [Behavior(typeof(…<,>))] with an IBehavior<TMessage, TResponse> to the attribute"
+                    : $"{type.Name} uses [{attribute.AttributeClass!.Name}], which is only for features. Add [Behavior(typeof(…<>))] with an IWorkBehavior<TMessage> to the attribute");
                 return null;
             }
-
-            var name = behavior.OriginalDefinition.FullName();
-            behaviors.Add(name.Substring(0, name.LastIndexOf('<')));
         }
 
-        return behaviors;
+        return (features, work);
     }
 
-    private IEnumerable<string>? Behaviors(INamedTypeSymbol symbol) => Behaviors(symbol, report);
+    private IEnumerable<string>? Behaviors(bool isWork) => Behaviors(type, report) is var (features, work) ? isWork ? work : features : null;
 
-    private HandlerModel? Background(HandlerModel? model) => model?.Outcome is Outcome.Value or Outcome.ResultOfValue
+    private HandlerModel? Background(HandlerModel? model)
+    {
+        if (Checked(model) is not { } handler || Behaviors(isWork: true) is not { } behaviors)
+        {
+            return null;
+        }
+
+        if ((_batch ?? _message ?? compilation.GetTypeByMetadataName("Ryoiki.Success")) is { } message)
+        {
+            Wrapped = new Wrapped(type, message, null);
+        }
+
+        return handler with { Behaviors = behaviors.ToEquatable(), Traced = DomainParser.Traced(_message).ToEquatable() };
+    }
+
+    private HandlerModel? Checked(HandlerModel? model) => model?.Outcome is Outcome.Value or Outcome.ResultOfValue
         ? Fail(type, "runs in the background, so Handle must return Result, a Decision, Decisions, or nothing")
         : model?.Arguments.FirstOrDefault(argument => argument.Load?.Version is not null) is { } versioned
             ? Fail(type, $"runs in the background, so if '{versioned.Name}' had another version it would be tried again and again. Compare what matters in Handle")
@@ -763,11 +791,62 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             .Select(argument => new PolicyModel(policy.FullName(), contract.FullName(), PolicyScope.State, argument.Load!.State, argument.Name)),
     };
 
-    private bool IsValidation(IMethodSymbol method) =>
-        method is { IsStatic: true, Parameters: [var message] }
-        && SymbolEqualityComparer.Default.Equals(message.Type, _message)
-        && method.ReturnType.AllInterfaces.Append(method.ReturnType).Any(sequence =>
-            sequence is INamedTypeSymbol { Name: "IEnumerable", TypeArguments: [var item] } && item.IsRyoiki("Violation"));
+    /// <summary>Reads the <c>Validate</c> method. False if it cannot be called.</summary>
+    private bool Validation(out ValidateModel? validate)
+    {
+        validate = null;
+        var methods = type.GetMembers("Validate").OfType<IMethodSymbol>().ToList();
+        if (methods is [])
+        {
+            return true;
+        }
+
+        // Others may be about a part of the message.
+        var about = methods.Where(method => method.Parameters.Any(IsMessage)).ToList();
+        if (about is not [{ IsStatic: true, IsGenericMethod: false } method] || method.Parameters.Count(IsMessage) != 1 || Returns(method) is not { } returns)
+        {
+            return Refuse(about.FirstOrDefault() ?? methods[0], "must declare Validate once, as static IEnumerable<Violation> Validate(message), and may take services after it. To wait for something, return an IAsyncEnumerable<Violation> or a Task of the sequence");
+        }
+
+        var arguments = new List<ArgumentModel>();
+        foreach (var parameter in method.Parameters)
+        {
+            if (Argument(parameter, allowLoad: false) is not { } argument)
+            {
+                return false;
+            }
+
+            if (argument.Kind is ArgumentKind.JobScheduler or ArgumentKind.UnitOfWork)
+            {
+                return Refuse(parameter, $"takes an {parameter.Type.Name} in Validate, which only looks and changes nothing. Do it in Handle");
+            }
+
+            arguments.Add(argument);
+        }
+
+        validate = new ValidateModel(
+            arguments.ToEquatable(), arguments.Any(argument => argument.Kind == ArgumentKind.Service), returns.IsAsync, returns.IsStream);
+        return true;
+
+        bool IsMessage(IParameterSymbol parameter) => SymbolEqualityComparer.Default.Equals(parameter.Type, _message);
+
+        static (bool IsAsync, bool IsStream)? Returns(IMethodSymbol method)
+        {
+            var (returned, isAsync) = method.ReturnType.UnwrapTask();
+            return Violations(returned, "IEnumerable") ? (isAsync, false)
+                : !isAsync && Violations(returned, "IAsyncEnumerable") ? (false, true)
+                : null;
+        }
+
+        static bool Violations(ITypeSymbol? returned, string sequence) => returned?.AllInterfaces.Cast<ITypeSymbol>().Append(returned).Any(contract =>
+            contract is INamedTypeSymbol { TypeArguments: [var item] } && contract.Name == sequence && item.IsRyoiki("Violation")) == true;
+
+        bool Refuse(ISymbol symbol, string problem)
+        {
+            Fail(symbol, problem);
+            return false;
+        }
+    }
 
     private static string? RouteProblem(string route, List<WireModel> wire)
     {

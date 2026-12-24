@@ -15,6 +15,7 @@ partial class ShopModule
     {
         services.TryAddSingleton(global::System.TimeProvider.System);
         services.TryAddScoped<global::Ryoiki.ICurrentUser, global::Ryoiki.AnonymousUser>();
+        global::Ryoiki.WorkContext.AddTo(services);
         global::Ryoiki.EntityFrameworkCore.ModuleRegistration.AddModuleDatabase<global::Shop.ShopDb>(services, "shop");
         services.AddScoped<global::Shop.ShopDb.Reads>();
         services.AddScoped<global::Ryoiki.IAggregateStore<global::Shop.Cart, global::Shop.CartId>, global::Ryoiki.EntityFrameworkCore.AggregateStore<global::Shop.ShopDb, global::Shop.Cart, global::Shop.CartId, global::Shop.CartRow, global::Shop.CartRowMapper>>();

@@ -46,8 +46,10 @@ public sealed class HttpTests(Postgres postgres)
         await shop.Services.RunDueWork(Token);
         Assert.Equal("Completed", await shop.Scalar<string>("SELECT state FROM orders.fulfilments"));
 
-        // The plugin's behavior wrapped the two features that asked for it.
-        Assert.Equal([true, true], shop.Services.GetRequiredService<AuditLog>().Entries.Select(entry => entry.Succeeded));
+        // The plugin's behaviors are around the two features that asked for it, and the handler of a module that did.
+        Assert.Equal(
+            [("AddLines", true), ("PlaceOrder", true), ("catalog.ReserveOrderedProducts", true)],
+            shop.Services.GetRequiredService<AuditLog>().Entries.Select(entry => (entry.Feature, entry.Succeeded)));
     }
 
     [Fact]

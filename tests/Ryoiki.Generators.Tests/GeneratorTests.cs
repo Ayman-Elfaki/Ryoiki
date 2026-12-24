@@ -205,6 +205,33 @@ public sealed class GeneratorTests
         Assert.Contains("state1!.Id == state2!.Id", Generated(compilation, "Shop.Pair.Handler.g.cs"));
     }
 
+    /// <summary>Such a module has no inbox, which usually puts the behaviors around a handler.</summary>
+    [Fact]
+    public async Task Behaviors_of_the_module_are_around_those_of_a_handler_also_without_a_database()
+    {
+        var compilation = Compiler.Compile("""
+            [Behavior(typeof(Outer<>))] public sealed class OuterAttribute : Attribute;
+            [Behavior(typeof(Inner<>))] public sealed class InnerAttribute : Attribute;
+            public sealed class Outer<T> : IWorkBehavior<T>
+            {
+                public Task<Delivery> Handle(T message, WorkInfo work, NextWork next, CancellationToken token) => next();
+            }
+            public sealed class Inner<T> : IWorkBehavior<T>
+            {
+                public Task<Delivery> Handle(T message, WorkInfo work, NextWork next, CancellationToken token) => next();
+            }
+            [Module("mine"), Outer] public static partial class MyModule;
+            [Event("mine.done")] public sealed partial record Done(int Number);
+            [On, Inner] public static partial class Follow { static void Handle(Done done) { } }
+            """);
+        Assert.Empty(await Compiler.Errors(compilation));
+
+        var code = Compiler.Generate(compilation).SyntaxTrees.Single(tree => tree.FilePath.EndsWith("Follow.Handler.g.cs", StringComparison.Ordinal)).ToString();
+        var (inner, outer) = (code.IndexOf("global::Inner<global::Done>", StringComparison.Ordinal), code.IndexOf("global::Outer<global::Done>", StringComparison.Ordinal));
+        Assert.True(inner > 0 && inner < outer, code);
+        Assert.Contains("return Wrap(() => ", code, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_contracts_project_needs_no_module()
     {

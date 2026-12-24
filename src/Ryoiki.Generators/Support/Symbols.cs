@@ -24,6 +24,10 @@ internal static class Symbols
     public static AttributeData? Attribute(this ISymbol symbol, string metadataName) =>
         symbol.GetAttributes().FirstOrDefault(attribute => attribute.AttributeClass.IsRyoiki(metadataName));
 
+    /// <summary>All of them, for an attribute that a declaration can have several times.</summary>
+    public static IEnumerable<AttributeData> Attributes(this ISymbol symbol, string metadataName) =>
+        symbol.GetAttributes().Where(attribute => attribute.AttributeClass.IsRyoiki(metadataName));
+
     public static bool Has(this ISymbol symbol, string metadataName) => symbol.Attribute(metadataName) is not null;
 
     public static T? Named<T>(this AttributeData attribute, string name) =>

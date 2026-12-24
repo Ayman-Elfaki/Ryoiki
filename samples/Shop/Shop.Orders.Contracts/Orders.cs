@@ -36,7 +36,7 @@ public sealed partial record Money
 /// </summary>
 [Event("orders.order-placed", Version = 2, Key = nameof(OrderId))]
 public sealed partial record OrderPlaced(
-    OrderId OrderId, CustomerId Customer, Money Total, NonEmpty<OrderedProduct> Products, DateTimeOffset At);
+    [Traced] OrderId OrderId, CustomerId Customer, Money Total, NonEmpty<OrderedProduct> Products, DateTimeOffset At);
 
 public sealed record OrderedProduct(Sku Sku, Quantity Quantity);
 

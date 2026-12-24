@@ -10,12 +10,19 @@ using Ryoiki;
 
 namespace Shop.Auditing;
 
-/// <summary>Records what was asked of a feature and how it ended. Reading changes nothing and is not recorded.</summary>
+/// <summary>
+/// Records what was asked of a feature and how it ended, and what that caused in the background. Reading changes nothing and is not
+/// recorded.
+/// </summary>
 [AttributeUsage(AttributeTargets.Class)]
-[Behavior(typeof(AuditBehavior<,>))]
+[Behavior(typeof(AuditBehavior<,>)), Behavior(typeof(AuditWork<>))]
 public sealed class AuditedAttribute : Attribute;
 
-public sealed record AuditEntry(string Feature, string Message, bool Succeeded);
+/// <summary>Whoever is signed in, for a plugin that does not know what the shop calls its users.</summary>
+[Id]
+public readonly partial record struct ActorId;
+
+public sealed record AuditEntry(string Feature, string Message, bool Succeeded, ActorId? By);
 
 /// <summary>Keeps the latest entries in memory. A real one would store them.</summary>
 public sealed class AuditLog
@@ -35,7 +42,7 @@ public sealed class AuditLog
     }
 }
 
-public sealed class AuditBehavior<TMessage, TResponse>(AuditLog log) : IBehavior<TMessage, TResponse>
+public sealed class AuditBehavior<TMessage, TResponse>(AuditLog log, IWorkContext context) : IBehavior<TMessage, TResponse>
     where TResponse : notnull
 {
     public async Task<Result<TResponse>> Handle(TMessage message, Next<TResponse> next, CancellationToken cancellationToken)
@@ -45,10 +52,25 @@ public sealed class AuditBehavior<TMessage, TResponse>(AuditLog log) : IBehavior
         // A message is nested in its feature, and is called Query if the feature only reads.
         if (typeof(TMessage) is { Name: not "Query", DeclaringType.Name: var feature })
         {
-            log.Add(new AuditEntry(feature, message?.ToString() ?? "", result.Succeeded));
+            log.Add(new AuditEntry(feature, message?.ToString() ?? "", result.Succeeded, context.CausedBy<ActorId>()));
         }
 
         return result;
+    }
+}
+
+/// <summary>What nobody caused, such as the regular orders of new stock, would only fill the log.</summary>
+public sealed class AuditWork<TMessage>(AuditLog log, IWorkContext context) : IWorkBehavior<TMessage>
+{
+    public async Task<Delivery> Handle(TMessage message, WorkInfo work, NextWork next, CancellationToken cancellationToken)
+    {
+        var delivery = await next();
+        if (context.CausedBy<ActorId>() is { } actor)
+        {
+            log.Add(new AuditEntry(work.Name, message?.ToString() ?? "", delivery is Delivery.Done, actor));
+        }
+
+        return delivery;
     }
 }
 

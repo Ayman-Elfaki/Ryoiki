@@ -7,41 +7,43 @@ using Ryoiki.Generators.Support;
 
 namespace Ryoiki.Generators.Parsing;
 
-/// <summary>What the behaviors around a feature get to see.</summary>
-/// <param name="Message">Its command or query, or <c>Success</c> if it has none. The same goes for its response.</param>
-internal sealed record WrappedFeature(INamedTypeSymbol Type, ITypeSymbol Message, ITypeSymbol Response);
+/// <summary>What the behaviors around a feature, event handler or job get to see.</summary>
+/// <param name="Message">Its message, or <c>Success</c> if it has none. The same goes for the response of a feature.</param>
+/// <param name="Response">Null if it is not a feature.</param>
+internal sealed record Wrapped(INamedTypeSymbol Type, ITypeSymbol Message, ITypeSymbol? Response);
 
 /// <summary>
-/// Finds behaviors that cannot be created for a feature, which generated code would only show as an error of its own. Only
+/// Finds behaviors that cannot be created for what they are around, which generated code would only show as an error of its own. Only
 /// the analyzer can tell, because the message or response may get an interface from the generator.
 /// </summary>
 internal static class BehaviorFit
 {
-    /// <summary>The behaviors that the attributes of a feature or module stand for.</summary>
-    public static IEnumerable<INamedTypeSymbol> Of(INamedTypeSymbol type) => type.GetAttributes()
-        .Select(attribute => attribute.AttributeClass?.Attribute("BehaviorAttribute")?.ConstructorArguments.FirstOrDefault().Value)
-        .OfType<INamedTypeSymbol>().Where(behavior => behavior.Arity == 2).Select(behavior => behavior.OriginalDefinition);
+    /// <summary>What is wrong with the behaviors that the attributes of a type or its module stand for. Each is the end of a sentence that starts with the name of what they are around.</summary>
+    public static IEnumerable<string> Problems(INamedTypeSymbol type, Wrapped wrapped, Compilation compilation) => type.GetAttributes()
+        .SelectMany(attribute => attribute.AttributeClass?.Attributes("BehaviorAttribute") ?? [])
+        .Select(marker => marker.ConstructorArguments.FirstOrDefault().Value)
+        .OfType<INamedTypeSymbol>().Where(behavior => behavior.Arity == (wrapped.Response is null ? 1 : 2))
+        .Select(behavior => Problem(behavior.OriginalDefinition, wrapped, compilation)).OfType<string>();
 
-    /// <summary>The end of a sentence that starts with the feature's name, or null when it fits.</summary>
-    public static string? Problem(INamedTypeSymbol behavior, WrappedFeature feature, Compilation compilation)
+    private static string? Problem(INamedTypeSymbol behavior, Wrapped wrapped, Compilation compilation)
     {
-        if (!compilation.IsSymbolAccessibleWithin(behavior, feature.Type))
+        if (!compilation.IsSymbolAccessibleWithin(behavior, wrapped.Type))
         {
             return $"is wrapped by {behavior.Name}, which is private, so generated code cannot use it. Make it internal";
         }
 
-        if (behavior.IsAbstract || !behavior.AllInterfaces.Any(contract => contract.IsRyoiki("IBehavior`2")
+        if (behavior.IsAbstract || !behavior.AllInterfaces.Any(contract => contract.IsRyoiki(wrapped.Response is null ? "IWorkBehavior`1" : "IBehavior`2")
             && contract.TypeArguments.Zip(behavior.TypeParameters, SymbolEqualityComparer.Default.Equals).All(same => same)))
         {
-            return $"is wrapped by {behavior.Name}, which must be a class that implements IBehavior<{string.Join(", ", behavior.TypeParameters.Select(parameter => parameter.Name))}>";
+            return $"is wrapped by {behavior.Name}, which must be a class that implements {(wrapped.Response is null ? "IWorkBehavior" : "IBehavior")}<{string.Join(", ", behavior.TypeParameters.Select(parameter => parameter.Name))}>";
         }
 
-        ImmutableArray<ITypeSymbol> arguments = [feature.Message, feature.Response];
+        ImmutableArray<ITypeSymbol> arguments = wrapped.Response is null ? [wrapped.Message] : [wrapped.Message, wrapped.Response];
         for (var i = 0; i < arguments.Length; i++)
         {
             if (Unmet(behavior.TypeParameters[i], arguments, compilation) is { } unmet)
             {
-                return $"is wrapped by {behavior.Name}, whose {behavior.TypeParameters[i].Name} must be {unmet}, but {arguments[i].ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)} is not. Change one of them, or put the behavior only on features that fit";
+                return $"is wrapped by {behavior.Name}, whose {behavior.TypeParameters[i].Name} must be {unmet}, but {arguments[i].ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat)} is not. Change one of them, or put the behavior only on what fits";
             }
         }
 

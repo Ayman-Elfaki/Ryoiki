@@ -24,6 +24,40 @@ public sealed class AuditBehavior<TMessage, TResponse>(AuditLog log) : IBehavior
 Behaviors of the module run outside those of the feature. A constraint such as `where TMessage : IAudited` does not choose the
 features: one that does not meet it is an error (RYK010). Put the attribute only on those that do.
 
+### Around event handlers, jobs and workflows
+
+What runs in the background has an interface of its own, because it answers nobody:
+
+```csharp
+[Behavior(typeof(AuditBehavior<,>)), Behavior(typeof(AuditWork<>))]
+public sealed class AuditedAttribute : Attribute;
+
+public sealed class AuditWork<TMessage>(AuditLog log) : IWorkBehavior<TMessage>
+{
+    public async Task<Delivery> Handle(TMessage message, WorkInfo work, NextWork next, CancellationToken cancellationToken)
+    {
+        var delivery = await next();
+        log.Add(new AuditEntry($"{work.Name}, attempt {work.Attempt}", delivery is Delivery.Done));
+        return delivery;
+    }
+}
+```
+
+An attribute can have one behavior of each kind, as here, or only one of them. On a module it covers whatever its behaviors are
+for. On a feature, handler, job or workflow that none of them is for, it is an error (RYK010).
+
+- The message is the event, the `Args` of a job, or a `Success` for a job without any. A [batch](concepts.md#batches) has its behaviors around it once,
+  with an `IReadOnlyList<Args>` as the message. On a workflow they are around each event and each timeout, whose message is a `TimeoutArgs`.
+- `next()` includes the commit, so a conflict there is its result. What the handler had changed or queued before it failed is
+  forgotten. A behavior can save something of its own afterwards.
+- Each attempt has them around it. A handler that is already done with an event, and a job that `UniqueFor` skips, do not.
+- Without `next()` the work counts as whatever the behavior returns: `new Delivery.Done { Skipped = "why" }` ends it for good.
+  Say `Skipped` for an event handler, because a plain `Done` leaves no proof: the handler comes again if another one still needs the event.
+- An exception after `next()` does not undo the commit. An event handler is not run again for that reason, but a job is.
+
+`IWorkContext` holds what [goes along](concepts.md#what-goes-along) with the work. To set a value for every request, use a middleware or a behavior
+on the module, and to use it in the background, a work behavior.
+
 ## Attributes of ASP.NET Core
 
 Any other attribute on a feature, on its `Handle` method or on the module becomes metadata of the endpoint, as it would on an
@@ -67,7 +101,8 @@ that happened in the same unit of work, for example because another feature was 
 An `IEventTransport` that runs handlers itself calls `EventSubscription.Handle`, which follows their rules for failures and
 remembers who is done with an event. `Deliver` only runs the handler. `EventEnvelope` says which attempt it is and whether it is
 the last one. If you make envelopes yourself, pass `Attempt` on: a handler that gave an event up takes a first attempt for
-someone who wants it tried anew. `GiveUp` is called when the attempts have run out without an answer, for example because the
+someone who wants it tried anew. Pass `Context` on as well, or the handlers do not know what
+[goes along](concepts.md#what-goes-along) with the event. `GiveUp` is called when the attempts have run out without an answer, for example because the
 process died. A transport that wraps another one has to pass both calls on.
 
 `IUnitOfWork.Reset` forgets everything that was loaded or changed, so that a feature can start over. An implementation of your

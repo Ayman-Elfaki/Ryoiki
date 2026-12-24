@@ -14,6 +14,9 @@ Nothing has been published yet. Until 1.0, any version may break.
 - What failed is tried again up to 20 % later than `WorkerOptions.RetryDelay` says. Set `Jitter = 0` for the exact time.
 - `EventEnvelope` has `Attempt` and `IsLast`, and an `IEventTransport` that runs handlers itself calls
   `EventSubscription.Handle` instead of `Deliver`. One that wraps another transport has to pass on `GiveUp` as well.
+- `EventEnvelope` has a `Context`. An `IEventTransport` that makes envelopes itself has to pass it on.
+- The ID of the signed-in user is now stored with every event and job that they cause. Rows without it can still be read.
+- An attribute that only has an `IBehavior` on an event handler, job or workflow is an error, because it never ran there (RYK010).
 - `IJobScheduler` has the new methods `Cancel` and `Reschedule`, and `Enqueue` takes a `key` and an `expires`. This only concerns your
   own implementations.
 - More code that used to compile and then failed is rejected:
@@ -129,6 +132,11 @@ Nothing has been published yet. Until 1.0, any version may break.
 - `[Job(Timeout = "00:05:00")]` gives a job more or less time than its queue does.
 - `ISchedules` lists, pauses, resumes and triggers recurring jobs, and so does `MapRyoikiOperations`.
 - The metrics `ryoiki.queue.waiting` and `ryoiki.queue.dead`.
+- `[Behavior]` also works around event handlers, jobs and workflows, with an `IWorkBehavior<TMessage>`. `next()` includes the commit.
+- `IWorkContext` tells an event handler or job who caused it, with an ID that everything of one request has in common, and
+  carries short values of your own along.
+- `Validate` can take services and be asynchronous. It then runs after the policies about the user and the message.
+- `[Traced]` on a property of a message adds it to the trace.
 
 ### Fixed
 

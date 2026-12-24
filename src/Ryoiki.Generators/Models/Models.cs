@@ -61,7 +61,7 @@ internal sealed record StateModel(string Name, string Type, EquatableArray<Prope
 /// <param name="At">The property of the state that holds the deadline.</param>
 internal sealed record WorkflowHandler(
     string Method, string? State, string? StateType, string? Event, string EventName, int EventVersion, string? Key, long AfterTicks,
-    string? At = null)
+    string? At = null, EquatableArray<TracedModel> Traced = default)
 {
     /// <summary>Whether time triggers it, not an event.</summary>
     public bool IsTimeout => Event is null;
@@ -69,7 +69,12 @@ internal sealed record WorkflowHandler(
 
 internal sealed record AggregateModel(
     TypeDeclaration Type, string IdType, EquatableArray<StateModel> States, bool IsWorkflow, bool IsStamped,
-    EquatableArray<WorkflowHandler> Handlers, EquatableArray<FailureRuleModel> OnError);
+    EquatableArray<WorkflowHandler> Handlers, EquatableArray<FailureRuleModel> OnError, EquatableArray<string> Behaviors);
+
+/// <summary>A property of a message that shows up in traces.</summary>
+/// <param name="Property">As it is written in C#.</param>
+/// <param name="Tag">Its name in the trace.</param>
+internal sealed record TracedModel(string Property, string Tag);
 
 /// <summary>What to do about an exception or, if that is null, about the errors with one code.</summary>
 /// <param name="Reaction">The name of the enum member.</param>
@@ -124,7 +129,8 @@ internal sealed record HandlerModel(
     FeatureModel? Feature = null, string EventName = "", int EventVersion = 0,
     string JobName = "", string? Cron = null, long EveryTicks = 0, string? Queue = null, bool ArgsArePublic = false,
     EquatableArray<FailureRuleModel> OnError = default, string? GaveUp = null,
-    string? TimeZone = null, JobKeyModel? Key = null, long ExpiresAfterTicks = 0, long TimeoutTicks = 0, int Batch = 0);
+    string? TimeZone = null, JobKeyModel? Key = null, long ExpiresAfterTicks = 0, long TimeoutTicks = 0, int Batch = 0,
+    EquatableArray<TracedModel> Traced = default, EquatableArray<string> Behaviors = default);
 
 /// <summary>What a job is about.</summary>
 /// <param name="Property">The property of its arguments, as it is written in C#.</param>
@@ -133,11 +139,15 @@ internal sealed record JobKeyModel(string Property, string Type, bool IsUnique, 
 
 /// <param name="IsPublic">Whether other assemblies can see it.</param>
 /// <param name="AllowsAnyone">Whether it is marked with <c>[Public]</c>.</param>
+/// <param name="Validate">How to call its <c>Validate</c>. Null if it has none.</param>
 /// <param name="Retries">How often it starts over after a conflict.</param>
 internal sealed record FeatureModel(
-    string? Verb, string? Route, bool Reads, string Response, bool HasRespond, bool HasValidate, bool IsPublic,
-    bool AllowsAnyone, EquatableArray<PolicyModel> Policies, EquatableArray<string> Behaviors, EquatableArray<WireModel> Wire,
-    int Retries);
+    string? Verb, string? Route, bool Reads, string Response, bool HasRespond, ValidateModel? Validate, bool IsPublic,
+    bool AllowsAnyone, EquatableArray<PolicyModel> Policies, EquatableArray<WireModel> Wire, int Retries);
+
+/// <param name="IsLate">Whether it asks something else than the message, so that only those who are allowed may learn the answer.</param>
+/// <param name="IsStream">Whether it returns an <c>IAsyncEnumerable</c>.</param>
+internal sealed record ValidateModel(EquatableArray<ArgumentModel> Arguments, bool IsLate, bool IsAsync, bool IsStream);
 
 internal enum PolicyScope
 {
@@ -170,15 +180,17 @@ internal sealed record WireModel(
 
 internal sealed record ServiceModel(string Type, string Lifetime, EquatableArray<string> Interfaces);
 
+/// <param name="Behaviors">Those around features.</param>
+/// <param name="WorkBehaviors">Those around event handlers, jobs and workflows.</param>
 /// <param name="Policies">What every endpoint of the module asks, unless it is public.</param>
 internal sealed record ModuleModel(
-    TypeDeclaration Type, string Name, EquatableArray<string> Behaviors, EquatableArray<PolicyModel> Policies);
+    TypeDeclaration Type, string Name, EquatableArray<string> Behaviors, EquatableArray<string> WorkBehaviors, EquatableArray<PolicyModel> Policies);
 
 /// <summary>What the rest of the assembly offers to a single generated file.</summary>
 /// <param name="Type">The module class; null if there is none.</param>
 internal sealed record ModuleContext(
     string Name, string? Type, TypeDeclaration? Database, bool HasEntityFramework, bool HasAspNetCore,
-    EquatableArray<string> Behaviors, EquatableArray<PolicyModel> Policies);
+    EquatableArray<string> Behaviors, EquatableArray<string> WorkBehaviors, EquatableArray<PolicyModel> Policies);
 
 internal sealed record ContributionModel(string Type, bool ConfiguresServices, bool MapsEndpoints);
 

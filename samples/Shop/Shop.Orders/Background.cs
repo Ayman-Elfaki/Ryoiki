@@ -92,7 +92,7 @@ public static partial class RepriceDrafts
 [Job("send-receipt", Batch = 50, Queue = "mail")]
 public static partial class SendReceipt
 {
-    public sealed record Args(OrderId Order, CustomerId Customer);
+    public sealed record Args([Traced] OrderId Order, CustomerId Customer);
 
     static void Handle(IReadOnlyList<Args> batch, ILoggerFactory loggers)
     {

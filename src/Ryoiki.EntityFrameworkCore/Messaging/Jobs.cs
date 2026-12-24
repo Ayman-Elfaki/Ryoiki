@@ -35,6 +35,7 @@ public sealed class JobRunner<TDb>(
     {
         await using var scope = Scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<TDb>();
+        WorkContext.Restore(scope.ServiceProvider, new WorkInfo($"{db.Module}.{row.Name}", row.Attempts), row.Id, row.Context);
         if (Definition(db, row) is not { } definition)
         {
             // Not dead at once: while a new version is rolled out, an old host also gets the jobs that only the new one knows.
@@ -71,10 +72,17 @@ public sealed class JobRunner<TDb>(
             apart[i] = await Unwanted(db, definition, rows[i], cancellationToken);
         }
 
-        var args = rows.Where((_, i) => apart[i] is null).Select(row => row.Args).ToList();
+        var together = rows.Where((_, i) => apart[i] is null).ToList();
+        if (together is [])
+        {
+            return (new Delivery.Done(), apart);
+        }
+
+        WorkContext.Restore(
+            scope.ServiceProvider, new WorkInfo($"{db.Module}.{definition.Name}", 1), together[0].Id, [.. together.Select(row => row.Context)]);
 
         // No [OnError], because that is about a job that fails and not about one that is in the same batch.
-        return (args is [] ? new Delivery.Done() : await definition.Batch!.Run(scope.ServiceProvider, args, cancellationToken), apart);
+        return (await definition.Batch!.Run(scope.ServiceProvider, [.. together.Select(row => row.Args)], cancellationToken), apart);
     }
 
     /// <summary>Why a job must not run any more although it is due. Null if it may.</summary>
@@ -331,8 +339,10 @@ internal static class WaitingJobs
 public static class JobRuns
 {
     /// <summary>Runs a job unless one with the same key succeeded a short time ago, and commits its changes with the proof.</summary>
+    /// <param name="wrap">Puts behaviors around the job and the commit. They are not asked about one that does not run.</param>
     public static async Task<Delivery> Once(
-        ModuleDbContext db, string job, string key, TimeSpan uniqueFor, TimeProvider clock, Func<Task<Delivery>> run, CancellationToken cancellationToken)
+        ModuleDbContext db, string job, string key, TimeSpan uniqueFor, TimeProvider clock, Func<Task<Delivery>> run, CancellationToken cancellationToken,
+        Func<NextWork, NextWork>? wrap = null)
     {
         // The name of a job can have any length.
         var scope = JobKey.Of($"job:{job}");
@@ -345,18 +355,23 @@ public static class JobRuns
         // It would only be cleaned up later, and until then nobody could add another one.
         var now = clock.GetUtcNow();
         await proofs.Where(row => row.ExpiresAt <= now).ExecuteDeleteAsync(cancellationToken);
-        var delivery = await run();
-        if (delivery is not Delivery.Done)
+        return await (wrap is null ? Ran() : wrap(Ran)());
+
+        Task<Delivery> Ran() => WorkRuntime.Run(db, async () =>
         {
-            return delivery;
-        }
+            var delivery = await run();
+            if (delivery is not Delivery.Done)
+            {
+                return delivery;
+            }
 
-        // Not earlier, because a list of decisions commits several times before the job is done.
-        db.Set<WorkKey>().Add(new WorkKey { Scope = scope, Key = key, ExpiresAt = clock.GetUtcNow() + uniqueFor });
-        var saved = await ((IUnitOfWork)db).Commit(cancellationToken);
+            // Not earlier, because a list of decisions commits several times before the job is done.
+            db.Set<WorkKey>().Add(new WorkKey { Scope = scope, Key = key, ExpiresAt = clock.GetUtcNow() + uniqueFor });
+            var saved = await ((IUnitOfWork)db).Commit(cancellationToken);
 
-        // Of two at the same time only one can add the proof.
-        return !saved.Succeeded && await IsKnown() ? Repeated() : Delivery.From(saved);
+            // Of two at the same time only one can add the proof.
+            return !saved.Succeeded && await IsKnown() ? Repeated() : Delivery.From(saved);
+        });
 
         Task<bool> IsKnown()
         {

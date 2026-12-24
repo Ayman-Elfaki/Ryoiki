@@ -105,12 +105,30 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             found.Nested.Add((type, called));
         }
 
-        if (parser.Wrapped is { } wrapped)
+        if (type.Has("WorkflowAttribute"))
         {
-            found.Features.Add(wrapped);
-            if (BehaviorFit.Of(type).Select(behavior => BehaviorFit.Problem(behavior, wrapped, context.Compilation)).FirstOrDefault(misfit => misfit is not null) is { } misfit)
+            HandlerParser.Behaviors(type, Report);
+        }
+
+        foreach (var wrapped in parser.Wrapped is { } handled ? [handled] : type.Has("WorkflowAttribute") ? WorkflowParser.Wrapped(type, context.Compilation) : [])
+        {
+            found.Wrapped.Add(wrapped);
+            if (BehaviorFit.Problems(type, wrapped, context.Compilation).FirstOrDefault() is { } misfit)
             {
                 Report(type, $"{type.Name} {misfit}");
+                break;
+            }
+        }
+
+        foreach (var traced in type.TypeKind is TypeKind.Class or TypeKind.Struct ? DomainParser.TracedProperties(type) : [])
+        {
+            if (!type.Has("EventAttribute") && !IsMessage(type))
+            {
+                Report(traced, $"{type.Name}.{traced.Name} is [Traced], but only events and the Command, Query or Args of a handler are traced");
+            }
+            else if (!DomainParser.IsTraceable(traced.Type))
+            {
+                Report(traced, $"{type.Name}.{traced.Name} is [Traced], but a trace only holds short texts. It must be an ID, a [Value], an enum or a simple type such as a string or a number");
             }
         }
 
@@ -180,8 +198,11 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             Diagnostic.Create(Rules.Handler, symbol.Locations.FirstOrDefault(), message));
     }
 
+    private static bool IsMessage(INamedTypeSymbol type) => type.ContainingType is { } handler
+        && ((type.Name is "Command" or "Query" && handler.Has("FeatureAttribute")) || (type.Name == "Args" && handler.Has("JobAttribute")));
+
     /// <summary>A feature that commits and that this handler gets injected. Its <c>Handler</c> is generated, so only the analyzer sees it.</summary>
-    private static INamedTypeSymbol? CalledFeature(INamedTypeSymbol type) => type.GetMembers("Handle").OfType<IMethodSymbol>()
+    private static INamedTypeSymbol? CalledFeature(INamedTypeSymbol type) => type.GetMembers("Handle").Concat(type.GetMembers("Validate")).OfType<IMethodSymbol>()
         .SelectMany(method => method.Parameters)
         .Select(parameter => parameter.Type is { Name: "Handler" } ? parameter.Type.ContainingType : null)
         .FirstOrDefault(feature => feature?.Attribute("FeatureAttribute") is { } attribute && !HandlerParser.Reads(feature, attribute));
@@ -247,12 +268,12 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             Report(Rules.ModuleShape, stored, $"{stored.Name} needs a database for its aggregates or jobs, but {modules[0].Name} has no class deriving from ModuleDbContext");
         }
 
-        // Those of the module are around every feature.
-        foreach (var feature in modules.Count == 0 ? [] : found.Features)
+        // Those of the module are around everything in it that they are for.
+        foreach (var same in modules.Count == 0 ? [] : found.Wrapped.GroupBy(wrapped => wrapped.Type, SymbolEqualityComparer.Default))
         {
-            foreach (var problem in BehaviorFit.Of(modules[0]).Select(behavior => BehaviorFit.Problem(behavior, feature, context.Compilation)).Where(problem => problem is not null))
+            foreach (var problem in same.SelectMany(wrapped => BehaviorFit.Problems(modules[0], wrapped, context.Compilation)).Distinct())
             {
-                Report(Rules.HandlerNames, feature.Type, $"{feature.Type.Name} {problem}");
+                Report(Rules.HandlerNames, same.Key!, $"{same.Key!.Name} {problem}");
             }
         }
 
@@ -308,7 +329,7 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
 
         public ConcurrentBag<INamedTypeSymbol> Stored { get; } = [];
 
-        public ConcurrentBag<WrappedFeature> Features { get; } = [];
+        public ConcurrentBag<Wrapped> Wrapped { get; } = [];
 
         public ConcurrentBag<(string Name, INamedTypeSymbol Type)> Names { get; } = [];
 

@@ -45,7 +45,11 @@ Among others, it reports:
 - a message or response with two properties whose names differ only in case, such as `UserID` and `UserId`;
 - a feature, handler, job, aggregate, policy or `[Service]` that is generic, private or named like a keyword, or whose message or
   response is private, because generated code could not name it;
-- a behavior, on the feature or its module, that is private or whose constraints the message or response does not meet;
+- a behavior, on the feature, handler, job or workflow or its module, that is private or whose constraints the message or response does not meet;
+- a behavior attribute without an `IBehavior` on a feature, or without an `IWorkBehavior` on an event handler, job or workflow, because it would never run;
+- a `Validate` that is there twice, does not take the message once, returns anything but violations, or takes a `[Load]`, an `IJobScheduler`, an `IUnitOfWork`
+  or a feature that commits, because it only checks;
+- a `[Traced]` on something that is not a property of a command, query, event or `Args`, or whose type is more than a single value;
 - a default in the message of a `Post`, `Put` or `Patch` feature that JSON cannot write: `default` of a date or another struct,
   `NaN` or infinity. The framework would fail to describe the whole API with it;
 - a property of a routed message that can be set but is not a parameter, because a request could not set it;

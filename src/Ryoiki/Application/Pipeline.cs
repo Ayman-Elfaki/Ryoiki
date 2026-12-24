@@ -1,6 +1,6 @@
 namespace Ryoiki;
 
-/// <summary>Wraps a feature. Attach it with your own attribute marked <see cref="BehaviorAttribute"/>.</summary>
+/// <summary>Wraps a feature. For events and jobs there is <see cref="IWorkBehavior{TMessage}"/>. Attach it with your own attribute marked <see cref="BehaviorAttribute"/>.</summary>
 public interface IBehavior<TMessage, TResponse> where TResponse : notnull
 {
     Task<Result<TResponse>> Handle(TMessage message, Next<TResponse> next, CancellationToken cancellationToken);
@@ -8,6 +8,26 @@ public interface IBehavior<TMessage, TResponse> where TResponse : notnull
 
 /// <summary>Runs the rest of the pipeline.</summary>
 public delegate Task<Result<TResponse>> Next<TResponse>() where TResponse : notnull;
+
+/// <summary>
+/// Wraps an event handler, a job, or everything that a workflow does. Attach it with your own attribute marked
+/// <see cref="BehaviorAttribute"/>.
+/// </summary>
+/// <typeparam name="TMessage">
+/// The event, or the <c>Args</c> of the job. For a batch the <c>IReadOnlyList</c> that it takes, for a job without arguments
+/// <see cref="Success"/>, and for a timeout of a workflow <see cref="TimeoutArgs"/>.
+/// </typeparam>
+public interface IWorkBehavior<TMessage>
+{
+    /// <param name="next">
+    /// Runs the rest, with the commit. If this throws or returns a <see cref="Delivery.Retry"/> afterwards, a job runs again although it is
+    /// committed. An event is not handled again.
+    /// </param>
+    Task<Delivery> Handle(TMessage message, WorkInfo work, NextWork next, CancellationToken cancellationToken);
+}
+
+/// <summary>Runs the rest of an event handler or job.</summary>
+public delegate Task<Delivery> NextWork();
 
 /// <summary>Decides from the caller alone.</summary>
 public interface IPolicy

@@ -1,5 +1,6 @@
 using Boards;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -157,6 +158,44 @@ public sealed class ScheduleTests(Postgres postgres)
         await app.RunDueWork();
         await Pass(app, 1);
         Assert.Equal([_start.AddMinutes(30), _start.AddHours(1), _start.AddHours(2)], _ran);
+    }
+
+    /// <summary>Otherwise everything that the schedule does from then on would look like their doing.</summary>
+    [Fact]
+    public async Task Only_the_run_by_hand_was_caused_by_whoever_asked_for_it()
+    {
+        List<(Guid? User, string Id)> causes = [];
+        var customer = Guid.NewGuid();
+        var user = new Caller { Current = customer };
+        var job = new JobDefinition("boards", "tick", null, TimeSpan.FromHours(1), (services, _, _) =>
+        {
+            var context = services.GetRequiredService<IWorkContext>();
+            causes.Add((context.CausedBy<BoardId>()?.Value, context.CorrelationId));
+            return Task.FromResult<Delivery>(new Delivery.Done());
+        });
+        await using var app = await BoardApp.Start(postgres, clock: _clock, replace: services =>
+            services.AddSingleton(job).Replace(ServiceDescriptor.Singleton<ICurrentUser>(user)));
+        await app.RunDueWork();
+        _clock.Advance(TimeSpan.FromMinutes(30));
+        Assert.True((await Schedules(app).Trigger("tick", Token)).Succeeded);
+        user.Current = null;
+        await Pass(app, 2);
+
+        Assert.Equal([customer, null, null], causes.Select(cause => cause.User));
+        Assert.Equal(3, causes.Select(cause => cause.Id).Distinct().Count());
+    }
+
+    private sealed class Caller : ICurrentUser
+    {
+        public Guid? Current { get; set; }
+
+        public bool IsAuthenticated => Current is not null;
+
+        public TId Id<TId>() where TId : struct, IId<TId> => Current is { } id ? TId.From(id) : throw new AccessDeniedException();
+
+        public bool HasClaim(string type, string value) => false;
+
+        public IReadOnlyList<string> Claims(string type) => [];
     }
 
     [Fact]

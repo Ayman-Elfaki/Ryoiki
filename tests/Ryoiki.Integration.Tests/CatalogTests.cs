@@ -59,6 +59,22 @@ public sealed class CatalogTests(Postgres postgres)
         Assert.Equal(6, audit.GetArrayLength());
     }
 
+    /// <summary>The job runs later, in another module and without a request, but it is still known who caused it.</summary>
+    [Fact]
+    public async Task The_audit_log_knows_whose_order_reserved_the_stock()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var (customer, staff) = (shop.For(_customer), shop.For(Guid.NewGuid(), "staff"));
+        await Listed(staff, "A-1");
+        await customer.OpenAndPlace();
+        await shop.Services.RunDueWork(Token);
+
+        var audit = await (await staff.GetAsync("/audit", Token)).Json();
+        var entry = Assert.Single(audit.EnumerateArray(), entry => entry.GetProperty("feature").GetString() == "catalog.reserve-stock");
+        Assert.True(entry.GetProperty("succeeded").GetBoolean());
+        Assert.Equal(_customer, entry.GetProperty("by").GetGuid());
+    }
+
     [Fact]
     public async Task Two_products_cannot_have_the_same_sku()
     {

@@ -17,6 +17,9 @@ namespace Ryoiki;
 public sealed record EventEnvelope(
     Guid Id, string Name, int Version, string Payload, DateTimeOffset At, int Attempt = 1, bool IsLast = false)
 {
+    /// <summary>What <see cref="IWorkContext"/> held when the event was raised. A transport that makes an envelope of its own has to pass this on.</summary>
+    public string? Context { get; init; }
+
     public T Read<T>() where T : IEvent =>
         JsonSerializer.Deserialize<T>(Payload, StoredJson.Options) ?? throw new JsonException($"Event {Name} has no payload.");
 }
@@ -84,6 +87,7 @@ public sealed record EventSubscription(
             var host = scope.ServiceProvider.GetService<HostFailureRules>()?.Rules ?? [];
             try
             {
+                Restore(scope.ServiceProvider, envelope);
                 delivery = FailureRuntime.React(await Deliver(scope.ServiceProvider, envelope, cancellationToken), OnError, host);
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -118,6 +122,7 @@ public sealed record EventSubscription(
         }
 
         await using var scope = scopes.CreateAsyncScope();
+        Restore(scope.ServiceProvider, envelope);
         return await Inbox.Conclude(scope.ServiceProvider, envelope, Handler, outcome, Raised, CancellationToken.None);
 
         IEvent? Raised()
@@ -140,6 +145,9 @@ public sealed record EventSubscription(
             }
         }
     }
+
+    private void Restore(IServiceProvider services, EventEnvelope envelope) =>
+        WorkContext.Restore(services, new WorkInfo(Handler, envelope.Attempt), envelope.Id, envelope.Context);
 
     private static ILogger? Logger(IServiceProvider services) =>
         services.GetService<ILoggerFactory>()?.CreateLogger(typeof(EventSubscription));

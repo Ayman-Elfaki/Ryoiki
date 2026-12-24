@@ -1087,7 +1087,7 @@ public abstract class LeasedQueue<TDb, TRow>(
                         return false;
                     }
 
-                    db.Publish(@event, now.Value, row.TraceParent);
+                    db.Publish(@event, now.Value, row.TraceParent, WorkContext.Continue(row.Context, row.Id));
                     await db.SaveChangesAsync(CancellationToken.None);
                     await transaction.CommitAsync(CancellationToken.None);
                     return true;

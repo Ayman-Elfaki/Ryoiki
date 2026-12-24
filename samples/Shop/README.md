@@ -119,7 +119,7 @@ The database is new at every start.
 | `[Module]`, contracts and lookups | [`ICatalogLookup`](Shop.Catalog.Contracts/Catalog.cs), [`IOrderLookup`](Shop.Orders.Contracts/Orders.cs) | Store, adding a product |
 | `OnConfigureServices`, `OnMapEndpoints` | [`CatalogModule`](Shop.Catalog/CatalogModule.cs) | Catalog, CSV |
 | `OnRowsConfigured`, `HasConflict` | [`CatalogDb`](Shop.Catalog/CatalogModule.cs), [`OrdersDb`](Shop.Orders/OrdersModule.cs) | Lab, "One SKU, one product" |
-| `[Behavior]` on a feature and on a module | [`AuditedAttribute`](Shop.Auditing/Auditing.cs) | Catalog, audit log, as Sam |
+| `[Behavior]` on a feature and on a module, also around its background work, `IWorkContext` | [`AuditedAttribute`](Shop.Auditing/Auditing.cs) | Catalog, audit log, as Sam |
 | `[ModuleContribution]`, services and endpoints | [`AuditingContribution`](Shop.Auditing/Auditing.cs) | Catalog, audit log, as Sam |
 | `[RyoikiHost]`, `AddRyoiki`, `MapRyoiki` | [Program](Shop.Host/Program.cs) | |
 | `ConfigureWorkers` | [Program](Shop.Host/Program.cs) | Operations |
@@ -127,6 +127,7 @@ The database is new at every start.
 | A replaced `IEventTransport` | [`RecordingTransport`](Shop.Host/Demo/DemoServices.cs) | Operations, events |
 | A replaced `TimeProvider` | [`DemoClock`](Shop.Host/Demo/DemoServices.cs) | Operations, clock |
 | Traces and metrics | [Program](Shop.Host/Program.cs) | Aspire dashboard. One trace runs from the web app to the last job |
+| `[Traced]` | `PlaceOrder`, `OrderPlaced`, `SendReceipt` | Aspire dashboard: `ryoiki.message.id`, `order_id` and `order` |
 | Health check | [Program](Shop.Host/Program.cs) | Operations: degraded while there is dead work |
 | OpenAPI | [Program](Shop.Host/Program.cs) | <http://localhost:5080/openapi/v1.json> |
 | `Ryoiki.Testing` | [CatalogTests](../../tests/Ryoiki.Integration.Tests/CatalogTests.cs) | `RunDueWork`, `ShouldBeAccepted`, `ShouldBeRejected`; more in [Testing](../../docs/testing.md) |
@@ -135,6 +136,7 @@ The database is new at every start.
 
 - Replacing `ICurrentUser`, `IJobScheduler` or `IAggregateStore`. It works like the replacements above.
 - An event handler that returns a tuple. It works like `MergeOrders`.
+- A `Validate` that asks a service. See [Concepts](../../docs/concepts.md#features).
 - The analyzers, because code they reject does not compile. See [Diagnostics](../../docs/diagnostics.md).
 
 ## Not for production

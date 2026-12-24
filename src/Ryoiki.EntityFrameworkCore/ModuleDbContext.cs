@@ -3,7 +3,9 @@ using System.Text.Json;
 using System.Transactions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Ryoiki.EntityFrameworkCore;
 
@@ -180,7 +182,8 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
     }
 
     /// <param name="traceParent">The trace that it belongs to, if that is not the current one.</param>
-    internal void Publish(IEvent @event, DateTimeOffset at, string? traceParent = null) => Set<OutboxRow>().Add(new OutboxRow
+    /// <param name="context">What it takes along, if that is not what this scope knows.</param>
+    internal void Publish(IEvent @event, DateTimeOffset at, string? traceParent = null, string? context = null) => Set<OutboxRow>().Add(new OutboxRow
     {
         Id = NextId(at),
         Name = @event.EventName,
@@ -190,6 +193,7 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
         CreatedAt = at,
         DueAt = at,
         Key = @event.EventKey,
+        Context = context ?? Context,
     });
 
     internal void Schedule(
@@ -203,6 +207,7 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
         DueAt = due,
         Key = key,
         ExpiresAt = expires,
+        Context = Context,
     });
 
     internal void Cancel(string job, string key, DateTimeOffset at)
@@ -224,6 +229,10 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
 
         _changes.Add(new(job, key, at, due, expires));
     }
+
+    /// <summary>What the scope of this instance knows. Null if it was created without one, for example by a tool.</summary>
+    private string? Context => this.GetService<IDbContextOptions>().FindExtension<CoreOptionsExtension>()?.ApplicationServiceProvider
+        ?.GetService<WorkContext>()?.Store();
 
     private IEnumerable<EntityEntry<JobRow>> AddedJobs() => ChangeTracker.Entries<JobRow>().Where(entry => entry.State == EntityState.Added);
 

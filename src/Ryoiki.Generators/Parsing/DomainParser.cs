@@ -78,6 +78,24 @@ internal static class DomainParser
             || (type.Attribute("ValueAttribute`1") is { AttributeClass.TypeArguments: [var primitive] } && IsKey(primitive)),
     };
 
+    /// <summary>The properties of a message with <c>[Traced]</c>. On a record it is often written on a parameter, also in a compiled assembly.</summary>
+    public static IEnumerable<IPropertySymbol> TracedProperties(ITypeSymbol message) => message.PublicProperties().Where(property =>
+        property.Has("TracedAttribute") || (message is INamedTypeSymbol type && type.InstanceConstructors.Any(constructor => constructor.Parameters.Any(parameter =>
+            parameter.Name == property.Name && parameter.Has("TracedAttribute") && SymbolEqualityComparer.Default.Equals(parameter.Type, property.Type)))));
+
+    public static IEnumerable<TracedModel> Traced(ITypeSymbol? message) => message is null ? [] : TracedProperties(message)
+        .Where(property => IsTraceable(property.Type)).Select(property => new TracedModel(property.Name.Escaped(), SnakeCase(property.Name)));
+
+    /// <summary>Whether a value of the type is a short text.</summary>
+    public static bool IsTraceable(ITypeSymbol type) => type.Unwrap().Type is var plain
+        && (IsPrimitive(plain) || plain.TypeKind == TypeKind.Enum || plain.SpecialType == SpecialType.System_Decimal
+            || plain.Has("IdAttribute") || plain.Has("ValueAttribute`1"));
+
+    private static string SnakeCase(string name) => string.Concat(name.Select((c, i) =>
+        char.IsUpper(c) && i > 0 && (!char.IsUpper(name[i - 1]) || (i + 1 < name.Length && char.IsLower(name[i + 1])))
+            ? "_" + char.ToLowerInvariant(c)
+            : char.ToLowerInvariant(c).ToString()));
+
     public static int Version(AttributeData attribute) =>
         attribute.NamedArguments.Any(argument => argument.Key == "Version") ? attribute.Named<int>("Version") : 1;
 
@@ -109,7 +127,8 @@ internal static class DomainParser
             isWorkflow,
             IsStamped(type),
             (isWorkflow ? WorkflowParser.Handlers(type, id, null) : []).ToEquatable(),
-            (isWorkflow && HandlerParser.FailureRules(type, null) is { } rules ? rules : []).ToEquatable());
+            (isWorkflow && HandlerParser.FailureRules(type, null) is { } rules ? rules : []).ToEquatable(),
+            (isWorkflow && HandlerParser.Behaviors(type, null) is var (_, work) ? work : []).ToEquatable());
     }
 
     public static PropertyModel Property(IParameterSymbol parameter, int depth = 0)
@@ -195,6 +214,16 @@ internal static class WorkflowParser
         return handlers;
     }
 
+    /// <summary>What the behaviors around a workflow get to see: every event, and the arguments of its timeouts.</summary>
+    public static IEnumerable<Wrapped> Wrapped(INamedTypeSymbol workflow, Compilation compilation)
+    {
+        var methods = workflow.States().Prepend(workflow).SelectMany(type => type.GetMembers().OfType<IMethodSymbol>())
+            .Where(method => method.Has("OnAttribute")).ToList();
+        var messages = methods.SelectMany(method => method.Parameters).Select(parameter => parameter.Type).Distinct<ITypeSymbol>(SymbolEqualityComparer.Default);
+        return messages.Concat(methods.Any(method => method.Parameters.IsEmpty) && compilation.GetTypeByMetadataName("Ryoiki.TimeoutArgs") is { } timeout ? [timeout] : [])
+            .Select(message => new Wrapped(workflow, message, null));
+    }
+
     /// <summary>Of two handlers for an event in one state only one could be called, and its workflow is found before its state is known.</summary>
     private static string? Clash(List<WorkflowHandler> handlers, WorkflowHandler added)
     {
@@ -259,7 +288,8 @@ internal static class WorkflowParser
         return keys is [var single]
             ? new WorkflowHandler(
                 method.Name, isStart ? null : type.Name, isStart ? null : type.FullName(), @event.FullName(),
-                data.ConstructorArguments[0].Value as string ?? "", DomainParser.Version(data), single.Name, 0)
+                data.ConstructorArguments[0].Value as string ?? "", DomainParser.Version(data), single.Name, 0,
+                Traced: DomainParser.Traced(@event).ToEquatable())
             : Fail(keys.Count == 0
                 ? $"handles {@event.Name}, which has no {(key is null ? "" : key + " ")}property of type {id.Name} to find the workflow by"
                 : $"handles {@event.Name}, which has several {id.Name} properties; choose one with Key");

@@ -211,14 +211,23 @@ public sealed class RetryOnConflictAttribute(int times = 3) : Attribute
 }
 
 /// <summary>
-/// Turns your own attribute into a pipeline step: every feature (or module) carrying it is wrapped by
-/// <paramref name="behavior"/>, an open generic implementing <see cref="IBehavior{TMessage,TResponse}"/>.
+/// Turns your own attribute into a pipeline step: every feature carrying it is wrapped by <paramref name="behavior"/>, an open generic
+/// implementing <see cref="IBehavior{TMessage,TResponse}"/>, and every event handler, job and workflow by one implementing
+/// <see cref="IWorkBehavior{TMessage}"/>. To allow it on all of them name one of each. On a module it goes for everything in it that
+/// the behaviors are for.
 /// </summary>
-[AttributeUsage(AttributeTargets.Class)]
+[AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
 public sealed class BehaviorAttribute(Type behavior) : Attribute
 {
     public Type Behavior { get; } = behavior;
 }
+
+/// <summary>
+/// Adds a property of a message, an event or the <c>Args</c> of a job to the trace of whatever handles it, as
+/// <c>ryoiki.message.order_id</c>. Not for secrets or personal data: whoever sees the traces can read it.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter)]
+public sealed class TracedAttribute : Attribute;
 
 /// <summary>
 /// Announces a static class with <c>ConfigureServices(IServiceCollection)</c> and/or

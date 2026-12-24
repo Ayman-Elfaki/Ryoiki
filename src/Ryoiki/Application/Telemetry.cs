@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using System.Globalization;
 
 namespace Ryoiki;
 
@@ -41,6 +42,35 @@ public static class Telemetry
     /// <summary>The current trace, to be stored with work that continues it later.</summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static string? TraceParent => Activity.Current is { IdFormat: ActivityIdFormat.W3C } current ? current.Id : null;
+
+    /// <summary>Adds a property with <see cref="TracedAttribute"/> to the current trace, if someone collects it.</summary>
+    /// <param name="name">How the property is called in it.</param>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static void Trace(string name, object? value)
+    {
+        // Without anyone who listens the current one is not ours, for example that of the request.
+        if (value is not null && Activity.Current is { IsAllDataRequested: true } current && current.Source == Source)
+        {
+            current.SetTag($"ryoiki.message.{name}", Readable(value));
+        }
+    }
+
+    /// <summary>The same for each message of a batch.</summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static void TraceAll(string name, IEnumerable<object?> values)
+    {
+        if (Activity.Current is { IsAllDataRequested: true } current && current.Source == Source)
+        {
+            current.SetTag($"ryoiki.message.{name}", values.OfType<object>().Select(value => $"{Readable(value)}").Distinct().ToArray());
+        }
+    }
+
+    private static object Readable(object value) => value switch
+    {
+        bool or int or long or double => value,
+        IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+        _ => $"{value}",
+    };
 
     internal static async Task<Result<TResponse>> Feature<TResponse>(string module, string feature, Next<TResponse> run)
         where TResponse : notnull

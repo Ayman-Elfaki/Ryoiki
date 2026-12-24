@@ -109,7 +109,7 @@ public static partial class RemoveLine
 [Feature(Verb.Post, "/orders/{id}/place"), Require<OwnsOrder>, Audited]
 public static partial class PlaceOrder
 {
-    public sealed partial record Command(OrderId Id);
+    public sealed partial record Command([Traced] OrderId Id);
 
     public sealed record Response(OrderId Id, DateTimeOffset PlacedAt);
 

@@ -205,12 +205,33 @@ caller has to send it. What null means depends on whether there has to be an agg
 1. The request is read into the message, collecting every problem into one 400 response. What it leaves out gets the default
    of its parameter, if there is one.
 2. `Validate(message)`, if present, returns more `Violation`s for rules across fields.
-3. Policies about the user or the message run, then aggregates load, then policies about a loaded state run.
+3. Policies about the user or the message run, then a `Validate` that takes more than the message, then
+   aggregates load, then policies about a loaded state run.
 4. `Handle` runs. A returned decision is saved: updated if that very aggregate was loaded, otherwise added. So a feature can
    load one order and create another.
 5. Everything commits once.
 6. `Respond(state)`, if present, creates the response. After a tuple it takes every new state, in the same order. Without
    one the endpoint answers 204.
+
+`Validate` may take services and a `CancellationToken`, and return a `Task` or an `IAsyncEnumerable<Violation>`:
+
+```csharp
+static async IAsyncEnumerable<Violation> Validate(
+    Command command, ICatalogLookup catalog, [EnumeratorCancellation] CancellationToken cancellationToken)
+{
+    foreach (var sku in command.Skus)
+    {
+        if (await catalog.Find(sku, cancellationToken) is null)
+        {
+            yield return new Violation("skus", $"{sku} does not exist.");
+        }
+    }
+}
+```
+
+Such a `Validate` runs after the policies about the user and the message, so that it tells strangers nothing. Nothing is locked
+or loaded yet, and what it saw can change until the commit. So it is there to explain, and a rule that has to hold belongs in the
+aggregate or in a [constraint](#constraints-of-the-database).
 
 A value means the same in the route, the query string and the body, and there is one way to write it:
 
@@ -419,6 +440,29 @@ That matters while a new version is rolled out: an old host that knows no handle
 that only the new hosts have never sees it. So deploy the handler of a new event everywhere first, and what raises it after that.
 
 The class name of a handler is its identity. Renaming it while events are in flight can run it twice.
+
+### What goes along
+
+An event or job runs later and elsewhere, without the request that caused it. `IWorkContext` is a service that knows more, in features
+as well as in handlers and jobs:
+
+```csharp
+static void Handle(OrderPlaced placed, IWorkContext context, ILoggerFactory loggers) =>
+    loggers.CreateLogger("Orders").LogInformation("{Customer}, {Request}", context.CausedBy<CustomerId>(), context.CorrelationId);
+```
+
+- `CausedBy<TId>()` is the user who was signed in when it all began, or null.
+- `CorrelationId` is the same for everything that one request led to. It is the ID of the trace, unless you set another one.
+- `context["tenant"] = "blue"` adds a text of your own. All of them together have up to 4000 characters.
+
+They are stored with every event and job that is raised or queued after they were set, and go on to whatever that causes in turn: a job of a
+handler, the timeout of a workflow, what `GaveUp` raises. A batch only knows what is the same for all of its jobs.
+
+`ICurrentUser` stays anonymous in the background, and `CausedBy` does not change that. It tells who caused something, for a log or a
+greeting, and does not say what that user may do now.
+
+The ID of the user is therefore in the queue tables until the row is deleted. See `KeepDone` and `KeepDead` above if you have to
+forget your users.
 
 ## Jobs
 
@@ -748,6 +792,17 @@ report the same number, so take the maximum and not the sum.
 overdue, or while this host has paused a queue. Work that a [key](#order) or a [limit](#queues) holds back counts as overdue too, so choose a
 longer time with `AddRyoiki(overdueAfter: …)` if that is normal for you. Do not use it to decide whether to restart a host: that does not bring a dead
 event back.
+
+Mark what you want to find a trace by with `[Traced]`:
+
+```csharp
+[Event("orders.order-placed", Key = nameof(OrderId))]
+public sealed partial record OrderPlaced([Traced] OrderId OrderId, Money Total);
+```
+
+Features, handlers and jobs with that message then have a tag `ryoiki.message.order_id`. A batch has one with all of its values.
+It works for texts, numbers, dates, enums, IDs and values in a command, query, event or `Args`. Others can read traces, so leave out
+what is secret or personal.
 
 ## What is not covered
 
