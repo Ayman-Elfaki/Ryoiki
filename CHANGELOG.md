@@ -53,6 +53,10 @@ Nothing has been published yet. Until 1.0, any version may break.
   - several enum names at once, such as `"Calm, Tense"`, are only accepted for `[Flags]`.
 - A message of a feature with a route cannot have a property that can be set but is not a parameter (RYK010). A request could
   not set it, and nobody was told.
+- `[Public]` also tells ASP.NET Core to let everyone in. A host with a fallback policy, or with `RequireAuthorization()` on the
+  group that the endpoints are in, used to answer 401 there. Use `[Require<SignedIn>]` if that was intended.
+- A JSON object with the same property twice is refused with a 400. The first one used to count, or the last one in nested types.
+- `FeatureEndpoints.Map` needs to know whether the endpoint is public.
 - More that failed at run time, or in generated code, is reported where it is written:
   - a response that JSON would send without some of its data, such as a closed record, a tuple or an `IResult` (RYK010). The client
     got a 200 and never knew;
@@ -77,6 +81,10 @@ Nothing has been published yet. Until 1.0, any version may break.
 
 ### Fixed
 
+- `Min` and `Max` of a `[Value]` were compared as `double`. A `long` or `decimal` slightly above its maximum passed, and a `float`
+  equal to it could fail. An infinite bound did not compile, and the OpenAPI document rounded long ones.
+- The messages about them used the decimal separator of the server's language.
+- `StartsWith` and `EndsWith` in a specification went by the server's language in memory, but not in SQL.
 - One decision in a list that the database refused, for example because of a constraint, ended the whole job. It was the first
   again in the next run, so what came after it was never reached. It is logged and skipped now, and an outage still ends the run.
 - A route constraint with escaped braces, such as `{code:regex(^\d{{3}}$)}`, was refused as malformed.

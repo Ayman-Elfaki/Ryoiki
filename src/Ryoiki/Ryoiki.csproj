@@ -5,6 +5,9 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Ryoiki.Tests" />
+  </ItemGroup>
   <!-- The generator, the code fixes and the targets ship inside this package. -->
   <ItemGroup>
     <ProjectReference Include="../Ryoiki.Generators/Ryoiki.Generators.csproj" ReferenceOutputAssembly="false" />

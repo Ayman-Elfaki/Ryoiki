@@ -87,6 +87,9 @@ About the candidate, a specification may use its stored properties, comparisons,
 and `Count` over child entities, `Contains`, `StartsWith` and `EndsWith` on text, and another specification's
 `IsSatisfiedBy`. Everything that does not involve the candidate is evaluated first and sent as a parameter.
 
+Text is compared by its characters, in SQL and in memory, whatever the language of the server. Only `Length` can differ: .NET counts
+most emoji as two, and PostgreSQL as one.
+
 Enums can only be compared with `==` and `!=`. They are stored by name, so SQL would order them alphabetically.
 
 Compare value objects themselves, not their `Value`: `line.Sku == Sku`.

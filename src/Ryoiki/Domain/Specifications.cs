@@ -38,11 +38,18 @@ public static class Specification
 
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static bool Evaluate<T>(ISpecification<T> specification, T candidate) where T : class =>
-        ((Func<T, bool>)Compiled.GetValue(specification, _ => specification.ToExpression().Compile()))(candidate);
+        ((Func<T, bool>)Compiled.GetValue(specification, _ => Ordinal(specification.ToExpression()).Compile()))(candidate);
 
     /// <summary>Replaces calls to another specification's <c>IsSatisfiedBy</c> with that specification's own expression.</summary>
     public static Expression<Func<T, bool>> Inline<T>(Expression<Func<T, bool>> expression) =>
         (Expression<Func<T, bool>>)new Inliner().Visit(expression);
+
+    /// <summary>
+    /// Compares the beginning and end of text by its characters, as SQL does. .NET would go by the language of the server, which
+    /// for example skips characters that cannot be seen.
+    /// </summary>
+    internal static Expression<Func<T, bool>> Ordinal<T>(Expression<Func<T, bool>> expression) =>
+        (Expression<Func<T, bool>>)new OrdinalText().Visit(expression);
 
     private static Composite<T> Combine<T>(
         ISpecification<T> left, ISpecification<T> right, Func<Expression, Expression, Expression> combine) where T : class
@@ -65,6 +72,19 @@ public static class Specification
         public Expression Replace(Expression node) => Visit(node)!;
 
         public override Expression? Visit(Expression? node) => node == from ? to : base.Visit(node);
+    }
+
+    private sealed class OrdinalText : ExpressionVisitor
+    {
+        protected override Expression VisitMethodCall(MethodCallExpression node) =>
+            node.Method.DeclaringType == typeof(string) && node.Method.Name is nameof(string.StartsWith) or nameof(string.EndsWith)
+                && node is { Object: { } text, Arguments: [var part] } && part.Type == typeof(string)
+                    ? Expression.Call(
+                        Visit(text)!,
+                        typeof(string).GetMethod(node.Method.Name, [typeof(string), typeof(StringComparison)])!,
+                        Visit(part)!,
+                        Expression.Constant(StringComparison.Ordinal))
+                    : base.VisitMethodCall(node);
     }
 
     private sealed class Inliner : ExpressionVisitor

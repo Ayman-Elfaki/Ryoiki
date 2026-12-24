@@ -14,7 +14,7 @@ partial record Amount : global::Ryoiki.IValue<Amount, int>, global::System.IComp
     public static global::Ryoiki.Result<Amount> Parse(int value)
     {
         Normalize(ref value);
-        var problem = global::Ryoiki.ValueRules.Number((double)value, 1d, double.PositiveInfinity);
+        var problem = global::Ryoiki.ValueRules.Number((decimal)value, 1m, null);
         if (problem is null)
         {
             Check(value, ref problem);

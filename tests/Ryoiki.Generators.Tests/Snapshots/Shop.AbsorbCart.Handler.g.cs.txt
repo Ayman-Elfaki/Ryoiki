@@ -79,7 +79,7 @@ partial class AbsorbCart
     internal static void MapEndpoint(global::Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints)
     {
         global::Ryoiki.AspNetCore.FeatureEndpoints.Map<global::Shop.AbsorbCart.Command, global::Shop.AbsorbCart.Response>(
-            endpoints, "POST", "/carts/{id}/absorb", "shop", "AbsorbCart", ReadRequest,
+            endpoints, "POST", "/carts/{id}/absorb", "shop", "AbsorbCart", false, ReadRequest,
             static (services, message, cancellationToken) => global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Handler>(services).Handle(message, cancellationToken));
     }
 

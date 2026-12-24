@@ -242,6 +242,19 @@ public sealed class CoreTests
     private static OrderLine Line(string sku) =>
         OrderLine.Create(OrderLineId.New(), Value(Sku.Parse(sku)), Value(Quantity.Parse(1)), Value(Money.Parse(1)));
 
+    /// <summary>The tests run without any culture, so what would differ on another server can only be seen in the expression.</summary>
+    [Fact]
+    public void Specifications_compare_the_beginning_and_end_of_text_as_sql_does()
+    {
+        var part = "a";
+        var compared = Specification.Ordinal<Tuple<string>>(one =>
+            one.Item1.StartsWith(part) || !one.Item1.EndsWith("b") || one.Item1.StartsWith('c') || one.Item1.Contains("d"));
+
+        Assert.Equal(2, compared.ToString().Split(", Ordinal)").Length - 1);
+        Assert.All([("abc", true), ("xb", false), ("cb", true), ("xdb", true), ("x", true)], text =>
+            Assert.Equal(text.Item2, compared.Compile()(Tuple.Create(text.Item1))));
+    }
+
     private static T Value<T>(Result<T> result) where T : class =>
         result.TryGetValue(out T? value) ? value : throw new InvalidOperationException(result.ToString());
 }

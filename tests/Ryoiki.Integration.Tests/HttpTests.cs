@@ -291,7 +291,7 @@ public sealed class HttpTests(Postgres postgres)
         FeatureEndpoints.AddServices(builder.Services);
         await using var app = builder.Build();
         FeatureEndpoints.Map<List<Sku>, int>(
-            app, "POST", "/skus", "test", "Skus",
+            app, "POST", "/skus", "test", "Skus", isPublic: false,
             (RequestReader reader, out List<Sku> skus) =>
             {
                 skus = reader.Required<List<Sku>>("skus", WireReaders.Json<List<Sku>>);

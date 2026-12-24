@@ -12,6 +12,24 @@ public enum Access
 [Value<double>]
 public sealed partial record Ratio;
 
+[Value<decimal>(Min = -1e300, Max = 0.1)]
+public sealed partial record Rate;
+
+[Value<long>(Max = 9007199254740992)]
+public sealed partial record Exact;
+
+[Value<float>(Min = 0.1, Max = 0.7)]
+public sealed partial record Share;
+
+[Value<double>(Min = double.NegativeInfinity, Max = 0.1)]
+public sealed partial record Little;
+
+[Feature(Verb.Get, "/members"), Require<SignedIn>]
+public static partial class Members
+{
+    static string Handle() => "members";
+}
+
 /// <summary>Has a property that is not a parameter, so the serializer reads it as a whole.</summary>
 public sealed record Extra(string First)
 {
@@ -25,7 +43,7 @@ public static partial class Readings
     public sealed record Query(
         decimal? Price, double? Number, Ratio? Ratio, int? Count, DateTimeOffset? At, DateOnly? Day, TimeOnly? Time, TimeSpan? Wait,
         Mood? Mood, Access? Access, Moment? Moment, List<double?>? Numbers, Dictionary<DateTimeOffset, float>? Series,
-        Dictionary<Mood, int>? Moods, Extra? Extra);
+        Dictionary<Mood, int>? Moods, Extra? Extra, Exact? Exact);
 
     static string Handle(Query query) => FormattableString.Invariant(
         $"{query.Price}{query.Number}{query.Ratio}{query.Count}{query.At:O}{query.Day:O}{query.Time:O}{query.Wait:c}{query.Mood}{query.Access}{query.Moment}{query.Numbers?.Count}{query.Series?.Count}{query.Moods?.Count}{query.Extra}");

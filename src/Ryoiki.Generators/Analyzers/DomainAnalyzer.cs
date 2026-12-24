@@ -104,6 +104,11 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
             return "has lengths that no text can satisfy";
         }
 
+        if (double.IsNaN(Named("Min", 0d)) || double.IsNaN(Named("Max", 0d)))
+        {
+            return "has a bound that is not a number";
+        }
+
         if (Named("Min", double.NegativeInfinity) > Named("Max", double.PositiveInfinity))
         {
             return "has a Min above its Max";

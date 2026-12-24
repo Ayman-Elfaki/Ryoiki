@@ -135,6 +135,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 model.Outcome == Outcome.Decision && respond is not null,
                 validate is not null,
                 (_message?.IsPublic() ?? true) && (response?.IsPublic() ?? true) && type.IsPublic(),
+                type.Has("PublicAttribute"),
                 policies.ToEquatable(),
                 behaviors.ToEquatable(),
                 wire.ToEquatable()),

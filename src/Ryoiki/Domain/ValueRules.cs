@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace Ryoiki;
@@ -41,8 +42,22 @@ public static class ValueRules
     }
 
     public static string? Number(double value, double min, double max) =>
-        !double.IsFinite(value) ? "Must be a finite number."
-        : value < min ? $"Must be at least {min}."
-        : value > max ? $"Must be at most {max}."
-        : null;
+        !double.IsFinite(value) ? NotFinite : value < min ? AtLeast(min) : value > max ? AtMost(max) : null;
+
+    /// <summary>A bound such as 0.1 is another number as a double, so a float is compared with the float that is meant.</summary>
+    public static string? Number(float value, float min, float max) =>
+        !float.IsFinite(value) ? NotFinite : value < min ? AtLeast(min) : value > max ? AtMost(max) : null;
+
+    /// <summary>For decimals and whole numbers, which a double cannot tell apart once they have more than 15 digits.</summary>
+    /// <param name="min">Null if there is none.</param>
+    /// <param name="max">Null if there is none.</param>
+    public static string? Number(decimal value, decimal? min, decimal? max) =>
+        value < min ? AtLeast(min) : value > max ? AtMost(max) : null;
+
+    private const string NotFinite = "Must be a finite number.";
+
+    /// <summary>Written the same on every server, like the numbers that it is about.</summary>
+    private static string AtLeast(IFormattable? min) => $"Must be at least {min?.ToString(null, CultureInfo.InvariantCulture)}.";
+
+    private static string AtMost(IFormattable? max) => $"Must be at most {max?.ToString(null, CultureInfo.InvariantCulture)}.";
 }

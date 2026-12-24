@@ -33,12 +33,27 @@ internal static class DomainParser
             minLength,
             attribute.Named<int>("MaxLength"),
             attribute.Named<string>("Pattern"),
-            Bound("Min", "double.NegativeInfinity"),
-            Bound("Max", "double.PositiveInfinity"));
+            Bound("Min", double.NegativeInfinity),
+            Bound("Max", double.PositiveInfinity));
 
-        string Bound(string name, string fallback) => attribute.NamedArguments.Any(argument => argument.Key == name)
-            ? attribute.Named<double>(name).ToString("R", CultureInfo.InvariantCulture) + "d"
-            : fallback;
+        string Bound(string name, double fallback)
+        {
+            var bound = attribute.NamedArguments.Any(argument => argument.Key == name) ? attribute.Named<double>(name) : fallback;
+            var text = bound.ToString("R", CultureInfo.InvariantCulture);
+            if (primitive.SpecialType is not (SpecialType.System_Double or SpecialType.System_Single))
+            {
+                // A cast would round it to 15 digits. One that no decimal can reach is as good as none.
+                return decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var exact)
+                    ? exact.ToString(CultureInfo.InvariantCulture) + "m"
+                    : "null";
+            }
+
+            var literal = double.IsNegativeInfinity(bound) ? "double.NegativeInfinity"
+                : double.IsPositiveInfinity(bound) ? "double.PositiveInfinity"
+                : double.IsNaN(bound) ? "double.NaN"
+                : text + "d";
+            return primitive.SpecialType == SpecialType.System_Single ? $"(float){literal}" : literal;
+        }
     }
 
     public static EventModel? Event(INamedTypeSymbol type, AttributeData attribute) =>
