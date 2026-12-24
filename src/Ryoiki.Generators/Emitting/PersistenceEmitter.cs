@@ -52,7 +52,7 @@ internal static class PersistenceEmitter
         }
 
         code.Line($"/// <summary>How a <see cref=\"{model.Type.FullName}\"/> is stored. Read it in queries; only generated code writes it.</summary>");
-        using (code.Block($"internal sealed class {name}Row : {Ef}.{(model.IsWorkflow ? "IWorkflowRow" : "IAggregateRow")}"))
+        using (code.Block($"internal sealed class {name}Row : {Ef}.{(model.IsWorkflow ? "IWorkflowRow" : model.IsStamped ? "IStampedRow" : "IAggregateRow")}"))
         {
             code.Line($"public {model.IdType} Id {{ get; set; }}").Line();
             code.Line("public string State { get; set; } = \"\";").Line();
@@ -60,6 +60,12 @@ internal static class PersistenceEmitter
             if (model.IsWorkflow)
             {
                 code.Line().Line("public long StateVersion { get; set; }");
+            }
+
+            if (model.IsStamped)
+            {
+                code.Line().Line("public global::System.DateTimeOffset CreatedAt { get; set; }");
+                code.Line().Line("public global::System.DateTimeOffset UpdatedAt { get; set; }");
             }
 
             Properties(code, name, columns);

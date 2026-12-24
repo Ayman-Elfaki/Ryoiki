@@ -44,7 +44,14 @@ public sealed class EntityAttribute : Attribute;
 /// and deriving from it. Static methods returning <see cref="Decision{T}"/> are factories, instance ones are transitions.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class)]
-public sealed class AggregateAttribute : Attribute;
+public sealed class AggregateAttribute : Attribute
+{
+    /// <summary>
+    /// Whether its row says when it was created and last changed, as <c>CreatedAt</c> and <c>UpdatedAt</c>. Queries can use them.
+    /// Decisions do not see them: a time that a rule depends on belongs in the state.
+    /// </summary>
+    public bool Stamped { get; set; }
+}
 
 /// <summary>A long-running, event-driven process: an aggregate whose transitions are triggered by <see cref="OnAttribute"/>.</summary>
 [AttributeUsage(AttributeTargets.Class)]

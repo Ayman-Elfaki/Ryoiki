@@ -38,7 +38,7 @@ public enum Grade
 public sealed record Maker(WareName Name);
 
 /// <summary>Only an offered one has a price, so that column can be null.</summary>
-[Aggregate]
+[Aggregate(Stamped = true)]
 public closed partial record Ware(WareId Id)
 {
     /// <summary>The name is also that of its maker.</summary>

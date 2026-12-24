@@ -33,7 +33,7 @@ public static partial class BrowseProducts
     public sealed partial record Query(IReadOnlyList<Category>? Category, Money? MaxPrice, bool? HideLow, string? Search, Cursor? Cursor, int Size = 20);
 
     public sealed record Item(
-        ProductId Id, Sku Sku, ProductName Name, Category Category, Money Price, int Stock, bool IsLow, long Version);
+        ProductId Id, Sku Sku, ProductName Name, Category Category, Money Price, int Stock, bool IsLow, long Version, DateTimeOffset ChangedAt);
 
     [EndpointSummary("Products on sale")]
     static Task<Result<Page<Item>>> Handle(
@@ -71,7 +71,7 @@ public static partial class BrowseProducts
         return products.OrderBy(row => row.Position).ThenBy(row => row.Sku).ToPage(
             query.Cursor,
             query.Size,
-            row => new Item(row.Id, row.Sku, row.Name, row.Category!.Value, row.Price!, row.Stock ?? 0, (row.Stock ?? 0) < low.Below, row.Version),
+            row => new Item(row.Id, row.Sku, row.Name, row.Category!.Value, row.Price!, row.Stock ?? 0, (row.Stock ?? 0) < low.Below, row.Version, row.UpdatedAt),
             withTotal: true,
             cancellationToken: cancellationToken);
     }

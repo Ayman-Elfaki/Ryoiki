@@ -243,10 +243,12 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>What the rows of an aggregate and of an entity have besides their <c>Id</c>.</summary>
-    private static readonly string[] StateColumns = ["State", "Version", "StateVersion"], EntityColumns = ["ParentId", "Position"];
+    private static readonly string[] StateColumns = ["State", "Version", "StateVersion"], EntityColumns = ["ParentId", "Position"],
+        StampedColumns = [.. StateColumns, "CreatedAt", "UpdatedAt"];
 
     private static void Storage(SymbolAnalysisContext context, INamedTypeSymbol aggregate, List<INamedTypeSymbol> states)
     {
+        var reserved = DomainParser.IsStamped(aggregate) ? StampedColumns : StateColumns;
         var columns = new Dictionary<string, PropertyModel>();
         var names = new Dictionary<string, string>();
         foreach (var parameter in states.SelectMany(state => state.PrimaryParameters()).Where(parameter => parameter.Name != "Id"))
@@ -264,11 +266,11 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
 
             if (!property.IsCollection)
             {
-                Column(context, parameter, names, StateColumns);
+                Column(context, parameter, names, reserved);
             }
 
             columns[property.Name] = property;
-            Stored(context, parameter, StateColumns, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+            Stored(context, parameter, reserved, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
         }
     }
 
@@ -277,7 +279,7 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
         var (type, _) = parameter.Type.Unwrap();
         if (reserved.Contains(parameter.Name))
         {
-            Report(context, Rules.Storage, parameter, $"{parameter.ContainingType.Name}.{parameter.Name} collides with a column every row has. Choose another name");
+            Report(context, Rules.Storage, parameter, $"{parameter.ContainingType.Name}.{parameter.Name} collides with a column that the row has anyway. Choose another name");
         }
         else if (parameter.Name.IsKeyword())
         {

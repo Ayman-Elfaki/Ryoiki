@@ -80,6 +80,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 - An aggregate can be deleted: `this.AsRemoved()` makes a `Decision<Removed<T>>`.
 - `decisions.AllOrNothing()` saves any number of decisions in one commit. A plain list still commits them one by one.
 - A specification can use `Contains` on a collection of values, for example to load by a list of IDs.
+- `[Aggregate(Stamped = true)]` keeps when a row was created and last changed.
 - `ToPage` reads a sorted query page by page, with a `Cursor` to the next and the previous one.
 - IDs can be compared with `<`, `>`, `<=` and `>=`, also in SQL. One made in a later millisecond is greater.
 - Queries and specifications can use the `Value` of a value object or ID, to search text or to sum amounts in SQL.

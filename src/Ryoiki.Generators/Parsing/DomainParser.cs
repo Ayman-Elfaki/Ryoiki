@@ -71,6 +71,8 @@ internal static class DomainParser
             ? state
             : null;
 
+    public static bool IsStamped(INamedTypeSymbol aggregate) => aggregate.Attribute("AggregateAttribute")?.Named<bool>("Stamped") == true;
+
     public static AggregateModel? Aggregate(INamedTypeSymbol type)
     {
         if (type.IdType() is not { } id)
@@ -88,6 +90,7 @@ internal static class DomainParser
                 state.Name, state.FullName(), state.PrimaryParameters().Select(parameter => Property(parameter)).ToEquatable(),
                 lifecycle?.ReachableFrom(state).Select(later => later.Name).OrderBy(name => name, StringComparer.Ordinal).ToEquatable() ?? default)).ToEquatable(),
             isWorkflow,
+            IsStamped(type),
             (isWorkflow ? WorkflowParser.Handlers(type, id, null) : []).ToEquatable());
     }
 

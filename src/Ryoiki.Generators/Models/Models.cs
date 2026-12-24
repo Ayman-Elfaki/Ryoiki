@@ -60,7 +60,7 @@ internal sealed record WorkflowHandler(
     string Method, string? State, string? StateType, string? Event, string EventName, int EventVersion, string? Key, long AfterTicks);
 
 internal sealed record AggregateModel(
-    TypeDeclaration Type, string IdType, EquatableArray<StateModel> States, bool IsWorkflow,
+    TypeDeclaration Type, string IdType, EquatableArray<StateModel> States, bool IsWorkflow, bool IsStamped,
     EquatableArray<WorkflowHandler> Handlers);
 
 internal enum ArgumentKind

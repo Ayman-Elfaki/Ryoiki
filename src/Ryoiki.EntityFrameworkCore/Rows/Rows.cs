@@ -15,6 +15,15 @@ public interface IAggregateRow : IRow
     long Version { get; set; }
 }
 
+/// <summary>The root row of an aggregate that is <see cref="AggregateAttribute.Stamped"/>.</summary>
+public interface IStampedRow : IAggregateRow
+{
+    DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>When it was last saved, also if only a child changed.</summary>
+    DateTimeOffset UpdatedAt { get; set; }
+}
+
 /// <summary>The root row of a workflow.</summary>
 public interface IWorkflowRow : IAggregateRow
 {
