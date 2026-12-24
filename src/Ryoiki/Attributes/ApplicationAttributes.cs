@@ -102,6 +102,12 @@ public sealed class OnAttribute : Attribute
     /// <summary>In a workflow state: run this long after entering the state, such as "00:30:00", or "3.00:00:00" for three days.</summary>
     public string? After { get; set; }
 
+    /// <summary>
+    /// In a workflow state: run this method at the time that a <see cref="DateTimeOffset"/> property of the state says. Null means
+    /// never. When a decision changes the time, only the new one counts.
+    /// </summary>
+    public string? At { get; set; }
+
     /// <summary>In a workflow: the event property that identifies the instance, when more than one could.</summary>
     public string? Key { get; set; }
 }

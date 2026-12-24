@@ -181,7 +181,7 @@ internal static class ModuleEmitter
                 $"{runtime}.{HandlerEmitter.EventMethod(workflow, group.Key.Event)}");
         }
 
-        foreach (var handler in workflow.Handlers.Where(handler => handler.AfterTicks > 0))
+        foreach (var handler in workflow.Handlers.Where(handler => handler.IsTimeout))
         {
             Job(code, module, PersistenceEmitter.TimeoutJob(workflow, handler), null, 0, $"{runtime}.{HandlerEmitter.TimeoutMethod(handler)}");
         }

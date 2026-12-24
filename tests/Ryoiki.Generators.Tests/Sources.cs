@@ -131,13 +131,14 @@ internal static class Sources
 
             public sealed partial record Waiting(CartId Id) : Shipping(Id)
             {
-                [On] public Decision<Packed> Pack(PackedUp packed) => new Packed(Id);
+                [On] public Decision<Packed> Pack(PackedUp packed) => new Packed(Id, null);
                 [On] public Decision<Over> Arrive(Shipped shipped) => new Over(Id);
                 [On(After = "1.00:00:00")] public Decision<Over> GiveUp() => new Over(Id);
             }
 
-            public sealed partial record Packed(CartId Id) : Shipping(Id)
+            public sealed partial record Packed(CartId Id, DateTimeOffset? Until) : Shipping(Id)
             {
+                [On(At = nameof(Until))] public Decision<Over> Lose() => new Over(Id);
                 [On] public Decision<Over> Sign(Signed signed) => new Over(Id);
             }
 

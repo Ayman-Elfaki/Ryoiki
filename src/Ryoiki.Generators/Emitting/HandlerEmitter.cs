@@ -187,13 +187,14 @@ internal static class HandlerEmitter
                 }
             }
 
-            foreach (var handler in model.Handlers.Where(handler => handler.AfterTicks > 0))
+            foreach (var handler in model.Handlers.Where(handler => handler.IsTimeout))
             {
                 Separate();
                 using (code.Block($"internal static async {TaskOf}<{Delivery}> {TimeoutMethod(handler)}(global::System.IServiceProvider services, string? args, {Token})"))
                 {
                     code.Line("var timeout = global::System.Text.Json.JsonSerializer.Deserialize<global::Ryoiki.TimeoutArgs>(args ?? \"null\", global::Ryoiki.StoredJson.Options)!;");
-                    code.Line($"var delivery = await global::Ryoiki.WorkflowRuntime.Expire<{workflow}, {id}, {handler.StateType}>({store}, timeout, static state => state.{handler.Method.Escaped()}().As<{workflow}>(), cancellationToken);");
+                    var deadline = handler.At is null ? "null" : $"static state => state.{handler.At.Escaped()}";
+                    code.Line($"var delivery = await global::Ryoiki.WorkflowRuntime.Expire<{workflow}, {id}, {handler.StateType}>({store}, timeout, {deadline}, static state => state.{handler.Method.Escaped()}().As<{workflow}>(), cancellationToken);");
                     code.Line($"return delivery is {Delivery}.Done ? {Delivery}.From(await {UnitOfWork(module)}.Commit(cancellationToken)) : delivery;");
                 }
             }

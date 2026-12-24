@@ -88,17 +88,19 @@ public static partial class ScheduleReceiptV1
         SendReceipt.Enqueue(jobs, new SendReceipt.Args(placed.OrderId, placed.Customer), clock.GetUtcNow());
 }
 
-/// <summary>Waits for the payment of a placed order, and gives up after three days.</summary>
+/// <summary>Waits for the payment of a placed order, sends a reminder after two days, and gives up after three.</summary>
 [Workflow]
 public closed partial record Fulfilment(OrderId Id)
 {
     [On]
-    public static Decision<AwaitingPayment> Begin(OrderPlaced placed) => new AwaitingPayment(placed.OrderId, placed.Total);
+    public static Decision<AwaitingPayment> Begin(OrderPlaced placed) => Await(placed.OrderId, placed.Total, placed.At);
 
     [On]
-    public static Decision<AwaitingPayment> BeginV1(OrderPlacedV1 placed) => new AwaitingPayment(placed.OrderId, placed.Total);
+    public static Decision<AwaitingPayment> BeginV1(OrderPlacedV1 placed) => Await(placed.OrderId, placed.Total, placed.At);
 
-    public sealed partial record AwaitingPayment(OrderId Id, Money Due) : Fulfilment(Id)
+    private static AwaitingPayment Await(OrderId id, Money due, DateTimeOffset placedAt) => new(id, due, placedAt.AddDays(2));
+
+    public sealed partial record AwaitingPayment(OrderId Id, Money Due, DateTimeOffset? RemindAt) : Fulfilment(Id)
     {
         [On]
         public Decision<Completed> Pay(PaymentReceived payment) => payment.Amount >= Due
@@ -108,6 +110,10 @@ public closed partial record Fulfilment(OrderId Id)
         /// <summary>The event names two orders, so <c>Key</c> says which of them this workflow is about.</summary>
         [On(Key = nameof(OrderReplaced.OrderId))]
         public Decision<Superseded> Replace(OrderReplaced replaced) => new Superseded(Id, replaced.By);
+
+        /// <summary>Stays in the same state, so the three days go on.</summary>
+        [On(At = nameof(RemindAt))]
+        public Decision<AwaitingPayment> Remind() => (this with { RemindAt = null }).Raise(new PaymentDueSoon(Id));
 
         [On(After = "3.00:00:00")]
         public Decision<Abandoned> GiveUp() => new Abandoned(Id).Raise(new PaymentOverdue(Id));
@@ -129,6 +135,13 @@ public closed partial record Fulfilment(OrderId Id)
     public sealed partial record RefundDue(OrderId Id, Money Paid) : Fulfilment(Id);
 
     public sealed partial record Abandoned(OrderId Id) : Fulfilment(Id);
+}
+
+[On]
+public static partial class SendReminder
+{
+    static void Handle(PaymentDueSoon due, ILoggerFactory loggers) =>
+        loggers.CreateLogger("Shop.Receipts").LogInformation("Reminder for {Order} sent.", due.OrderId);
 }
 
 /// <summary>A workflow only changes itself, so it says what happened and this handler cancels the order.</summary>

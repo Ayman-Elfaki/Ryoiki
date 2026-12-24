@@ -190,6 +190,7 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
     {
         var now = clock.GetUtcNow();
         var previous = row.State;
+        var deadlines = row is IWorkflowRow && row.Version > 0 ? Deadlines(TMapper.ToDomain(row)) : [];
         TMapper.Apply(row, decision.State, db.Children);
         if (row is IStampedRow stamped)
         {
@@ -200,18 +201,29 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
 
         row.Version++;
 
-        if (row is IWorkflowRow workflow && row.State != previous)
+        if (row is IWorkflowRow workflow)
         {
-            workflow.StateVersion = row.Version;
-            foreach (var timeout in TMapper.Timeouts(row.State))
+            var isEntered = row.State != previous;
+            workflow.StateVersion = isEntered ? row.Version : workflow.StateVersion;
+            foreach (var timeout in TMapper.Timeouts(decision.State).Where(timeout => isEntered && timeout.After is not null))
             {
-                db.Schedule(timeout.Job, new TimeoutArgs(decision.State.Id.Value, row.Version), now + timeout.After, now);
+                db.Schedule(timeout.Job, new TimeoutArgs(decision.State.Id.Value, workflow.StateVersion), now + timeout.After!.Value, now);
+            }
+
+            // The job of a deadline that has moved stays in the queue and finds out for itself.
+            foreach (var (job, at) in Deadlines(decision.State).Where(deadline => isEntered || !deadlines.Contains(deadline)))
+            {
+                db.Schedule(job, new TimeoutArgs(decision.State.Id.Value, workflow.StateVersion, at), at, now);
             }
         }
 
         Publish(decision.Events, now);
         return decision.State;
     }
+
+    private static List<(string Job, DateTimeOffset At)> Deadlines(TAggregate workflow) =>
+        [.. TMapper.Timeouts(workflow).Where(timeout => timeout.At is not null)
+            .Select(timeout => (timeout.Job, WorkflowRuntime.InMicroseconds(timeout.At!.Value)))];
 
     private void Publish(IReadOnlyList<IEvent> events, DateTimeOffset now)
     {

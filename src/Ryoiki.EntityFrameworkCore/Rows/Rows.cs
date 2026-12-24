@@ -61,11 +61,13 @@ public interface IRowMapper<TAggregate, TId, TRow>
     {
     }
 
-    static virtual IReadOnlyList<StateTimeout> Timeouts(string state) => [];
+    static virtual IReadOnlyList<StateTimeout> Timeouts(TAggregate aggregate) => [];
 }
 
-/// <summary>A job to schedule when a workflow enters a state.</summary>
-public sealed record StateTimeout(string Job, TimeSpan After);
+/// <summary>A job to schedule for a state of a workflow.</summary>
+/// <param name="After">How long after entering the state, or null if the state has a deadline of its own.</param>
+/// <param name="At">That deadline, or null if there is none at the moment.</param>
+public sealed record StateTimeout(string Job, TimeSpan? After, DateTimeOffset? At = null);
 
 /// <summary>Support for generated mappers.</summary>
 [EditorBrowsable(EditorBrowsableState.Never)]

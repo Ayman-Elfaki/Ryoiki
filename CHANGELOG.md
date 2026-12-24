@@ -69,7 +69,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 - A 409 from `[Load]` no longer names the state of the aggregate. The log does.
 - A `[Load]` parameter that may be null, such as `[Load] Order.Draft? order`, is null if there is none. It used to answer 404 all the same.
 - `IAggregateStore` has new methods `Save`, `Guard`, `IsAt` and `Remove`, `IModulePump` a new method `GetStatus`, and `ICurrentUser` a new method
-  `Claims`. Own implementations need them.
+  `Claims`. Own implementations need them. `IRowMapper.Timeouts` takes the state instead of its name.
 - Attributes of ASP.NET Core on a feature, its `Handle` method or its module, such as `[Authorize]`, `[EnableRateLimiting]` or
   `[RequestSizeLimit]`, take effect. They compiled and did nothing. `[Public]` next to `[Authorize]` is an error (RYK012).
 
@@ -80,6 +80,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 - An aggregate can be deleted: `this.AsRemoved()` makes a `Decision<Removed<T>>`.
 - `decisions.AllOrNothing()` saves any number of decisions in one commit. A plain list still commits them one by one.
 - A specification can use `Contains` on a collection of values, for example to load by a list of IDs.
+- `[On(At = nameof(ExpiresAt))]` runs a method of a workflow's state at a time that the state itself holds, and that decisions can move.
 - `[Job("...", Queue = "...")]` runs a job beside the others, and `ConfigureWorkers(workers => workers.Queue(...))` says how many at once.
 - `[Aggregate(Stamped = true)]` keeps when a row was created and last changed.
 - `ToPage` reads a sorted query page by page, with a `Cursor` to the next and the previous one.

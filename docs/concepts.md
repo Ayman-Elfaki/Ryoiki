@@ -439,6 +439,14 @@ A workflow is an aggregate whose transitions are triggered by `[On]`:
   `Key` if there are several.
 - `[On(After = "3.00:00:00")]` runs that long after entering the state, unless it has moved on by then. It runs once: a decision
   that returns the same state again does not start the time anew. Use another state for that.
+- `[On(At = nameof(ExpiresAt))]` runs at the time that a `DateTimeOffset` property of the state holds, which may also be computed
+  from others. Null means that there is no deadline. A decision that changes the time moves the deadline, also within the same
+  state, so a method that returns its state with a later time runs again then. If the time has already passed, the method runs at
+  once. Two things to know:
+  - A method that stays in its state should clear or move the time. If it leaves it as it is, it may run twice, for example after
+    a deadline was moved away and back.
+  - A computed time is not queued again when a release changes how it is computed, so what already waits would never run. Make the
+    time a parameter of the state if the rule may change.
 
 An event that arrives too early is retried: the workflow does not exist yet, or only a later state handles it. One that neither
 the current state nor any later one handles is kept as dead.
