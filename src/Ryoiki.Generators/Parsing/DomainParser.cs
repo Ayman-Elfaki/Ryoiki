@@ -42,7 +42,7 @@ internal static class DomainParser
             var text = bound.ToString("R", CultureInfo.InvariantCulture);
             if (primitive.SpecialType is not (SpecialType.System_Double or SpecialType.System_Single))
             {
-                // A cast would round it to 15 digits. One that no decimal can reach is as good as none.
+                // A cast would round it to 15 digits. One beyond what a decimal can hold limits nothing: the analyzer refuses the other direction.
                 return decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var exact)
                     ? exact.ToString(CultureInfo.InvariantCulture) + "m"
                     : "null";

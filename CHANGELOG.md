@@ -63,7 +63,8 @@ Nothing has been published yet. Until 1.0, any version may break.
   - a response that may be null (RYK010);
   - a property of a routed message that JSON cannot create, such as a closed record (RYK010). It was a 500;
   - two columns of the same name, such as `UserID` and `UserId`, and properties named like a keyword (RYK008);
-  - generic and private features, handlers, jobs, aggregates, policies and services, and an abstract `[Service]` (RYK010).
+  - generic and private features, handlers, jobs, aggregates, policies and services, and an abstract `[Service]` (RYK010);
+  - a behavior whose constraints the feature does not meet (RYK010), and a bound that no number of the type can meet (RYK013).
 - Text with a null character is refused, because PostgreSQL cannot store it.
 - A 409 from `[Load]` no longer names the state of the aggregate. The log does.
 - `IAggregateStore` has new methods `Save` and `Guard`, and `IModulePump` a new method `GetStatus`. Own implementations need them.
