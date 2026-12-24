@@ -119,6 +119,22 @@ internal static class Sources
                     is { } found ? found : new Error.NotFound("cart");
         }
 
+        [RetryOnConflict(2), Idempotent(KeepFor = "12:00:00"), ValidateOnly]
+        [Feature(Verb.Put, "/carts/{id}/item"), Require<MayRefill>] public static partial class RefillCart
+        {
+            public sealed partial record Command(CartId Id, Name Name, Amount Amount, [IfMatch] long? Version);
+            static IEnumerable<Violation> Validate(Command command, IClockFace clock) => [];
+            public sealed record Response(CartId Id, [ETag] int Items);
+            static Decision<Cart.Open> Handle(Command command, [Load(Version = nameof(Command.Version))] Cart.Open cart) =>
+                cart.Add(Item.Create(command.Name, command.Amount));
+            static Response Respond(Cart.Open cart) => new(cart.Id, cart.Items.Count);
+        }
+
+        public sealed class MayRefill : IPolicy<RefillCart.Command, Cart.Open>
+        {
+            public ValueTask<bool> Allows(ICurrentUser user, RefillCart.Command message, Cart.Open cart, CancellationToken token) => new(true);
+        }
+
         public interface IClockFace;
         [Service] internal sealed class ClockFace : IClockFace;
 

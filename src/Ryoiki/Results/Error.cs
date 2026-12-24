@@ -15,7 +15,11 @@ public closed record Error(string Code, string Message)
     public sealed record NotFound(string What) : Error("not_found", $"No matching {What} was found.");
 
     /// <param name="Code">Says which conflict it is, for clients that treat one of them differently.</param>
-    public sealed record Conflict(string Reason, string Code = "conflict") : Error(Code, Reason);
+    public sealed record Conflict(string Reason, string Code = "conflict") : Error(Code, Reason)
+    {
+        /// <summary>The code if a header of the request, such as <c>If-Match</c>, asked for another version. An endpoint answers 412.</summary>
+        public const string PreconditionFailed = "precondition_failed";
+    }
 
     public sealed record Forbidden() : Error("forbidden", "You are not allowed to do this.");
 

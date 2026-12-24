@@ -1,10 +1,12 @@
 using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Primitives;
+using Microsoft.Net.Http.Headers;
 
 namespace Ryoiki.AspNetCore;
 
@@ -74,15 +76,24 @@ public delegate bool WireReader<T>(WireNode node, [MaybeNullWhen(false)] out T v
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class RequestReader
 {
+    internal const string CheckName = "validateOnly";
+    internal const string KeyHeader = "Idempotency-Key";
+
     private readonly string _prefix;
     private readonly JsonElement? _json;
     private readonly RouteValueDictionaryView? _route;
     private readonly IQueryCollection? _query;
     private readonly List<Violation> _violations;
 
+    /// <summary>Null for an object inside of the body.</summary>
+    private readonly HttpRequest? _request;
+
+    /// <summary>What was read from elsewhere than the URL and the body.</summary>
+    private readonly SortedDictionary<string, string> _headers = new(StringComparer.OrdinalIgnoreCase);
+
     internal RequestReader(
-        string prefix, JsonElement? json, RouteValueDictionaryView? route, IQueryCollection? query, List<Violation> violations) =>
-        (_prefix, _json, _route, _query, _violations) = (prefix, json, route, query, violations);
+        string prefix, JsonElement? json, RouteValueDictionaryView? route, IQueryCollection? query, List<Violation> violations, HttpRequest? request = null) =>
+        (_prefix, _json, _route, _query, _violations, _request) = (prefix, json, route, query, violations, request);
 
     public bool IsValid => _violations.Count == 0;
 
@@ -109,7 +120,49 @@ public sealed class RequestReader
             }
         }
 
-        return new RequestReader("", json, new RouteValueDictionaryView(http.Request.RouteValues), http.Request.Query, violations);
+        return new RequestReader("", json, new RouteValueDictionaryView(http.Request.RouteValues), http.Request.Query, violations, http.Request);
+    }
+
+    /// <summary>Whether the request only asks what would become of it. One that asks in a way that is not understood must not run.</summary>
+    internal bool IsCheck()
+    {
+        var asked = _query?[CheckName] ?? default;
+        return asked.Count > 0 && ((asked is [{ } text] && bool.TryParse(text, out var isCheck))
+            ? isCheck
+            : new WireNode(CheckName, null, asked, _violations).Fail("Must be true or false."));
+    }
+
+    /// <summary>Null if there is none, which is an error.</summary>
+    internal string? IdempotencyKey()
+    {
+        var sent = _request!.Headers[KeyHeader];
+        if (sent is [{ Length: > 0 } key] && !string.IsNullOrWhiteSpace(key))
+        {
+            return key;
+        }
+
+        new WireNode(KeyHeader, null, sent, _violations).Fail(sent.Count > 1 ? "Is given more than once." : "Is required. Choose one for each request, and send the same one if you repeat it.");
+        return null;
+    }
+
+    /// <summary>The same for the same request. Called after everything has been read.</summary>
+    internal string Fingerprint() => Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new object?[]
+    {
+        _request!.Path.Value, _request.QueryString.Value, _json?.GetRawText(), _headers,
+    })));
+
+    /// <summary>The version in the <c>If-Match</c> header.</summary>
+    /// <param name="allowsAny">Whether the message can also say that any version will do.</param>
+    public long? IfMatch(bool isRequired, bool allowsAny)
+    {
+        var node = new WireNode(HeaderNames.IfMatch, null, _request?.Headers.IfMatch ?? default, _violations);
+        _headers[node.Path] = node.Text.ToString();
+        if (isRequired && node.IsMissing)
+        {
+            node.Fail("Is required. Send the ETag of what you have seen.");
+        }
+
+        return EntityTags.Read(_request, allowsAny, node.Fail);
     }
 
     /// <summary>Whether the request says anything about it, even if that is null. Otherwise its default counts.</summary>

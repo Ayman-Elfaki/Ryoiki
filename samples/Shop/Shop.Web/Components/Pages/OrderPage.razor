@@ -111,6 +111,7 @@ else
 <Behind>
     <Part Name="[Require<OwnsOrder>]" File="Shop.Orders/Features/Orders.cs">A policy that looks at the loaded order. It is asked about every order a feature loads.</Part>
     <Part Name="(Decision, Decision)" File="Shop.Orders/Features/Orders.cs">Merging and changing decide about two orders. Both are saved in one commit, or neither.</Part>
+    <Part Name="[Idempotent]" File="Shop.Billing/Billing.cs">Every payment has a key. If its answer gets lost, press the button again: it is received once.</Part>
     <Part Name="[On]" File="Shop.Orders/Background.cs">The payment is an event of the billing module. The workflow finds itself by the order's ID.</Part>
     <Part Name="[Workflow(History = true, KeepEnded = …)]" File="Shop.Orders/Background.cs">Every step is saved with its cause. A month after its end the workflow is deleted with them. A paid one stays, because it may still have to refund.</Part>
     <Part Name="[On(After = …)]" File="Shop.Orders/Background.cs">Without a payment the workflow gives up after three days. Move the clock in Operations to see it.</Part>
@@ -121,6 +122,7 @@ else
     private IReadOnlyList<PaymentItem> _payments = [];
     private IReadOnlyList<OrderItem> _drafts = [];
     private decimal _amount;
+    private ((Guid Order, decimal Amount) What, string Key)? _payment;
     private string? _other;
 
     [Parameter]
@@ -164,7 +166,18 @@ else
 
     private Task Remove(Sku sku) => Do(() => Shop.Delete($"/orders/{Id}/lines/{sku.Value}"), $"{sku.Value} removed.");
 
-    private Task Pay() => Do(() => Shop.Post("/payments", new { Order = Id, Amount = _amount }), "Payment sent.");
+    private async Task Pay()
+    {
+        // After a lost answer the button can be pressed again: the same payment has the same key, and is received once.
+        var payment = (Id, _amount);
+        var key = _payment is { } last && last.What == payment ? last.Key : $"{Guid.NewGuid()}";
+        _payment = (payment, key);
+        var reply = await Do(() => Shop.Post("/payments", new { Order = Id, Amount = _amount }, key: key), "Payment sent.");
+        if (reply.Ok)
+        {
+            _payment = null;
+        }
+    }
 
     private Task Merge() => Do(() => Shop.Post($"/orders/{Id}/merge", new { From = _other }), "Drafts merged.");
 

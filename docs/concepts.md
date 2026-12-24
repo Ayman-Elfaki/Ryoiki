@@ -273,7 +273,7 @@ does (RYK010), because the inner one would commit in the middle of the outer one
 | `Validation` | 400 |
 | `Forbidden` | 403 |
 | `NotFound` | 404 |
-| `Conflict` | 409 |
+| `Conflict` | 409, or 412 if [`If-Match`](#etags) asked for another version |
 | `DomainError` | 422 |
 | `Unexpected` | 500, with details only in the log |
 
@@ -295,6 +295,60 @@ purpose: skipping it would hide it.
 Of several decisions about the same aggregate in one list only the first is saved. The others were made without knowing about
 it and would undo it, so they are skipped like a conflict. Jobs that such a handler queues belong to the handler, not to one
 of its decisions. They are saved after the whole list, whatever became of each decision.
+
+### Requests that come twice
+
+A client that gets no answer does not know whether its request was carried out. `[Idempotent]` lets it ask again:
+
+```csharp
+[Feature(Verb.Post, "/payments"), Require<SignedIn>, Idempotent]
+```
+
+It sends an `Idempotency-Key` header with a value of its own choice, such as a new GUID, and the same one when it repeats the request. The
+response is saved in the commit of the decision, and whoever repeats the request gets it again. `Handle` does not run then, but the policies
+about the user and the message are asked.
+
+- What fails does not use up the key, so the client can correct its request and keep it. A request without a key is a 400.
+- Another request with the same key is a 422. The URL, the body and `If-Match` tell whether it is another one.
+- A key belongs to one feature and one caller. That is why `[Public]` does not compile next to it. The caller is known by the name
+  identifier, `sub` or `client_id` claim, and one without any of them gets a 403.
+- If the same request comes twice at the same moment, `Handle` may run twice. Only one of them commits, and both get its answer. So what
+  `Handle` does outside the database can happen twice.
+- `Respond` runs before the commit here, because its response is saved with it. The response has to be something that JSON can read again.
+- Responses are kept in `work_keys` for a day. `[Idempotent(KeepFor = "7.00:00:00")]` changes that. They may hold personal data, so do not
+  keep them longer than you need. If a release changes the type of the response so that an old one cannot be read, a repeated request gets a
+  409 with the code `idempotency.response_lost`.
+- Code that calls the feature through its `Handler` sends no key, so nothing is looked up or saved.
+
+### ETags
+
+A client can say in headers what it has already seen. Mark the version in the response with `[ETag]`, and the one in the message with
+`[IfMatch]`:
+
+```csharp
+public sealed record Response(string Title, [ETag] long Version);
+
+public sealed record Command(TicketId Id, string Title, [IfMatch] long? Version);
+
+static Decision<Ticket.Open> Handle(Command command, [Load(Version = nameof(Command.Version))] Ticket.Open ticket) => …
+```
+
+- A `Get` feature sends `ETag: "5"`. If the client asks again with `If-None-Match: "5"`, it gets a 304 without a body. That saves traffic, not
+  the query. The property has to change whenever anything in the response does. The version of an aggregate does not, if the response also
+  shows something else.
+- `[IfMatch]` reads the version from `If-Match` instead of the body. If the aggregate has another one by now, the answer is a 412 and not
+  a 409. Everything else is as with any [version that a caller has seen](#the-version-that-a-caller-has-seen).
+- `If-Match: *` means any version. It is a 400 if the property is a `long`, or if the aggregate may be missing.
+- A weak tag (`W/"5"`) is never the same for `If-Match`. A proxy that compresses responses may make tags weak.
+- A decision does not know its new version yet, so a feature that writes cannot return it.
+- With `[RetryOnConflict]` the version is compared again. Without it, someone who is faster in the very moment of the commit causes a 409.
+
+### Only asking
+
+`[ValidateOnly]` lets a form ask whether a request would be accepted, with `?validateOnly=true`. The request is read, `Validate` and the
+policies run, and the aggregates are loaded, with their version. The answer is 204, or the error that the real request would get. What `Handle` and
+the constraints of the database would say is not known, and [behaviors](extending.md) do not run, so do not use them to keep someone out.
+From code call `Handler.Check(message)`.
 
 ## Consistency
 

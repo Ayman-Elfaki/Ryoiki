@@ -28,6 +28,7 @@ partial class ShopModule
         services.TryAddScoped<global::Shop.MayAbsorb>();
         services.TryAddScoped<global::Ryoiki.SignedIn>();
         services.TryAddScoped<global::Shop.MayClose>();
+        services.TryAddScoped<global::Shop.MayRefill>();
         services.AddScoped<global::Shop.AbsorbCart.Handler>();
         services.AddScoped<global::Shop.AddItem.Handler>();
         services.AddSingleton(new global::Ryoiki.EventSubscription("shop.closed", 1, "shop.Announce", static (provider, envelope, cancellationToken) => global::Shop.Announce.Deliver(provider, envelope, "shop.Announce", cancellationToken)) { EventType = typeof(global::Shop.Closed), Inbox = new global::Ryoiki.EntityFrameworkCore.ModuleInbox<global::Shop.ShopDb>(), OnError = [new(global::Ryoiki.Reaction.Pause, Exception: typeof(global::System.TimeoutException), Pause: global::System.TimeSpan.FromTicks(3000000000L)), new(global::Ryoiki.Reaction.Skip, Code: "face.odd")], GaveUp = global::Shop.Announce.OnGaveUp });
@@ -35,6 +36,7 @@ partial class ShopModule
         services.AddScoped<global::Shop.CloseCart.Handler>();
         services.AddScoped<global::Shop.GetCart.Handler>();
         services.AddSingleton(new global::Ryoiki.JobDefinition("shop", "nudge", null, null, global::Shop.Nudge.Run) { ArgsType = typeof(global::Shop.Nudge.Args), Key = static args => global::Ryoiki.JobKey.Of(((global::Shop.Nudge.Args)args).Cart), Unique = true, ExpiresAfter = global::System.TimeSpan.FromTicks(864000000000L) });
+        services.AddScoped<global::Shop.RefillCart.Handler>();
         services.AddScoped<global::Shop.StartCart.Handler>();
         services.AddSingleton(new global::Ryoiki.JobDefinition("shop", "tidy", null, null, global::Shop.Tidy.Run) { ArgsType = typeof(global::Shop.Tidy.Args), Key = static args => global::Ryoiki.JobKey.Of(((global::Shop.Tidy.Args)args).Cart), Timeout = global::System.TimeSpan.FromTicks(3000000000L), Batch = new(100, global::Shop.Tidy.RunBatch), GaveUp = global::Shop.Tidy.OnGaveUp });
         services.AddSingleton(new global::Ryoiki.EventSubscription("shop.closed", 1, "shop.Shipping", static (provider, envelope, cancellationToken) => global::Shop.Shipping.Runtime.OnClosed(provider, envelope, "shop.Shipping", cancellationToken)) { EventType = typeof(global::Shop.Closed), Inbox = new global::Ryoiki.EntityFrameworkCore.ModuleInbox<global::Shop.ShopDb>(), OnError = [new(global::Ryoiki.Reaction.Retry, Code: "conflict")] });
@@ -60,6 +62,7 @@ partial class ShopModule
         global::Shop.AddItem.MapEndpoint(endpoints);
         global::Shop.CloseCart.MapEndpoint(endpoints);
         global::Shop.GetCart.MapEndpoint(endpoints);
+        global::Shop.RefillCart.MapEndpoint(endpoints);
         global::Shop.StartCart.MapEndpoint(endpoints);
         OnMapEndpoints(endpoints);
     }

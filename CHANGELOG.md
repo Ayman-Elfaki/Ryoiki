@@ -118,6 +118,9 @@ Nothing has been published yet. Until 1.0, any version may break.
   for the whole host.
 - `GaveUp` next to `Handle` raises an event when an event handler or job is given up.
 - `WorkerOptions.Breaker` pauses a queue in which too much fails. The health check reports it.
+- `[Idempotent]` answers a repeated request, with the same `Idempotency-Key`, like the first one.
+- `[ETag]` and `[IfMatch]` say in the headers of HTTP what a client has seen, with 304 and 412.
+- `[ValidateOnly]` lets a request ask whether it would be accepted.
 - `[RetryOnConflict]` runs a feature again when someone else was faster.
 - `IDeadWork` lists, groups, retries, corrects and discards events and jobs that were given up, and
   `app.MapRyoikiOperations<TPolicy>("/ops")` does so over HTTP. `WorkerOptions.KeepDead` deletes them after a while.

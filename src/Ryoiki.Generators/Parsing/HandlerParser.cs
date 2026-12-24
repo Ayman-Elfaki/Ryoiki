@@ -66,6 +66,32 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(type, pointless);
         }
 
+        var keep = TimeSpan.Zero;
+        if (type.Attribute("IdempotentAttribute") is { } idempotent)
+        {
+            var length = idempotent.Named<string>("KeepFor");
+            keep = TimeSpan.FromDays(1);
+            if ((route is null ? "is [Idempotent] but has no route, so no request could bring a key. Who calls it from code knows whether it did so before"
+                : reads ? $"is a {kind}, which changes nothing. So it can be repeated without being [Idempotent]"
+                : type.Has("PublicAttribute") ? "is [Idempotent] but also [Public]. A key belongs to a caller, or strangers could see each other's responses. Require a policy"
+                : model.Outcome == Outcome.Decisions ? "is [Idempotent] but returns a list of decisions, which commit one by one. Return AllOrNothing() of the list, so that all of it is done or nothing"
+                : length is not null && !Duration.TryParse(length, out keep) ? $"has an invalid KeepFor '{length}'. {Duration.Format}"
+                : null) is { } unrepeatable)
+            {
+                return Fail(type, unrepeatable);
+            }
+        }
+
+        var canCheck = type.Has("ValidateOnlyAttribute");
+        if (canCheck && (route is null ? "has a [ValidateOnly], but no route that a request could ask to be checked. Call its Handler"
+            : reads ? $"is a {kind}, which changes nothing. So nobody needs to ask for [ValidateOnly]"
+            : _message?.PublicProperties().Any(property => string.Equals(property.Name, "ValidateOnly", StringComparison.OrdinalIgnoreCase)) == true
+                ? "has a [ValidateOnly], but its message has a property of the same name, which a request could not tell apart"
+            : null) is { } uncheckable)
+        {
+            return Fail(type, uncheckable);
+        }
+
         var wire = new List<WireModel>();
         if (_message is INamedTypeSymbol message)
         {
@@ -79,7 +105,14 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 return Fail(message, $"would ignore {ignored.Name} in a request, because it is not a parameter of {message.Name}. Make it one");
             }
 
-            wire.AddRange(message.PrimaryParameters().Select(parameter => WireParser.Property(parameter)));
+            if (!IfMatch(message, route, reads, kind, out var ifMatch))
+            {
+                return null;
+            }
+
+            wire.AddRange(message.PrimaryParameters().Select(parameter => WireParser.Property(parameter)).Select(property => property.Name == ifMatch
+                ? property with { Source = WireSource.IfMatch, Default = null, AllowsAny = property.Nullable && !_arguments.Any(argument => argument.Load is { IsPrecondition: true, IsOptional: true }) }
+                : property));
             if (route is not null && (wire.Select(Unreadable).FirstOrDefault(found => found is not null) ?? Twins(wire)) is { } unreadable)
             {
                 return Fail(message, $"cannot be read from a request: {unreadable}");
@@ -140,6 +173,16 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(type, unanswerable);
         }
 
+        if (keep > TimeSpan.Zero && response is not null && JsonShape.Problem(response) is { } unrepeated)
+        {
+            return Fail(type, $"is [Idempotent], so its response is saved and read again, but it {unrepeated}");
+        }
+
+        if (!ETag(response, route, out var etag))
+        {
+            return null;
+        }
+
         if (compilation.GetTypeByMetadataName("Ryoiki.Success") is { } success)
         {
             Wrapped = new Wrapped(type, _message ?? success, response ?? success);
@@ -160,8 +203,71 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 type.Has("PublicAttribute"),
                 policies.ToEquatable(),
                 wire.ToEquatable(),
-                retries),
+                retries,
+                keep.Ticks,
+                etag,
+                canCheck),
         };
+    }
+
+    /// <summary>Finds the property that <c>If-Match</c> fills. False if it cannot.</summary>
+    private bool IfMatch(INamedTypeSymbol message, string? route, bool reads, string kind, out string? name)
+    {
+        name = null;
+        var marked = DomainParser.Marked(message, "IfMatchAttribute").ToList();
+        if (marked is [])
+        {
+            return true;
+        }
+
+        name = marked[0].Name;
+        var match = name;
+        if ((marked.Count > 1 ? $"has {marked.Count} [IfMatch] properties, but a request has only one such header"
+            : route is null ? $"has an [IfMatch] on {match}, but no route, so there is no header to read"
+            : reads ? $"is a {kind}, which nobody can overwrite anything with. So [IfMatch] on {match} has no use"
+            : marked[0].Type.Unwrap().Type.SpecialType != SpecialType.System_Int64 ? $"has an [IfMatch] on {match}, which must be a long or long? that holds a version"
+            : !_arguments.Any(argument => argument.Load?.IsPrecondition == true) ? $"has an [IfMatch] on {match}, but nothing compares it. Name it in [Load(Version = nameof({match}))]"
+            : Placeholder.Matches(route).Cast<Match>().Any(placeholder => string.Equals(placeholder.Groups[2].Value, match, StringComparison.OrdinalIgnoreCase))
+                ? $"has {match} in its route, but also an [IfMatch] on it"
+            : null) is not { } problem)
+        {
+            return true;
+        }
+
+        Fail(message, problem);
+        return false;
+    }
+
+    /// <summary>Finds the property of the response that is its <c>ETag</c>. False if it cannot be one.</summary>
+    private bool ETag(ITypeSymbol? response, string? route, out string? name)
+    {
+        name = null;
+        foreach (var other in type.GetTypeMembers().Where(other => !SymbolEqualityComparer.Default.Equals(other, response) || route is null))
+        {
+            if (DomainParser.Marked(other, "ETagAttribute").FirstOrDefault() is { } unused)
+            {
+                Fail(unused, $"has an [ETag] on {other.Name}.{unused.Name}, but {(route is null ? "no route" : $"does not answer with a {other.Name}")}, so nobody would ever see it");
+                return false;
+            }
+        }
+
+        var marked = response is null || route is null ? [] : DomainParser.Marked(response, "ETagAttribute").ToList();
+        if (marked is [])
+        {
+            return true;
+        }
+
+        name = marked[0].Name.Escaped();
+        if ((marked.Count > 1 ? $"has {marked.Count} [ETag] properties in its response, but a response has only one"
+            : !DomainParser.IsKey(marked[0].Type.Unwrap().Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated))
+                ? $"cannot use {marked[0].Name} as its [ETag]. It must be a whole number such as a version, a string, a Guid, an enum, an ID or a [Value] of one of these"
+            : null) is not { } problem)
+        {
+            return true;
+        }
+
+        Fail(type, problem);
+        return false;
     }
 
     /// <summary>Why a response could not be returned, or would lose data on its way to a client.</summary>
@@ -682,7 +788,8 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
 
         LoadModel Model(bool byId, string? expression, string? builder, IEnumerable<ArgumentModel> arguments) => new(
             aggregate.FullName(), id.FullName(), state.FullName(), isList, isOptional, max, byId, expression, builder?.Escaped(),
-            arguments.ToEquatable(), attribute.Named<string>("Version") is { } version ? $"message.{version.Escaped()}" : null);
+            arguments.ToEquatable(), attribute.Named<string>("Version") is { } version ? $"message.{version.Escaped()}" : null,
+            attribute.Named<string>("Version") is { } header && _message is not null && DomainParser.Marked(_message, "IfMatchAttribute").Any(property => property.Name == header));
     }
 
     private List<PolicyModel>? Policies()

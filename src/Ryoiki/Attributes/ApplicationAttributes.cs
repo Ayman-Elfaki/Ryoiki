@@ -233,6 +233,39 @@ public sealed class RetryOnConflictAttribute(int times = 3) : Attribute
 }
 
 /// <summary>
+/// A client that got no answer can send the same request again and gets the answer to the first one, instead of doing everything
+/// twice. It has to send an <c>Idempotency-Key</c> of its own choice with every request, and the same one when it repeats it. The response
+/// is saved together with the decision, so one that fails does not use up the key.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class IdempotentAttribute : Attribute
+{
+    /// <summary>How long a response is kept, such as "7.00:00:00" for a week. A day if it is not set.</summary>
+    public string? KeepFor { get; set; }
+}
+
+/// <summary>
+/// With <c>?validateOnly=true</c> an endpoint only checks the request: it reads and validates it, asks the policies and loads what it is
+/// about, but does not call <c>Handle</c>. The answer is 204, or the error that the real request would get. Behaviors do not run.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class ValidateOnlyAttribute : Attribute;
+
+/// <summary>
+/// Sends a property of a response as its <c>ETag</c>, usually the <c>Version</c> of an aggregate. A client that asks again with
+/// <c>If-None-Match</c> gets a 304 without a body if it is still the same. So it has to change whenever anything in the response does.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter)]
+public sealed class ETagAttribute : Attribute;
+
+/// <summary>
+/// Reads the version that a <see cref="LoadAttribute.Version"/> names from the <c>If-Match</c> header, which holds the <c>ETag</c> of what the
+/// caller has seen. If it is another one by now, the answer is a 412.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter)]
+public sealed class IfMatchAttribute : Attribute;
+
+/// <summary>
 /// Turns your own attribute into a pipeline step: every feature carrying it is wrapped by <paramref name="behavior"/>, an open generic
 /// implementing <see cref="IBehavior{TMessage,TResponse}"/>, and every event handler, job and workflow by one implementing
 /// <see cref="IWorkBehavior{TMessage}"/>. To allow it on all of them name one of each. On a module it goes for everything in it that

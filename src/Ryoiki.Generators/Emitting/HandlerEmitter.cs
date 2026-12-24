@@ -27,6 +27,8 @@ internal static class HandlerEmitter
         var message = model.Message ?? Success;
         var access = feature.IsPublic ? "public" : "internal";
         var commits = module.Database is not null && !feature.Reads;
+        var once = commits && feature.KeepTicks > 0;
+        var run = $"global::Ryoiki.EntityFrameworkCore.IdempotentRun<{feature.Response}>";
         var code = new CodeWriter();
         using (code.Type(model.Type))
         {
@@ -35,11 +37,19 @@ internal static class HandlerEmitter
             {
                 code.Line("private readonly global::System.IServiceProvider services = services;").Line();
                 var parameter = model.Message is null ? $"{Success} message = default" : $"{message} message";
-                using (code.Block($"public async {TaskOf}<global::Ryoiki.Result<{feature.Response}>> Handle({parameter}, {Token} = default)"))
+                var execute = $"Execute(message, {(once ? "request, " : "")}cancellationToken)";
+                if (once)
+                {
+                    code.Line($"public {TaskOf}<global::Ryoiki.Result<{feature.Response}>> Handle({parameter}, {Token} = default) => Handle(message, null, cancellationToken);").Line();
+                }
+
+                using (code.Block(once
+                    ? $"internal async {TaskOf}<global::Ryoiki.Result<{feature.Response}>> Handle({message} message, global::Ryoiki.IdempotencyKey? request, {Token})"
+                    : $"public async {TaskOf}<global::Ryoiki.Result<{feature.Response}>> Handle({parameter}, {Token} = default)"))
                 {
                     // Behaviors get a denied caller as a result, like any other error.
                     var behaviors = module.Behaviors.Concat(model.Behaviors).ToList();
-                    code.Line($"global::Ryoiki.Next<{feature.Response}> run = () => {(behaviors.Count > 0 ? "global::Ryoiki.FeatureRuntime.Run(() => Execute(message, cancellationToken))" : "Execute(message, cancellationToken)")};");
+                    code.Line($"global::Ryoiki.Next<{feature.Response}> run = () => {(behaviors.Count > 0 ? $"global::Ryoiki.FeatureRuntime.Run(() => {execute})" : execute)};");
                     for (var i = behaviors.Count - 1; i >= 0; i--)
                     {
                         code.Line($"var next{i} = run;");
@@ -61,31 +71,41 @@ internal static class HandlerEmitter
                 }
 
                 code.Line();
-                using (code.Block($"private async {TaskOf}<global::Ryoiki.Result<{feature.Response}>> Execute({message} message, {Token})"))
+                using (code.Block($"private async {TaskOf}<global::Ryoiki.Result<{feature.Response}>> Execute({message} message, {(once ? "global::Ryoiki.IdempotencyKey? request, " : "")}{Token})"))
                 {
-                    if (feature.Validate is { IsLate: false })
+                    Admit();
+                    if (once)
                     {
-                        Validate(feature.Validate);
-                    }
-
-                    // A feature without a route is called by code, often where nobody is signed in.
-                    var shared = feature.Route is null || feature.AllowsAnyone ? [] : module.Policies.Except(feature.Policies);
-                    Policies(code, shared.Concat(feature.Policies.Where(policy => policy.Scope != PolicyScope.State)));
-                    if (feature.Validate is { IsLate: true })
-                    {
-                        Validate(feature.Validate);
-                    }
-
-                    if (commits && feature.Retries > 0)
-                    {
-                        using (code.Block($"for (var retries = {feature.Retries}; ; retries--)"))
-                        {
-                            Decide(startsOver: true);
-                        }
+                        // Only whoever may call it gets to see the first response, but nothing that has changed since then matters.
+                        code.Line($"return await {run}.Once(");
+                        code.Line($"    {Resolve(module.Database!.FullName)}, {$"{module.Name}.{model.Type.Name}".Literal()}, request, {Resolve("global::Ryoiki.ICurrentUser")},");
+                        code.Line($"    {Resolve("global::System.TimeProvider")}, global::System.TimeSpan.FromTicks({feature.KeepTicks}L), once => Decide(message, once, cancellationToken), cancellationToken);");
                     }
                     else
                     {
-                        Decide(startsOver: false);
+                        DecideOrStartOver();
+                    }
+                }
+
+                if (once)
+                {
+                    code.Line();
+                    using (code.Block($"private async {TaskOf}<global::Ryoiki.Result<{feature.Response}>> Decide({message} message, {run} once, {Token})"))
+                    {
+                        DecideOrStartOver();
+                    }
+                }
+
+                if (feature.CanCheck)
+                {
+                    code.Line().Line("/// <summary>Whether the feature would come as far as <c>Handle</c>. It changes nothing, and behaviors do not run.</summary>");
+                    code.Line($"public {TaskOf}<global::Ryoiki.Result<{Success}>> Check({parameter}, {Token} = default) => global::Ryoiki.FeatureRuntime.Run(() => Examine(message, cancellationToken));").Line();
+                    using (code.Block($"private async {TaskOf}<global::Ryoiki.Result<{Success}>> Examine({message} message, {Token})"))
+                    {
+                        Admit();
+                        LateValidate();
+                        Prepare(code, model, module, error => error, StatePolicies());
+                        code.Line($"return default({Success});");
                     }
                 }
             }
@@ -97,6 +117,45 @@ internal static class HandlerEmitter
         }
 
         return code.ToString();
+
+        // What can be said without looking at anything that the feature may change.
+        void Admit()
+        {
+            if (feature.Validate is { IsLate: false })
+            {
+                Validate(feature.Validate);
+            }
+
+            // A feature without a route is called by code, often where nobody is signed in.
+            var shared = feature.Route is null || feature.AllowsAnyone ? [] : module.Policies.Except(feature.Policies);
+            Policies(code, shared.Concat(feature.Policies.Where(policy => policy.Scope != PolicyScope.State)));
+        }
+
+        void LateValidate()
+        {
+            if (feature.Validate is { IsLate: true })
+            {
+                Validate(feature.Validate);
+            }
+        }
+
+        IEnumerable<PolicyModel> StatePolicies() => feature.Policies.Where(policy => policy.Scope == PolicyScope.State);
+
+        void DecideOrStartOver()
+        {
+            LateValidate();
+            if (commits && feature.Retries > 0)
+            {
+                using (code.Block($"for (var retries = {feature.Retries}; ; retries--)"))
+                {
+                    Decide(startsOver: true);
+                }
+            }
+            else
+            {
+                Decide(startsOver: false);
+            }
+        }
 
         void Validate(ValidateModel validate)
         {
@@ -127,13 +186,35 @@ internal static class HandlerEmitter
 
         void Decide(bool startsOver)
         {
-            Body(code, model, module, commits, error => error, feature.Policies.Where(policy => policy.Scope == PolicyScope.State));
+            Body(code, model, module, commits, error => error, StatePolicies());
+            var response = model.Outcome switch
+            {
+                Outcome.Decision when feature.HasRespond => $"{model.Type.FullName}.Respond({string.Join(", ", model.Decided.Select((_, i) => $"state{Suffix(model, i)}!"))})",
+                Outcome.Value or Outcome.ResultOfValue => "outcome",
+                _ => $"default({Success})",
+            };
+            if (once)
+            {
+                if (model.Outcome == Outcome.ResultOfValue)
+                {
+                    code.Line($"outcome.TryGetValue(out {feature.Response}? response);");
+                    code.Line("once.Keep(response!);");
+                }
+                else
+                {
+                    code.Line($"var response = {response};");
+                    code.Line("once.Keep(response);");
+                }
+
+                response = $"response{(model.Outcome == Outcome.ResultOfValue ? "!" : "")}";
+            }
+
             if (commits)
             {
                 code.Line($"var committed = await {UnitOfWork(module)}.Commit(cancellationToken);");
                 if (startsOver)
                 {
-                    using (code.Block($"if (retries > 0 && global::Ryoiki.FeatureRuntime.StartsOver(committed, {UnitOfWork(module)}))"))
+                    using (code.Block($"if (retries > 0 && global::Ryoiki.FeatureRuntime.StartsOver(committed, {UnitOfWork(module)}){(once ? " && !await once.IsRepeated(cancellationToken)" : "")})"))
                     {
                         code.Line("continue;");
                     }
@@ -142,12 +223,7 @@ internal static class HandlerEmitter
                 ReturnIfFailed(code, "committed", "conflict", error => error);
             }
 
-            code.Line(model.Outcome switch
-            {
-                Outcome.Decision when feature.HasRespond => $"return {model.Type.FullName}.Respond({string.Join(", ", model.Decided.Select((_, i) => $"state{Suffix(model, i)}!"))});",
-                Outcome.Value or Outcome.ResultOfValue => "return outcome;",
-                _ => $"return default({Success});",
-            });
+            code.Line($"return {response};");
         }
     }
 
@@ -460,7 +536,18 @@ internal static class HandlerEmitter
             code.Line($"global::Ryoiki.AspNetCore.FeatureEndpoints.Map<{message}, {feature.Response}>(");
             code.Line($"    endpoints, {feature.Verb.Literal()}, {feature.Route.Literal()}, {module.Name.Literal()}, {model.Type.Name.Literal()}, {(feature.AllowsAnyone ? "true" : "false")},");
             code.Line($"    [{(module.Type is null ? "" : $"typeof({module.Type}), ")}typeof({model.Type.FullName})], ReadRequest,");
-            code.Line($"    static (services, message, cancellationToken) => {Resolve("Handler")}.Handle(message, cancellationToken));");
+            string?[] options =
+            [
+                feature.ETag is null ? null : $"ETag = static response => response.{feature.ETag}",
+                feature.KeepTicks == 0 || module.Database is null ? null : $"Once = static (services, message, request, cancellationToken) => {Resolve("Handler")}.Handle(message, request, cancellationToken)",
+                !feature.CanCheck ? null : $"Check = static (services, message, cancellationToken) => {Resolve("Handler")}.Check(message, cancellationToken)",
+            ];
+            var set = options.Where(option => option is not null).ToList();
+            code.Line($"    static (services, message, cancellationToken) => {Resolve("Handler")}.Handle(message, cancellationToken){(set.Count == 0 ? ");" : ",")}");
+            if (set.Count > 0)
+            {
+                code.Line($"    new() {{ {string.Join(", ", set)} }});");
+            }
         }
 
         code.Line();
@@ -479,6 +566,11 @@ internal static class HandlerEmitter
 
     private static string Read(WireModel wire, string owner)
     {
+        if (wire.Source == WireSource.IfMatch)
+        {
+            return $"reader.IfMatch(isRequired: {(wire.Nullable ? "false" : "true")}, allowsAny: {(wire.AllowsAny ? "true" : "false")}){(wire.Nullable ? "" : ".GetValueOrDefault()")}";
+        }
+
         var method = !wire.Nullable ? "Required" : wire.IsStruct ? "OptionalStruct" : "Optional";
         var name = CamelCase(wire.Name).Literal();
         var read = $"reader.{method}<{wire.Type}>({name}, {Reader(wire, owner)})";
@@ -509,9 +601,9 @@ internal static class HandlerEmitter
         }
     }
 
-    private static void Body(
-        CodeWriter code, HandlerModel model, ModuleContext module, bool commits, System.Func<string, string> fail,
-        IEnumerable<PolicyModel> policies)
+    /// <summary>Everything between the message and <c>Handle</c>.</summary>
+    private static void Prepare(
+        CodeWriter code, HandlerModel model, ModuleContext module, System.Func<string, string> fail, IEnumerable<PolicyModel> policies)
     {
         foreach (var argument in model.Arguments.Where(argument => argument.Load is not null))
         {
@@ -525,10 +617,16 @@ internal static class HandlerEmitter
         {
             var load = argument.Load!;
             ReturnIfFailed(
-                code, $"global::Ryoiki.FeatureRuntime.CheckVersion({Store(load.Aggregate, load.IdType)}, loaded_{argument.Name}, {load.Version}, {(load.IsOptional ? "true" : "false")})",
+                code, $"global::Ryoiki.FeatureRuntime.CheckVersion({Store(load.Aggregate, load.IdType)}, loaded_{argument.Name}, {load.Version}, {(load.IsOptional ? "true" : "false")}{(load.IsPrecondition ? ", isPrecondition: true" : "")})",
                 $"outdated_{argument.Name}", fail);
         }
+    }
 
+    private static void Body(
+        CodeWriter code, HandlerModel model, ModuleContext module, bool commits, System.Func<string, string> fail,
+        IEnumerable<PolicyModel> policies)
+    {
+        Prepare(code, model, module, fail, policies);
         var holdsJobs = model.Outcome == Outcome.Decisions && model.Arguments.Any(argument => argument.Kind == ArgumentKind.JobScheduler);
         if (holdsJobs)
         {

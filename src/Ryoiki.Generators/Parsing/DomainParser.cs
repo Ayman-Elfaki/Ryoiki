@@ -79,9 +79,12 @@ internal static class DomainParser
     };
 
     /// <summary>The properties of a message with <c>[Traced]</c>. On a record it is often written on a parameter, also in a compiled assembly.</summary>
-    public static IEnumerable<IPropertySymbol> TracedProperties(ITypeSymbol message) => message.PublicProperties().Where(property =>
-        property.Has("TracedAttribute") || (message is INamedTypeSymbol type && type.InstanceConstructors.Any(constructor => constructor.Parameters.Any(parameter =>
-            parameter.Name == property.Name && parameter.Has("TracedAttribute") && SymbolEqualityComparer.Default.Equals(parameter.Type, property.Type)))));
+    public static IEnumerable<IPropertySymbol> TracedProperties(ITypeSymbol message) => Marked(message, "TracedAttribute");
+
+    /// <summary>The public properties with an attribute, whether it is written on the property or on the parameter that makes it.</summary>
+    public static IEnumerable<IPropertySymbol> Marked(ITypeSymbol owner, string attribute) => owner.PublicProperties().Where(property =>
+        property.Has(attribute) || (owner is INamedTypeSymbol type && type.InstanceConstructors.Any(constructor => constructor.Parameters.Any(parameter =>
+            parameter.Name == property.Name && parameter.Has(attribute) && SymbolEqualityComparer.Default.Equals(parameter.Type, property.Type)))));
 
     public static IEnumerable<TracedModel> Traced(ITypeSymbol? message) => message is null ? [] : TracedProperties(message)
         .Where(property => IsTraceable(property.Type)).Select(property => new TracedModel(property.Name.Escaped(), SnakeCase(property.Name)));

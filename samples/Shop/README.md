@@ -83,6 +83,7 @@ The database is new at every start.
 | Any number of aggregates in one commit | `ArrangeProducts` in [Products](Shop.Catalog/Features/Products.cs) | Catalog, ↑ |
 | Versions and conflicts | Every aggregate | Lab, "Lost race" |
 | `[RetryOnConflict]` | `ChangePrice` in [Products](Shop.Catalog/Features/Products.cs) | Lab, "Drafts follow the price" |
+| `[Idempotent]` | `ReceivePayment` in [Billing](Shop.Billing/Billing.cs) | Lab, "Paid once" |
 | `[Aggregate(Stamped = true)]` | [`Product`](Shop.Catalog/Domain/Product.cs), read by `BrowseProducts` | Catalog, Changed |
 | `Reads` for queries | `ListOrders` in [Orders](Shop.Orders/Features/Orders.cs) | Orders |
 | `ToPage`, `Cursor` | `ListOrders`, and `BrowseProducts` in [Products](Shop.Catalog/Features/Products.cs) | Store, Next |

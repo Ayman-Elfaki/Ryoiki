@@ -93,7 +93,7 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             : type.Has("OnAttribute") ? parser.Event()
             : type.Attribute("JobAttribute") is { } job ? parser.Job(job)
             : null;
-        if (handler is { Outcome: Outcome.Decision or Outcome.Decisions } or { Kind: HandlerKind.Job } or { GaveUp: not null } or { Feature.Retries: > 0 }
+        if (handler is { Outcome: Outcome.Decision or Outcome.Decisions } or { Kind: HandlerKind.Job } or { GaveUp: not null } or { Feature: { Retries: > 0 } or { KeepTicks: > 0 } }
             || handler?.Arguments.Any(argument =>
                 argument.Load is not null || argument.Kind is ArgumentKind.JobScheduler or ArgumentKind.UnitOfWork) == true)
         {
@@ -130,6 +130,16 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             {
                 Report(traced, $"{type.Name}.{traced.Name} is [Traced], but a trace only holds short texts. It must be an ID, a [Value], an enum or a simple type such as a string or a number");
             }
+        }
+
+        foreach (var match in type.TypeKind is TypeKind.Class or TypeKind.Struct && !(IsMessage(type) && type.Name != "Args") ? DomainParser.Marked(type, "IfMatchAttribute") : [])
+        {
+            Report(match, $"{type.Name}.{match.Name} has an [IfMatch], but only the Command of a feature is read from a request");
+        }
+
+        foreach (var name in new[] { "IdempotentAttribute", "ValidateOnlyAttribute" }.Where(name => type.Has(name) && !type.Has("FeatureAttribute")))
+        {
+            Report(type, $"{type.Name} is [{name.Replace("Attribute", "")}], but that is for features. Nothing else answers a request");
         }
 
         // These names identify work in the database, so two of the same would silently pass for one.

@@ -99,9 +99,9 @@ In the last column, a name in code is a test class of this repository. **Planned
 | Response caching | `response_cache` | `[ResponseCache]` | `EndpointTests` |
 | Metadata, OpenAPI | `open_api_generation` | Generated; attributes of ASP.NET Core replace it | `EndpointTests`, `DataTests` |
 | Paging | `paging_6281` | `ToPage` with a cursor | `PagingTests` |
-| Idempotency keys | `logical_deduplication_on_http_endpoints` | None | **Planned** |
-| Conditional requests | `conditional_requests_6273` | `[Load(Version = …)]` | `ThemeTests`, `CatalogTests`. `ETag` and `If-Match`: **planned** |
-| Only validating | `validate_only_requests_6283` | None | **Planned** |
+| Idempotency keys | `logical_deduplication_on_http_endpoints` | `[Idempotent]`. A repeated request gets the first answer, where Wolverine refuses it with a 409 or an empty success | `IdempotencyTests` |
+| Conditional requests | `conditional_requests_6273` | `[ETag]`, `[IfMatch]` with `[Load(Version = …)]`. A missing `If-Match` that is required is a 400, not a 428. A response after a write has no new `ETag` | `PreconditionTests`, `ThemeTests`, `CatalogTests` |
+| Only validating | `validate_only_requests_6283` | `[ValidateOnly]`, for each feature. There is no switch for all, because behaviors do not run | `PreconditionTests` |
 | Headers, cookies, forms, files, raw bodies | `header_binding`, `binding_gaps_6276`, `using_form_parameters` | None | **Planned** |
 | Claims as parameters | `binding_gaps_6276` | `ICurrentUser` | `EndpointTests` |
 | Streaming | `streaming_handler_support` | None | **Planned** |

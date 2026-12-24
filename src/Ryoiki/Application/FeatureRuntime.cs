@@ -67,8 +67,9 @@ public static class FeatureRuntime
     /// possible at all. Otherwise nothing was said about it.
     /// </summary>
     /// <param name="mayCreate">Whether the feature also runs without the aggregate.</param>
+    /// <param name="isPrecondition">Whether it came from an <c>If-Match</c> header.</param>
     public static Result CheckVersion<TAggregate, TId>(
-        IAggregateStore<TAggregate, TId> store, TAggregate? loaded, long? seen, bool mayCreate)
+        IAggregateStore<TAggregate, TId> store, TAggregate? loaded, long? seen, bool mayCreate, bool isPrecondition = false)
         where TAggregate : class, IAggregate<TId>
         where TId : struct, IId<TId>
     {
@@ -79,7 +80,8 @@ public static class FeatureRuntime
             (_, null) => !mayCreate,
             var (aggregate, version) => store.IsAt(aggregate, version.Value),
         };
-        return isCurrent ? Result.Ok : new Error.Conflict($"Someone else changed this {typeof(TAggregate).Name} in the meantime.");
+        var reason = $"Someone else changed this {typeof(TAggregate).Name} in the meantime.";
+        return isCurrent ? Result.Ok : isPrecondition ? new Error.Conflict(reason, Error.Conflict.PreconditionFailed) : new Error.Conflict(reason);
     }
 
     /// <summary>Stages decisions that commit together. Two about the same aggregate would undo each other.</summary>

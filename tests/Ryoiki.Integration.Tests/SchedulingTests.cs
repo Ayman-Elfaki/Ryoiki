@@ -255,10 +255,15 @@ public sealed class SchedulingTests(Postgres postgres)
                 }
             });
             new Random(1).Shuffle(boards);
-            await Parallel.ForEachAsync(boards, new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = Token }, async (board, _) =>
-                await app.Enqueue(jobs => Call.Cancel(jobs, board)));
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(Token);
             limit.CancelAfter(TimeSpan.FromSeconds(20));
+            while (_ran.IsEmpty)
+            {
+                await Task.Delay(1, limit.Token);
+            }
+
+            await Parallel.ForEachAsync(boards, new ParallelOptions { MaxDegreeOfParallelism = 3, CancellationToken = Token }, async (board, _) =>
+                await app.Enqueue(jobs => Call.Cancel(jobs, board)));
             while (await app.Scalar<long>("SELECT count(*) FROM boards.jobs WHERE done_at IS NULL") > 0)
             {
                 await Task.Delay(20, limit.Token);

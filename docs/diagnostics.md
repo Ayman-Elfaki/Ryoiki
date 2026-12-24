@@ -78,6 +78,10 @@ Among others, it reports:
 - a `Reaction.Pause` that does not say for how long, or another reaction that does;
 - a `GaveUp` that is not static, takes anything but the message and a `Failure`, or returns something else than an event, or one that takes a `Failure` on a feature or workflow, which cannot give up;
 - a `[RetryOnConflict]` on a read, on a feature that returns a plain list of decisions, on anything but a feature, or that never retries;
+- an `[Idempotent]` without a route, on a read, next to `[Public]`, on a feature that returns a plain list of decisions or something that JSON cannot read again, on anything but a feature, or with an invalid `KeepFor`;
+- a `[ValidateOnly]` without a route, on a read, next to a message property of that name, or on anything but a feature;
+- an `[IfMatch]` that is not a `long` or `long?`, that no `[Load(Version = …)]` compares, that is there twice or also in the route, or that is not in the `Command` of a feature with a route;
+- an `[ETag]` that is there twice, that is not a whole number, a string, a `Guid`, an enum, an ID or a `[Value]` of one of these, or that is in a type of a feature which it does not answer with;
 - two handlers, jobs, events or endpoints with the same name;
 - two features with the same verb and route. Different placeholder names or letter case do not make a route different.
 

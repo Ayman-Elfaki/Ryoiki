@@ -203,12 +203,23 @@ public static class Experiments
                 await run.Eventually("Units left of 30", "29", () => run.Stock(sku));
             })),
 
+        new("Paid once", "The answer to a payment got lost, so the same request comes three times. It has the same key, so one payment is received and all get its answer.", "[Idempotent]", async run =>
+        {
+            var order = await run.Placed(LabRun.Line());
+            await run.Eventually("The workflow", "AwaitingPayment", async () => (await run.Order(order)).Fulfilment ?? "not started");
+            var key = $"{Guid.NewGuid()}";
+            var replies = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => run.Shop.Post("/payments", new { Order = order, Amount = 10 }, run.Customer, key)));
+            run.Compare("Different answers", "200 and one body", $"{string.Join(", ", replies.Select(reply => reply.Status).Distinct())} and {(replies.Select(reply => reply.Body).Distinct().Count() == 1 ? "one body" : "several")}");
+            run.Compare("Payments of the order", "1", (await run.Prepare(run.Shop.Get($"/payments?order={order}", run.Customer))).Read<PaymentList>().Payments.Count.ToString());
+            await run.Expect("The same key with another amount", 422, "idempotency.key_reused", run.Shop.Post("/payments", new { Order = order, Amount = 5 }, run.Customer, key));
+        }),
+
         new("Paid too little", "The payment is saved, but the workflow refuses its event. After 4 attempts, about 20 seconds, it is dead work that someone has to look at.", "Outbox, retries and dead work", async run =>
         {
             var before = await Dead(run);
             var order = await run.Placed(LabRun.Line());
             await run.Eventually("The workflow", "AwaitingPayment", async () => (await run.Order(order)).Fulfilment ?? "not started");
-            await run.Expect("Pay 1 of 10", 200, null, run.Shop.Post("/payments", new { Order = order, Amount = 1 }, run.Customer));
+            await run.Expect("Pay 1 of 10", 200, null, run.Shop.Post("/payments", new { Order = order, Amount = 1 }, run.Customer, $"{Guid.NewGuid()}"));
             await run.Eventually("Failed deliveries of the event", "4", async () => (await run.Prepare(run.Shop.Get("/demo/events")))
                 .Read<IReadOnlyList<DeliveredEvent>>().Count(delivered => delivered.Payload.Contains(order.ToString()!) && delivered.Outcome is "retry" or "dead").ToString());
             await run.Eventually("Dead work in the outbox of billing", "more than before", async () => await Dead(run) > before ? "more than before" : "as before");

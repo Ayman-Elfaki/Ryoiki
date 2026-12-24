@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.OpenApi;
+using Microsoft.Net.Http.Headers;
 using Microsoft.OpenApi;
 
 namespace Ryoiki.AspNetCore;
@@ -155,8 +156,10 @@ internal static class FeatureDescriptions
     /// Endpoints built from a request delegate are invisible to OpenAPI until they carry a method. This one has no
     /// parameters; the transformer adds those of the message.
     /// </summary>
-    public static void Describe<TMessage, TResponse>(IEndpointConventionBuilder endpoint, bool hasBody)
+    public static void Describe<TMessage, TResponse>(
+        IEndpointConventionBuilder endpoint, bool hasBody, string verb, EndpointOptions<TMessage, TResponse>? options)
         where TMessage : notnull
+        where TResponse : notnull
     {
         endpoint.WithMetadata(((Delegate)Shape).Method);
         var parameters = typeof(TMessage).GetConstructors()
@@ -170,19 +173,36 @@ internal static class FeatureDescriptions
         endpoint.WithMetadata(typeof(TResponse) == typeof(Success)
             ? new ProducesResponseTypeMetadata(StatusCodes.Status204NoContent, typeof(void))
             : new ProducesResponseTypeMetadata(StatusCodes.Status200OK, typeof(TResponse), ["application/json"]));
+        if (options?.ETag is not null && verb == "GET")
+        {
+            endpoint.WithMetadata(new ProducesResponseTypeMetadata(StatusCodes.Status304NotModified, typeof(void)));
+        }
+
+        if (options?.Check is not null && typeof(TResponse) != typeof(Success))
+        {
+            endpoint.WithMetadata(new ProducesResponseTypeMetadata(StatusCodes.Status204NoContent, typeof(void)));
+        }
+
         endpoint.WithMetadata(new ProducesResponseTypeMetadata(
             StatusCodes.Status400BadRequest, typeof(HttpValidationProblemDetails), ["application/problem+json"]));
 
         endpoint.AddOpenApiOperationTransformer(async (operation, context, token) =>
         {
             var route = context.Description.RelativePath ?? "";
-            List<string> inRoute = [], optional = [];
+            List<string> elsewhere = [], optional = [];
             operation.Parameters ??= [];
             foreach (var parameter in parameters)
             {
                 var name = JsonNamingPolicy.CamelCase.ConvertName(parameter.Name!);
+                if (Has<IfMatchAttribute>(parameter))
+                {
+                    elsewhere.Add(name);
+                    Header(HeaderNames.IfMatch, !IsOptional(parameter), "The ETag of what the caller has seen. If it is another one by now, the answer is 412.");
+                    continue;
+                }
+
                 var isRoute = Regex.IsMatch(route, $@"\{{\*{{0,2}}{name}\b", RegexOptions.IgnoreCase);
-                (isRoute ? inRoute : IsOptional(parameter) ? optional : []).Add(name);
+                (isRoute ? elsewhere : IsOptional(parameter) ? optional : []).Add(name);
 
                 if (isRoute || !hasBody)
                 {
@@ -196,10 +216,11 @@ internal static class FeatureDescriptions
                 }
             }
 
-            operation.RequestBody = hasBody && parameters.Length > inRoute.Count
-                ? await Body(typeof(TMessage), inRoute, optional, context, token)
+            operation.RequestBody = hasBody && parameters.Length > elsewhere.Count
+                ? await Body(typeof(TMessage), elsewhere, optional, context, token)
                 : null;
             operation.Responses ??= [];
+            Extras();
             operation.Responses["default"] = new OpenApiResponse
             {
                 Description = "Any other problem. Its code says which.",
@@ -211,20 +232,68 @@ internal static class FeatureDescriptions
                     },
                 },
             };
+
+            void Extras()
+            {
+                if (options?.Once is not null)
+                {
+                    Header(RequestReader.KeyHeader, true, "Chosen by the client. A request that is repeated with the same one gets the answer to the first.");
+                }
+
+                if (options?.Check is not null)
+                {
+                    operation.Parameters.Add(new OpenApiParameter
+                    {
+                        Name = RequestReader.CheckName,
+                        In = ParameterLocation.Query,
+                        Description = "Only checks the request. The answer is 204, or the error that the real request would get.",
+                        Schema = new OpenApiSchema { Type = JsonSchemaType.Boolean },
+                    });
+                }
+
+                if (options?.ETag is null)
+                {
+                    return;
+                }
+
+                if (verb == "GET")
+                {
+                    Header(HeaderNames.IfNoneMatch, false, "The ETag of what the caller has. If it is still the same, the answer is 304.");
+                }
+
+                if (operation.Responses["200"] is OpenApiResponse response)
+                {
+                    response.Headers ??= new Dictionary<string, IOpenApiHeader>();
+                    response.Headers[HeaderNames.ETag] = new OpenApiHeader { Schema = new OpenApiSchema { Type = JsonSchemaType.String } };
+                }
+            }
+
+            void Header(string name, bool isRequired, string description) => operation.Parameters.Add(new OpenApiParameter
+            {
+                Name = name,
+                In = ParameterLocation.Header,
+                Required = isRequired,
+                Description = description,
+                Schema = new OpenApiSchema { Type = JsonSchemaType.String },
+            });
         });
     }
 
-    /// <summary>The message without what the route already says.</summary>
+    /// <summary>On a record an attribute is usually written on the parameter, but can also be on the property that it makes.</summary>
+    private static bool Has<TAttribute>(ParameterInfo parameter) where TAttribute : Attribute =>
+        parameter.IsDefined(typeof(TAttribute)) || parameter.Member.DeclaringType!.GetProperty(parameter.Name!)?.IsDefined(typeof(TAttribute)) == true;
+
+    /// <summary>The message without what the route or a header already says.</summary>
     private static async Task<OpenApiRequestBody> Body(
-        Type message, List<string> inRoute, List<string> optional, OpenApiOperationTransformerContext context, CancellationToken token)
+        Type message, List<string> elsewhere, List<string> optional, OpenApiOperationTransformerContext context, CancellationToken token)
     {
         var schema = await context.GetOrCreateSchemaAsync(message, null, token);
-        foreach (var name in inRoute)
+        foreach (var name in elsewhere)
         {
             schema.Properties?.Remove(name);
         }
 
-        schema.Required?.ExceptWith([.. inRoute, .. optional]);
+        schema.Required?.ExceptWith([.. elsewhere, .. optional]);
 
         return new OpenApiRequestBody
         {

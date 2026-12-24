@@ -393,7 +393,7 @@ public sealed class DurabilityTests(Postgres postgres)
     }
 
     /// <summary>Fails what it is told to, on the way to the database or on the way back.</summary>
-    private sealed class Faults : DbCommandInterceptor, IDbTransactionInterceptor, ISaveChangesInterceptor
+    internal sealed class Faults : DbCommandInterceptor, IDbTransactionInterceptor, ISaveChangesInterceptor
     {
         private volatile string? _next;
         private TaskCompletionSource? _met;

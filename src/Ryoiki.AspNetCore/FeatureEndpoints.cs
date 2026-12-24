@@ -14,6 +14,22 @@ namespace Ryoiki.AspNetCore;
 /// <summary>Reads a message from a request; false when it recorded violations. Implemented by generated code.</summary>
 public delegate bool ReadRequest<TMessage>(RequestReader reader, out TMessage message);
 
+/// <summary>What an endpoint does besides running its feature. Set by generated code.</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class EndpointOptions<TMessage, TResponse>
+    where TMessage : notnull
+    where TResponse : notnull
+{
+    /// <summary>The part of the response that says whether it is still the same.</summary>
+    public Func<TResponse, object?>? ETag { get; init; }
+
+    /// <summary>Runs the feature, or answers like the first time if the request is a repeated one.</summary>
+    public Func<IServiceProvider, TMessage, IdempotencyKey, CancellationToken, Task<Result<TResponse>>>? Once { get; init; }
+
+    /// <summary>Runs only what comes before <c>Handle</c>.</summary>
+    public Func<IServiceProvider, TMessage, CancellationToken, Task<Result<Success>>>? Check { get; init; }
+}
+
 /// <summary>Called by generated code.</summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class FeatureEndpoints
@@ -37,7 +53,8 @@ public static class FeatureEndpoints
         bool isPublic,
         Type[] declarations,
         ReadRequest<TMessage> read,
-        Func<IServiceProvider, TMessage, CancellationToken, Task<Result<TResponse>>> handle)
+        Func<IServiceProvider, TMessage, CancellationToken, Task<Result<TResponse>>> handle,
+        EndpointOptions<TMessage, TResponse>? options = null)
         where TMessage : notnull
         where TResponse : notnull
     {
@@ -49,10 +66,23 @@ public static class FeatureEndpoints
         var endpoint = endpoints.MapMethods(route, [verb], async http =>
         {
             var reader = await RequestReader.Create(http, hasBody);
-            var result = read(reader, out var message)
-                ? await handle(http.RequestServices, message, http.RequestAborted)
-                : new Error.Validation(reader.Violations);
-            await Write(http, result, caching);
+            var isCheck = options?.Check is not null && reader.IsCheck();
+            var key = options?.Once is not null && !isCheck ? reader.IdempotencyKey() : null;
+            if (!read(reader, out var message))
+            {
+                await Write<TResponse>(http, new Error.Validation(reader.Violations));
+            }
+            else if (isCheck)
+            {
+                await Write(http, await options!.Check!(http.RequestServices, message, http.RequestAborted));
+            }
+            else
+            {
+                var result = key is null
+                    ? await handle(http.RequestServices, message, http.RequestAborted)
+                    : await options!.Once!(http.RequestServices, message, new(key, reader.Fingerprint()), http.RequestAborted);
+                await Write(http, result, caching, options?.ETag);
+            }
         });
 
         endpoint.WithName($"{module}.{feature}").WithTags(module);
@@ -62,7 +92,7 @@ public static class FeatureEndpoints
             endpoint.AllowAnonymous();
         }
 
-        FeatureDescriptions.Describe<TMessage, TResponse>(endpoint, hasBody);
+        FeatureDescriptions.Describe(endpoint, hasBody, verb, options);
 
         // The last one of a kind counts, so an attribute replaces what is said above, and that of a feature the one of its module.
         endpoint.WithMetadata(attributes);
@@ -77,7 +107,8 @@ public static class FeatureEndpoints
             .Where(attribute => attribute.GetType().Assembly != typeof(FeatureAttribute).Assembly);
     }
 
-    internal static Task Write<TResponse>(HttpContext http, Result<TResponse> result, ResponseCaching? caching = null) where TResponse : notnull
+    internal static Task Write<TResponse>(
+        HttpContext http, Result<TResponse> result, ResponseCaching? caching = null, Func<TResponse, object?>? etag = null) where TResponse : notnull
     {
         if (result.TryGetValue(out Error? error))
         {
@@ -96,6 +127,12 @@ public static class FeatureEndpoints
         caching?.Write(http);
         if (result.TryGetValue(out TResponse? response) && response is not Success)
         {
+            if (etag?.Invoke(response) is { } version && EntityTags.Write(http, version))
+            {
+                http.Response.StatusCode = StatusCodes.Status304NotModified;
+                return Task.CompletedTask;
+            }
+
             return http.Response.WriteAsJsonAsync(response, http.RequestAborted);
         }
 

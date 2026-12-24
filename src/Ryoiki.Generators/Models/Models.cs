@@ -101,9 +101,10 @@ internal sealed record ArgumentModel(string Name, string Type, ArgumentKind Kind
 /// <param name="IsOptional">Whether <c>Handle</c> also runs if there is none.</param>
 /// <param name="Expression">The ID or the specification to load by, built from <c>message</c>; null when a method builds it.</param>
 /// <param name="Version">The version that the caller has seen, built from <c>message</c>; null when it does not say.</param>
+/// <param name="IsPrecondition">Whether that comes from an <c>If-Match</c> header.</param>
 internal sealed record LoadModel(
     string Aggregate, string IdType, string State, bool IsList, bool IsOptional, int Max, bool ById,
-    string? Expression, string? Builder, EquatableArray<ArgumentModel> BuilderArguments, string? Version);
+    string? Expression, string? Builder, EquatableArray<ArgumentModel> BuilderArguments, string? Version, bool IsPrecondition = false);
 
 internal enum Outcome
 {
@@ -147,9 +148,13 @@ internal sealed record JobKeyModel(string Property, string Type, bool IsUnique, 
 /// <param name="AllowsAnyone">Whether it is marked with <c>[Public]</c>.</param>
 /// <param name="Validate">How to call its <c>Validate</c>. Null if it has none.</param>
 /// <param name="Retries">How often it starts over after a conflict.</param>
+/// <param name="KeepTicks">How long it remembers the responses to requests with an idempotency key. 0 if there is none.</param>
+/// <param name="ETag">The property of the response that is its <c>ETag</c>, as it is written in C#.</param>
+/// <param name="CanCheck">Whether a request can ask only to be checked.</param>
 internal sealed record FeatureModel(
     string? Verb, string? Route, bool Reads, string Response, bool HasRespond, ValidateModel? Validate, bool IsPublic,
-    bool AllowsAnyone, EquatableArray<PolicyModel> Policies, EquatableArray<WireModel> Wire, int Retries);
+    bool AllowsAnyone, EquatableArray<PolicyModel> Policies, EquatableArray<WireModel> Wire, int Retries,
+    long KeepTicks = 0, string? ETag = null, bool CanCheck = false);
 
 /// <param name="IsLate">Whether it asks something else than the message, so that only those who are allowed may learn the answer.</param>
 /// <param name="IsStream">Whether it returns an <c>IAsyncEnumerable</c>.</param>
@@ -177,12 +182,21 @@ internal enum WireKind
     Json,
 }
 
+/// <summary>Where a request has a property of the message.</summary>
+internal enum WireSource
+{
+    /// <summary>In the route, the body or the query string.</summary>
+    Any,
+    IfMatch,
+}
+
 /// <summary>How to read one request property.</summary>
 /// <param name="Default">What it is when the request leaves it out, as C#; null when that is null or an error.</param>
+/// <param name="AllowsAny">Whether <c>If-Match: *</c> can be expressed, which asks for any version of something that exists.</param>
 /// <param name="Problem">Why the serializer, which reads this as a whole, could not. The end of a sentence that starts with the name.</param>
 internal sealed record WireModel(
     string Name, string Type, bool Nullable, bool IsStruct, WireKind Kind, string Primitive, EquatableArray<WireModel> Children,
-    string? Default = null, string? Problem = null);
+    string? Default = null, string? Problem = null, WireSource Source = WireSource.Any, bool AllowsAny = false);
 
 internal sealed record ServiceModel(string Type, string Lifetime, EquatableArray<string> Interfaces);
 
