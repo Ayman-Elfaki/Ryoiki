@@ -82,6 +82,85 @@ public sealed class BoardTests(Postgres postgres)
         Assert.Equal(1L, await app.Scalar<long>("SELECT count(*) FROM boards.jobs WHERE name = 'remind'"));
     }
 
+    /// <summary>It would be the first again in the next run, so nothing behind it would ever get its turn.</summary>
+    [Fact]
+    public async Task A_decision_that_the_database_refuses_does_not_hold_back_the_others()
+    {
+        await using var app = await BoardApp.Start(postgres, new BatchPlan((boards, jobs) =>
+        {
+            Remind.Enqueue(jobs, new Remind.Args("the next batch"), DateTimeOffset.UtcNow);
+            return boards.Select(board => board.Add(board.Columns[0].Cards[0].Text + "!"));
+        }));
+        var bad = await app.Open("batch", Column.Create(Card.Create("bad")));
+        var good = await app.Open("batch", Column.Create(Card.Create("good")));
+        await app.Scalar<object>("ALTER TABLE boards.board_columns_cards ADD CHECK (text <> 'bad!')");
+
+        Assert.IsType<Delivery.Done>(await app.RunJob("batch"));
+        Assert.Equal(["bad"], await app.Cards(bad));
+        Assert.Equal(["good", "good!"], await app.Cards(good));
+        Assert.Equal(1L, await app.Scalar<long>("SELECT count(*) FROM boards.jobs WHERE name = 'remind'"));
+    }
+
+    /// <summary>Skipping everything would look like success. The job has to be tried again.</summary>
+    [Fact]
+    public async Task A_database_that_does_not_work_fails_the_whole_batch()
+    {
+        await using var app = await BoardApp.Start(postgres, new BatchPlan((boards, _) => boards.Select(board => board.Add("card"))));
+        await app.Open("batch");
+        await app.Scalar<object>("ALTER TABLE boards.board_columns_cards RENAME COLUMN text TO words");
+        await Assert.ThrowsAnyAsync<Exception>(() => app.RunJob("batch"));
+
+        await app.Scalar<object>("ALTER TABLE boards.board_columns_cards RENAME COLUMN words TO text");
+        await app.Scalar<object>("CREATE FUNCTION boards.fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'full' USING ERRCODE = '53100'; END $$");
+        await app.Scalar<object>("CREATE TRIGGER fail BEFORE INSERT ON boards.board_columns_cards FOR EACH ROW EXECUTE FUNCTION boards.fail()");
+        await Assert.ThrowsAsync<DbUpdateException>(() => app.RunJob("batch"));
+    }
+
+    [Fact]
+    public async Task A_row_that_cannot_be_read_back_fails_the_whole_list()
+    {
+        await using var app = await BoardApp.Start(postgres);
+        Task<IReadOnlyList<Memo.Written>> All() => app.In(services =>
+            services.GetRequiredService<IAggregateStore<Memo, MemoId>>().List(new Saying("this"), 10, Token));
+
+        await app.In(async services =>
+        {
+            for (var i = 0; i < 2; i++)
+            {
+                Assert.True(Moment.Parse(DateTimeOffset.UnixEpoch).TryGetValue(out Moment? at));
+                Assert.True(services.GetRequiredService<IAggregateStore<Memo, MemoId>>()
+                    .Add(Memo.Write(MemoId.New(), at, new Detail($"{i}", Mood.Calm), "this")).Succeeded);
+            }
+
+            return await services.GetRequiredKeyedService<IUnitOfWork>("boards").Commit(Token);
+        });
+        Assert.Equal(2, (await All()).Count);
+
+        await app.Scalar<object>("UPDATE boards.memos SET detail = '{}' WHERE detail LIKE '%\"0\"%'");
+        await Assert.ThrowsAsync<CorruptStateException>(All);
+    }
+
+    [Fact]
+    public async Task A_workflow_that_stays_in_its_state_does_not_start_to_wait_again()
+    {
+        await using var app = await BoardApp.Start(postgres);
+        var set = new TimerSet(TimerId.New());
+        for (var i = 0; i < 2; i++)
+        {
+            await app.In(async services =>
+            {
+                var store = services.GetRequiredService<IWorkflowStore<Boards.Timer, TimerId>>();
+                Assert.True((await store.Find(set.TimerId, Token) is Boards.Timer.Running running
+                    ? store.Update(running.Again(set))
+                    : store.Add(Boards.Timer.Begin(set))).Succeeded);
+                return await services.GetRequiredKeyedService<IUnitOfWork>("boards").Commit(Token);
+            });
+        }
+
+        Assert.Equal(2, await app.Scalar<int>("SELECT times FROM boards.timers"));
+        Assert.Equal(1L, await app.Scalar<long>("SELECT count(*) FROM boards.jobs"));
+    }
+
     [Fact]
     public async Task What_a_feature_queued_before_it_threw_is_not_saved_by_the_next_one()
     {

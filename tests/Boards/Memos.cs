@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Linq.Expressions;
 using Ryoiki;
 
 namespace Boards;
@@ -38,6 +39,12 @@ public closed partial record Memo(MemoId Id)
     public static Decision<Written> Write(MemoId id, Moment at, Detail detail, string text = "") => new Written(id, at, detail, text);
 
     public sealed partial record Written(MemoId Id, Moment At, Detail Detail, string Text) : Memo(Id);
+}
+
+[Specification]
+public sealed partial record Saying(string Text)
+{
+    Expression<Func<Memo.Written, bool>> Criteria() => memo => memo.Text == Text;
 }
 
 /// <summary>Reads every kind of list from a request and says what arrived.</summary>

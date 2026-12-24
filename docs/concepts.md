@@ -134,8 +134,14 @@ does (RYK010), because the inner one would commit in the middle of the outer one
 An anonymous caller also gets 403, not 401. Add ASP.NET Core's own authorization in front if you need a login challenge.
 
 A feature or job may return a list of decisions. Each is saved on its own, and one that is rejected or conflicts is logged
-and skipped, not retried. That suits recurring jobs, whose next run finds what is left. An event handler cannot do that,
-because its decisions must commit together with the proof that it ran. It can return a tuple.
+and skipped, not retried. So is one that the database refuses, for example because it breaks a constraint of your own. Any other
+failure, such as an outage, ends the run, and a job is tried again. That suits recurring jobs, whose next run finds what is left.
+An event handler cannot do that, because its decisions must commit together with the proof that it ran. It can return a tuple.
+
+A list is loaded in the order of the IDs, up to `Max`. If `Handle` would turn down the same ones in every run, `Max` of them are
+enough to keep the rest from ever being loaded. Put such a rule in the specification, so that they are not loaded at all. A row that
+cannot be read back, for example because someone changed it by hand, fails the whole list with a `CorruptStateException`. That is on
+purpose: skipping it would hide it.
 
 Of several decisions about the same aggregate in one list only the first is saved. The others were made without knowing about
 it and would undo it, so they are skipped like a conflict. Jobs that such a handler queues belong to the handler, not to one
@@ -239,7 +245,8 @@ A workflow is an aggregate whose transitions are triggered by `[On]`:
 - On a static method, the event starts an instance.
 - On a state's method, the event moves it on. The instance is found by the event property of the workflow's ID type; set
   `Key` if there are several.
-- `[On(After = "3.00:00:00")]` runs that long after entering the state, unless it has moved on by then.
+- `[On(After = "3.00:00:00")]` runs that long after entering the state, unless it has moved on by then. It runs once: a decision
+  that returns the same state again does not start the time anew. Use another state for that.
 
 An event that arrives too early is retried: the workflow does not exist yet, or only a later state handles it. One that neither
 the current state nor any later one handles is kept as dead.

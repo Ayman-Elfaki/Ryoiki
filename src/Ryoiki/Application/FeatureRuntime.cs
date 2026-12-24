@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Data.Common;
 using Microsoft.Extensions.Logging;
 
 namespace Ryoiki;
@@ -47,8 +48,8 @@ public static class FeatureRuntime
     }
 
     /// <summary>
-    /// Saves decisions one by one, so a rejected or conflicting one does not hold back the others. Of several about the
-    /// same aggregate only the first counts: the others were made without knowing about it and would undo it.
+    /// Saves decisions one by one, so one that is rejected, conflicts or cannot be stored does not hold back the others. Of
+    /// several about the same aggregate only the first counts: the others were made without knowing about it and would undo it.
     /// </summary>
     public static async Task CommitEach<TAggregate, TId, TState>(
         IAggregateStore<TAggregate, TId> store,
@@ -67,13 +68,23 @@ public static class FeatureRuntime
             var staged = decision is Decision<TState>.Accepted accepted && Outdated(accepted.State.Id) is { } outdated
                 ? outdated
                 : store.Save(decision);
-            if (!staged.TryGetValue(out Error? error) && !(await unitOfWork.Commit(cancellationToken)).TryGetValue(out error))
+            try
             {
-                continue;
-            }
+                if (!staged.TryGetValue(out Error? error) && !(await unitOfWork.Commit(cancellationToken)).TryGetValue(out error))
+                {
+                    continue;
+                }
 
-            loggers.CreateLogger(typeof(FeatureRuntime)).LogWarning(
-                "Skipped one {Aggregate} in a batch. {Code}: {Reason}", typeof(TAggregate).Name, error!.Code, error.Message);
+                loggers.CreateLogger(typeof(FeatureRuntime)).LogWarning(
+                    "Skipped one {Aggregate} in a batch. {Code}: {Reason}", typeof(TAggregate).Name, error!.Code, error.Message);
+            }
+            catch (Exception exception) when (IsRefused(exception))
+            {
+                // The next commit would try to save it again.
+                unitOfWork.Discard();
+                loggers.CreateLogger(typeof(FeatureRuntime)).LogError(
+                    exception, "Skipped one {Aggregate} in a batch, because the database does not accept it.", typeof(TAggregate).Name);
+            }
         }
 
         // An instance shows what the handler saw. Something it called may have changed the aggregate since then.
@@ -94,6 +105,23 @@ public static class FeatureRuntime
 
             return null;
         }
+    }
+
+    /// <summary>
+    /// Classes 22 and 23 of the SQL-standard codes: a value that does not fit, or a constraint that it breaks. That is about
+    /// this one decision and would be the same next time. Anything else, such as an outage, would hit the others as well.
+    /// </summary>
+    private static bool IsRefused(Exception? exception)
+    {
+        for (; exception is not null; exception = exception.InnerException)
+        {
+            if (exception is DbException { SqlState: ['2', '2' or '3', ..] })
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
 
