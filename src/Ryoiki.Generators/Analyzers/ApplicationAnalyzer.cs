@@ -37,7 +37,7 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         context.EnableConcurrentExecution();
         context.RegisterCompilationStartAction(start =>
         {
-            var found = new Found();
+            var found = new Found(start.Compilation);
             start.RegisterSymbolAction(symbol => Analyze(symbol, found), SymbolKind.NamedType);
             start.RegisterCompilationEndAction(end => Finish(end, found));
         });
@@ -69,6 +69,12 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         {
             found.Modules.Add(type);
             HandlerParser.Behaviors(type, Report);
+            HandlerParser.ModulePolicies(type, Report);
+            if (type.Has("PublicAttribute"))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.Access, type.Locations.FirstOrDefault(),
+                    $"{type.Name} is a module, so [Public] would open everything that is ever added to it. Put it on each feature that anyone may call"));
+            }
         }
 
         if (type.IsModuleDatabase())
@@ -121,7 +127,7 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         {
             found.Names.Add(($"endpoint named {type.Name}", type));
             found.Names.Add(($"endpoint at {handler.Feature.Verb} {HandlerParser.RouteShape(handler.Feature.Route)}", type));
-            Access(context, type);
+            Access(context, type, found);
         }
 
         if (type.Attribute("EventAttribute") is { } @event)
@@ -157,11 +163,11 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         .FirstOrDefault(feature => feature?.Attribute("FeatureAttribute") is { } attribute && !HandlerParser.Reads(feature, attribute));
 
     /// <summary>A forgotten policy looks like any other feature, so leaving an endpoint open has to be said.</summary>
-    private static void Access(SymbolAnalysisContext context, INamedTypeSymbol type)
+    private static void Access(SymbolAnalysisContext context, INamedTypeSymbol type, Found found)
     {
         var problem = (type.Has("PublicAttribute"), type.Has("RequireAttribute`1")) switch
         {
-            (false, false) => $"Anyone could call {type.Name}. Add [Require<SignedIn>] or another policy, or [Public] if that is intended",
+            (false, false) when !found.ModuleRequires.Value => $"Anyone could call {type.Name}. Add [Require<SignedIn>] or another policy, or [Public] if that is intended",
             (true, true) => $"{type.Name} is [Public] but also requires a policy. Remove one of them",
             (true, _) when type.GetMembers("Handle").Prepend(type).SelectMany(member => member.GetAttributes()).FirstOrDefault(IsAuthorization) is { } authorization =>
                 $"{type.Name} is [Public], so ASP.NET Core would let everyone in despite its [{authorization.AttributeClass!.Name.Replace("Attribute", "")}]. Replace [Public] with [Require<SignedIn>] or another policy",
@@ -264,8 +270,12 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
     private static List<INamedTypeSymbol> InOrder(IEnumerable<INamedTypeSymbol> types) =>
         types.OrderBy(type => type.FullName(), StringComparer.Ordinal).ToList();
 
-    private sealed class Found
+    private sealed class Found(Compilation compilation)
     {
+        /// <summary>Whether a policy on the module covers every endpoint. Only asked for the first one that has none itself.</summary>
+        public Lazy<bool> ModuleRequires { get; } = new(() => Types(compilation.Assembly.GlobalNamespace)
+            .Any(type => type.Has("ModuleAttribute") && type.Has("RequireAttribute`1")));
+
         public ConcurrentBag<INamedTypeSymbol> Modules { get; } = [];
 
         public ConcurrentBag<INamedTypeSymbol> Databases { get; } = [];
@@ -281,5 +291,13 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         public ConcurrentBag<(string Name, INamedTypeSymbol Type)> Tables { get; } = [];
 
         public ConcurrentBag<(INamedTypeSymbol Outer, INamedTypeSymbol Inner)> Nested { get; } = [];
+
+        private static IEnumerable<INamedTypeSymbol> Types(INamespaceOrTypeSymbol container) => container.GetMembers()
+            .SelectMany(member => member switch
+            {
+                INamespaceSymbol nested => Types(nested),
+                INamedTypeSymbol type => Types(type).Prepend(type),
+                _ => [],
+            });
     }
 }

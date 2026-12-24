@@ -32,12 +32,12 @@ partial class AbsorbCart
             }
             found_other.TryGetValue(out global::Shop.Cart.Open? loaded_other);
 
-            if (!await global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Shop.MayAbsorb>(services).Allows(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.ICurrentUser>(services), message, loaded_cart!, cancellationToken))
+            if (!await ((global::Ryoiki.IPolicy<global::Shop.AbsorbCart.Command, global::Shop.Cart.Open>)global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Shop.MayAbsorb>(services)).Allows(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.ICurrentUser>(services), message, loaded_cart!, cancellationToken))
             {
                 return new global::Ryoiki.Error.Forbidden();
             }
 
-            if (!await global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Shop.MayAbsorb>(services).Allows(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.ICurrentUser>(services), message, loaded_other!, cancellationToken))
+            if (!await ((global::Ryoiki.IPolicy<global::Shop.AbsorbCart.Command, global::Shop.Cart.Open>)global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Shop.MayAbsorb>(services)).Allows(global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Ryoiki.ICurrentUser>(services), message, loaded_other!, cancellationToken))
             {
                 return new global::Ryoiki.Error.Forbidden();
             }

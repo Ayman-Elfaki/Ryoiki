@@ -79,6 +79,69 @@ public sealed class GeneratorTests
     }
 
     [Fact]
+    public async Task A_policy_for_any_message_is_asked_about_what_is_loaded()
+    {
+        var compilation = Compiler.Compile(Sources.Everything.Replace("Require<MayClose>", "Require<Owns>", StringComparison.Ordinal) + """
+
+            public interface IAboutCart;
+            public sealed class Owns : IPolicy<object, Cart.Open>, IPolicy<object, Cart.Done>, IPolicy<IAboutCart>
+            {
+                ValueTask<bool> IPolicy<object, Cart.Open>.Allows(ICurrentUser user, object message, Cart.Open state, CancellationToken token) => new(true);
+                public ValueTask<bool> Allows(ICurrentUser user, object message, Cart.Done state, CancellationToken token) => new(true);
+                public ValueTask<bool> Allows(ICurrentUser user, IAboutCart message, CancellationToken token) => new(true);
+            }
+            [Feature, Require<Owns>] public static partial class Swap
+            {
+                public sealed record Command(CartId Id, CartId From) : IAboutCart;
+                static Decision<Cart.Open> Handle(Command command, [Load(Key = "Id")] Cart.Done first, [Load(Key = "From")] Cart.Open second) =>
+                    second.Add(first.Items.First);
+            }
+            """);
+        Assert.Empty(await Compiler.Errors(compilation));
+
+        // The other state is not loaded here, and the message is not about a cart.
+        var close = Generated(compilation, "Shop.CloseCart.Handler.g.cs");
+        Assert.Contains("(global::Ryoiki.IPolicy<object, global::Shop.Cart.Open>)", close);
+        Assert.DoesNotContain("(global::Ryoiki.IPolicy<object, global::Shop.Cart.Done>)", close);
+        Assert.DoesNotContain("IAboutCart", close);
+
+        var swap = Generated(compilation, "Shop.Swap.Handler.g.cs");
+        Assert.Contains("message, loaded_first!, cancellationToken))", swap);
+        Assert.Contains("message, loaded_second!, cancellationToken))", swap);
+        Assert.Contains("(global::Ryoiki.IPolicy<global::Shop.IAboutCart>)", swap);
+    }
+
+    [Fact]
+    public async Task A_policy_of_the_module_is_asked_by_every_endpoint_that_is_not_public()
+    {
+        const string asked = "GetRequiredService<global::Shop.Staff>(services)";
+        var compilation = Compiler.Compile(Sources.Everything
+            .Replace("[Module(\"shop\")]", "[Module(\"shop\"), Require<Staff>, Require<SignedIn>]", StringComparison.Ordinal)
+            .Replace("[Feature(Verb.Post, \"/carts/{id}/items\"), Public]", "[Feature(Verb.Post, \"/carts/{id}/items\")]", StringComparison.Ordinal) + """
+
+            public sealed class Staff : IPolicy
+            {
+                public ValueTask<bool> Allows(ICurrentUser user, CancellationToken token) => new(true);
+            }
+            [Feature] public static partial class Inside
+            {
+                static Result Handle() => Result.Ok;
+            }
+            """);
+        Assert.Empty(await Compiler.Errors(compilation));
+
+        Assert.Contains(asked, Generated(compilation, "Shop.AddItem.Handler.g.cs"));
+        var close = Generated(compilation, "Shop.CloseCart.Handler.g.cs");
+        Assert.Contains(asked, close);
+        Assert.Contains("message, loaded_cart!, cancellationToken))", close);
+        // It asks for the same policy itself, and once is enough.
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(close, "SignedIn>\\(services\\)"));
+        Assert.DoesNotContain(asked, Generated(compilation, "Shop.StartCart.Handler.g.cs"));
+        Assert.DoesNotContain(asked, Generated(compilation, "Shop.Inside.Handler.g.cs"));
+        Assert.Contains("TryAddScoped<global::Shop.Staff>()", Generated(compilation, "Shop.ShopModule.Module.g.cs"));
+    }
+
+    [Fact]
     public async Task A_decision_guards_everything_it_loaded()
     {
         var compilation = Compiler.Compile(Sources.Everything + """

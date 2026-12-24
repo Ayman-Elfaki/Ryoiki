@@ -459,7 +459,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 return null;
             }
 
-            var contracts = policy.AllInterfaces.Where(IsAboutThis).ToList();
+            var contracts = policy.AllInterfaces.Where(contract => IsAboutThis(contract)).ToList();
             foreach (var argument in _arguments.Where(argument => argument.Load is { IsList: true }))
             {
                 if (contracts.Any(contract => IsAbout(contract, argument.Load!)))
@@ -476,7 +476,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 return null;
             }
 
-            if (contracts.FirstOrDefault(contract => !Policy(policy, contract).Any()) is { } unasked)
+            if (contracts.FirstOrDefault(contract => !Policy(policy, contract).Any() && !IsAboutOthers(contract, contracts)) is { } unasked)
             {
                 Fail(type, $"requires {policy.Name}, which also decides about a {unasked.TypeArguments[1].Name}, but no parameter is loaded as exactly that. Load it, or use another policy");
                 return null;
@@ -488,10 +488,52 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         return policies;
     }
 
-    private bool IsAboutThis(INamedTypeSymbol contract) =>
-        contract.IsRyoiki("IPolicy")
-        || ((contract.IsRyoiki("IPolicy`1") || contract.IsRyoiki("IPolicy`2"))
-            && SymbolEqualityComparer.Default.Equals(contract.TypeArguments[0], _message));
+    /// <summary>The policies of a module, which every endpoint in it asks first. Such a policy can only decide from the caller.</summary>
+    public static IEnumerable<PolicyModel>? ModulePolicies(INamedTypeSymbol module, Action<ISymbol, string>? report)
+    {
+        var policies = new List<PolicyModel>();
+        foreach (var attribute in module.GetAttributes().Where(attribute => attribute.AttributeClass.IsRyoiki("RequireAttribute`1")))
+        {
+            var policy = attribute.AttributeClass!.TypeArguments[0];
+            var problem =
+                !policy.IsReachable() ? "which is private, so generated code cannot use it. Make it internal"
+                : policy.AllInterfaces.Where(IsPolicy).ToList() is not [{ Arity: 0 } contract] ? "which must implement IPolicy and no other policy. A module has no message or state to decide from"
+                : null;
+            if (problem is not null)
+            {
+                report?.Invoke(module, $"{module.Name} requires {policy.Name}, {problem}");
+                return null;
+            }
+
+            policies.Add(new PolicyModel(policy.FullName(), "global::Ryoiki.IPolicy", PolicyScope.User, null, null));
+        }
+
+        return policies;
+    }
+
+    private static bool IsPolicy(INamedTypeSymbol contract) =>
+        contract.IsRyoiki("IPolicy") || contract.IsRyoiki("IPolicy`1") || contract.IsRyoiki("IPolicy`2");
+
+    /// <summary>A contract about any message that this one can stand for, such as <c>object</c>, is about this one too.</summary>
+    private bool IsAboutThis(INamedTypeSymbol contract) => IsPolicy(contract) && (contract.Arity == 0
+        || (_message is not null && compilation.ClassifyCommonConversion(_message, contract.TypeArguments[0]) is { IsImplicit: true } conversion
+            && (conversion.IsIdentity || conversion.IsReference)));
+
+    /// <summary>
+    /// Whether nothing is overlooked if this contract is not asked: it is also about other messages, whose features load
+    /// another state, and the same policy decides about what this one loads.
+    /// </summary>
+    private bool IsAboutOthers(INamedTypeSymbol contract, List<INamedTypeSymbol> contracts)
+    {
+        if (SymbolEqualityComparer.Default.Equals(contract.TypeArguments[0], _message))
+        {
+            return false;
+        }
+
+        var aggregate = contract.TypeArguments[1].AggregateOf()?.FullName();
+        var loaded = _arguments.Where(argument => argument.Load?.Aggregate == aggregate).ToList();
+        return loaded.Count > 0 && loaded.All(argument => contracts.Any(other => IsAbout(other, argument.Load!)));
+    }
 
     private static bool IsAbout(INamedTypeSymbol contract, LoadModel load) =>
         contract.IsRyoiki("IPolicy`2") && contract.TypeArguments[1].FullName() == load.State;
@@ -499,10 +541,10 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
     /// <summary>One check per contract, and for a contract about a state one per aggregate loaded in it, so none is skipped.</summary>
     private IEnumerable<PolicyModel> Policy(ITypeSymbol policy, INamedTypeSymbol contract) => contract.Arity switch
     {
-        0 => [new PolicyModel(policy.FullName(), PolicyScope.User, null, null)],
-        1 => [new PolicyModel(policy.FullName(), PolicyScope.Message, null, null)],
+        0 => [new PolicyModel(policy.FullName(), contract.FullName(), PolicyScope.User, null, null)],
+        1 => [new PolicyModel(policy.FullName(), contract.FullName(), PolicyScope.Message, null, null)],
         _ => _arguments.Where(argument => argument.Load is { IsList: false } load && IsAbout(contract, load))
-            .Select(argument => new PolicyModel(policy.FullName(), PolicyScope.State, argument.Load!.State, argument.Name)),
+            .Select(argument => new PolicyModel(policy.FullName(), contract.FullName(), PolicyScope.State, argument.Load!.State, argument.Name)),
     };
 
     private bool IsValidation(IMethodSymbol method) =>

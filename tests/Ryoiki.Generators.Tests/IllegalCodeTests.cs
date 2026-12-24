@@ -155,6 +155,11 @@ public sealed class IllegalCodeTests
     // The part about a state that is not loaded would never be asked.
     [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; public sealed class Both : IPolicy, IPolicy<CloseCart.Command, Cart.Done> { public ValueTask<bool> Allows(ICurrentUser user, CancellationToken token) => new(true); public ValueTask<bool> Allows(ICurrentUser user, CloseCart.Command message, Cart.Done state, CancellationToken token) => new(true); }", "Require<MayClose>", "Require<Both>")]
     [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; public sealed class Both : IPolicy, IPolicy<CloseCart.Command, Cart> { public ValueTask<bool> Allows(ICurrentUser user, CancellationToken token) => new(true); public ValueTask<bool> Allows(ICurrentUser user, CloseCart.Command message, Cart state, CancellationToken token) => new(true); }", "Require<MayClose>", "Require<Both>")]
+    // A policy for any message only counts if every loaded state of its aggregate is one that it decides about.
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; public sealed class Any : IPolicy, IPolicy<object, Cart.Done> { public ValueTask<bool> Allows(ICurrentUser user, CancellationToken token) => new(true); public ValueTask<bool> Allows(ICurrentUser user, object message, Cart.Done state, CancellationToken token) => new(true); }", "Require<MayClose>", "Require<Any>")]
+    [InlineData("RYK010", "[Module(\"shop\")]", "[Module(\"shop\"), Require<MayClose>]")]
+    [InlineData("RYK010", "[Module(\"shop\")]", "[Module(\"shop\"), Require<Mixed>]", "public interface IClockFace;", "public interface IClockFace; public sealed class Mixed : IPolicy, IPolicy<CloseCart.Command> { public ValueTask<bool> Allows(ICurrentUser user, CancellationToken token) => new(true); public ValueTask<bool> Allows(ICurrentUser user, CloseCart.Command message, CancellationToken token) => new(true); }")]
+    [InlineData("RYK012", "[Module(\"shop\")]", "[Module(\"shop\"), Public]")]
     [InlineData("RYK010", "[Load(Key = \"From\")]", "[Load(Key = \"Nothing\")]")]
     [InlineData("RYK010", "[Load(Key = \"From\")]", "[Load]")]
     [InlineData("RYK010", "Respond(Cart.Open cart, Cart.Done other) => new(cart.Id, other.At)", "Respond(Cart.Open cart) => new(cart.Id, default)")]

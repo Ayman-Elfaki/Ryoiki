@@ -155,6 +155,18 @@ counts for ASP.NET Core: such an endpoint stays open under a fallback policy or 
 policy about a state is asked about every aggregate loaded in that state. Leaving out both does not compile (RYK012).
 `SignedIn` is the one policy that comes with Ryoiki.
 
+A `[Require<TPolicy>]` on the module is asked first by every endpoint in it, except the `[Public]` ones. It can only be a policy
+about the user. Features without a route do not ask it, because code calls them, often where nobody is signed in.
+
+A policy that does not care which message it is about says so, and serves every feature:
+
+```csharp
+public sealed class OwnsOrder : IPolicy<object, Order.Draft>, IPolicy<object, Order.Placed>
+```
+
+It can name an interface of the messages instead of `object`. The state has to be the exact one that a feature loads. If a
+feature loads another state of that aggregate, it does not compile (RYK010), because the policy would not be asked.
+
 A feature whose message is called `Query`, or whose verb is `Get`, only reads. It never commits, so it cannot return a
 `Decision` or queue a job.
 

@@ -7,7 +7,7 @@ using Shop.Orders.Domain;
 
 namespace Shop.Orders.Features;
 
-[Feature(Verb.Post, "/orders"), Require<SignedIn>]
+[Feature(Verb.Post, "/orders")]
 public static partial class OpenOrder
 {
     public sealed partial record Command(Address? ShipTo);
@@ -21,7 +21,7 @@ public static partial class OpenOrder
 }
 
 /// <summary>Adds a product at its current price, which it asks the catalog for through its contract.</summary>
-[Feature(Verb.Post, "/orders/{id}/products"), Require<SignedIn>]
+[Feature(Verb.Post, "/orders/{id}/products")]
 public static partial class AddProduct
 {
     public sealed partial record Command(OrderId Id, Sku Sku, Quantity Quantity);
@@ -39,7 +39,7 @@ public static partial class AddProduct
 }
 
 /// <summary>Adds lines in one go, at prices agreed elsewhere; the specification makes other people's orders look like they do not exist.</summary>
-[Feature(Verb.Post, "/orders/{id}/lines"), Require<SignedIn>, Audited]
+[Feature(Verb.Post, "/orders/{id}/lines"), Audited]
 public static partial class AddLines
 {
     public sealed partial record Command(OrderId Id, NonEmpty<Line> Lines);
@@ -56,21 +56,19 @@ public static partial class AddLines
     static OrderLine Create(Line line) => OrderLine.Create(OrderLineId.New(), line.Sku, line.Quantity, line.Price);
 }
 
-/// <summary>A policy about the loaded state. One class can serve several features, and is asked about every order they load.</summary>
-public sealed class OwnsOrder
-    : IPolicy<PlaceOrder.Command, Order.Draft>, IPolicy<RemoveLine.Command, Order.Draft>, IPolicy<MergeOrders.Command, Order.Draft>
+/// <summary>
+/// A policy about the loaded state. It does not look at the message, so it serves every feature, and is asked about each order
+/// that one of them loads.
+/// </summary>
+public sealed class OwnsOrder : IPolicy<object, Order.Draft>, IPolicy<object, Order.Placed>
 {
-    public ValueTask<bool> Allows(ICurrentUser user, PlaceOrder.Command message, Order.Draft state, CancellationToken cancellationToken) =>
-        Owns(user, state);
+    public ValueTask<bool> Allows(ICurrentUser user, object message, Order.Draft state, CancellationToken cancellationToken) =>
+        new(Is(user, state.Customer));
 
-    public ValueTask<bool> Allows(ICurrentUser user, RemoveLine.Command message, Order.Draft state, CancellationToken cancellationToken) =>
-        Owns(user, state);
+    public ValueTask<bool> Allows(ICurrentUser user, object message, Order.Placed state, CancellationToken cancellationToken) =>
+        new(Is(user, state.Customer));
 
-    public ValueTask<bool> Allows(ICurrentUser user, MergeOrders.Command message, Order.Draft state, CancellationToken cancellationToken) =>
-        Owns(user, state);
-
-    private static ValueTask<bool> Owns(ICurrentUser user, Order.Draft order) =>
-        new(user.IsAuthenticated && user.Id<CustomerId>() == order.Customer);
+    private static bool Is(ICurrentUser user, CustomerId customer) => user.IsAuthenticated && user.Id<CustomerId>() == customer;
 }
 
 [Feature(Verb.Delete, "/orders/{id}/lines/{sku}"), Require<OwnsOrder>]
@@ -94,20 +92,9 @@ public static partial class PlaceOrder
     static Response Respond(Order.Placed order) => new(order.Id, order.PlacedAt);
 }
 
-public sealed class OwnsPlacedOrder : IPolicy<RepeatOrder.Command, Order.Placed>, IPolicy<ChangeOrder.Command, Order.Placed>
-{
-    public ValueTask<bool> Allows(ICurrentUser user, RepeatOrder.Command message, Order.Placed state, CancellationToken cancellationToken) =>
-        Owns(user, state);
-
-    public ValueTask<bool> Allows(ICurrentUser user, ChangeOrder.Command message, Order.Placed state, CancellationToken cancellationToken) =>
-        Owns(user, state);
-
-    private static ValueTask<bool> Owns(ICurrentUser user, Order.Placed order) =>
-        new(user.IsAuthenticated && user.Id<CustomerId>() == order.Customer);
-}
 
 /// <summary>Loads one order and creates another. The decision's ID says which of them is saved.</summary>
-[Feature(Verb.Post, "/orders/{id}/repeat"), Require<OwnsPlacedOrder>]
+[Feature(Verb.Post, "/orders/{id}/repeat"), Require<OwnsOrder>]
 public static partial class RepeatOrder
 {
     public sealed partial record Command(OrderId Id);
@@ -121,7 +108,7 @@ public static partial class RepeatOrder
 }
 
 /// <summary>Changes one order and creates another in one commit. The response is made from both new states.</summary>
-[Feature(Verb.Post, "/orders/{id}/change"), Require<OwnsPlacedOrder>]
+[Feature(Verb.Post, "/orders/{id}/change"), Require<OwnsOrder>]
 public static partial class ChangeOrder
 {
     public sealed partial record Command(OrderId Id);
@@ -151,7 +138,7 @@ public static partial class MergeOrders
         (other.Merge(), order.Take(other));
 }
 
-[Feature(Verb.Get, "/orders/{id}"), Require<SignedIn>]
+[Feature(Verb.Get, "/orders/{id}")]
 public static partial class GetOrder
 {
     public sealed partial record Query(OrderId Id);
@@ -179,7 +166,7 @@ public static partial class GetOrder
 }
 
 /// <summary>The customer's latest orders.</summary>
-[Feature(Verb.Get, "/orders"), Require<SignedIn>]
+[Feature(Verb.Get, "/orders")]
 public static partial class ListOrders
 {
     public sealed partial record Query;
@@ -206,7 +193,7 @@ public static partial class ListOrders
 }
 
 /// <summary>Queries can reuse specifications too.</summary>
-[Feature(Verb.Get, "/orders/stale"), Require<SignedIn>]
+[Feature(Verb.Get, "/orders/stale")]
 public static partial class CountStaleOrders
 {
     public sealed partial record Query(int Days, bool? Exact);
