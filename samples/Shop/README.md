@@ -123,7 +123,7 @@ The database is new at every start.
 | Traces and metrics | [Program](Shop.Host/Program.cs) | Aspire dashboard. One trace runs from the web app to the last job |
 | Health check | [Program](Shop.Host/Program.cs) | Operations: degraded while there is dead work |
 | OpenAPI | [Program](Shop.Host/Program.cs) | <http://localhost:5080/openapi/v1.json> |
-| `Ryoiki.Testing` | [CatalogTests](../../tests/Ryoiki.Integration.Tests/CatalogTests.cs) | `RunDueWork`, `ShouldBeAccepted`, `ShouldBeRejected` |
+| `Ryoiki.Testing` | [CatalogTests](../../tests/Ryoiki.Integration.Tests/CatalogTests.cs) | `RunDueWork`, `ShouldBeAccepted`, `ShouldBeRejected`; more in [Testing](../../docs/testing.md) |
 
 ### Not shown
 

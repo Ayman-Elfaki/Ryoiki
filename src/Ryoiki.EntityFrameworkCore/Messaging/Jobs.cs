@@ -93,6 +93,14 @@ public sealed class JobRunner<TDb>(
         }
     }
 
+    private protected override async Task Clear(TDb db, CancellationToken cancellationToken)
+    {
+        await base.Clear(db, cancellationToken);
+
+        // Otherwise the next run of a recurring job would count as queued, although it is gone.
+        _queued.Clear();
+    }
+
     private DateTimeOffset? Next(JobDefinition job, DateTimeOffset now) => job switch
     {
         { Cron: { } cron } => _crons.GetOrAdd(job.Name, _ => Parse(job.Name, cron))?.GetNextOccurrence(now, TimeZoneInfo.Utc),

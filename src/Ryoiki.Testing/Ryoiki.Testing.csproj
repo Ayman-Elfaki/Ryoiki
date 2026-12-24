@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
-    <Description>Test helpers for Ryoiki: decision assertions, structural comparison and a driver for background work.</Description>
+    <Description>Test helpers for Ryoiki: decision assertions, structural comparison, and events and jobs that are run, tracked and replaced by hand.</Description>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
   </PropertyGroup>

@@ -23,6 +23,12 @@ public sealed class OutboxDispatcher<TDb>(
             await base.DeleteDone(db, before, max, cancellationToken),
             await db.Set<InboxRow>().Where(row => row.HandledAt < before)
                 .OrderBy(row => row.HandledAt).Take(max).ExecuteDeleteAsync(cancellationToken));
+
+    private protected override async Task Clear(TDb db, CancellationToken cancellationToken)
+    {
+        await base.Clear(db, cancellationToken);
+        await db.Set<InboxRow>().ExecuteDeleteAsync(cancellationToken);
+    }
 }
 
 /// <summary>Runs every subscribed handler in this process, each in its own scope.</summary>

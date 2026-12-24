@@ -57,7 +57,7 @@ pwsh eng/test-packages.ps1
 | `Ryoiki` | contracts projects | Attributes, core types, generators and analyzers |
 | `Ryoiki.EntityFrameworkCore` | modules | Persistence, outbox, jobs, workflows |
 | `Ryoiki.AspNetCore` | modules with endpoints, the host | HTTP endpoints and OpenAPI |
-| `Ryoiki.Testing` | test projects | Assertions and a driver for background work |
+| `Ryoiki.Testing` | test projects | Assertions, and events and jobs that run by hand |
 
 A module is one assembly with its own database schema:
 
@@ -105,6 +105,7 @@ returning a `Decision` is a factory, and an instance one is a transition.
 - [Concepts](docs/concepts.md): how each part behaves and why.
 - [Diagnostics](docs/diagnostics.md): what each RYK error means and how to fix it.
 - [Extending](docs/extending.md): behaviors, replaceable services and your own generators.
+- [Testing](docs/testing.md): events, jobs and time in tests.
 - [samples/Shop](samples/Shop/README.md): a shop that uses nearly every feature, with a web interface to watch them work.
 
 ## Working on this repository

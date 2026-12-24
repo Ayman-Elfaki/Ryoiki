@@ -120,7 +120,7 @@ public sealed record QueueStatus(string Module, string Queue, int Dead, int Over
 /// <summary>Claims due rows with a lease, runs them and records the outcome. Delivery is at least once.</summary>
 /// <param name="queue">Which part of the table this is about, or null for everything that belongs to no other.</param>
 public abstract class LeasedQueue<TDb, TRow>(
-    IServiceScopeFactory scopes, TimeProvider clock, WorkerOptions options, ILogger logger, string? queue = null) : IModulePump
+    IServiceScopeFactory scopes, TimeProvider clock, WorkerOptions options, ILogger logger, string? queue = null) : IModulePump, IQueueControl
     where TDb : ModuleDbContext
     where TRow : QueueRow
 {
@@ -273,6 +273,7 @@ public abstract class LeasedQueue<TDb, TRow>(
         }
 
         await Settle(db, row, delivery);
+        WorkObserver.Current?.Invoke(db.Module, row, delivery);
         return true;
     }
 
@@ -287,6 +288,28 @@ public abstract class LeasedQueue<TDb, TRow>(
             await Mine(db).CountAsync(row => row.DoneAt == null && row.DeadAt != null, cancellationToken),
             await Mine(db).CountAsync(row => row.DoneAt == null && row.DeadAt == null && row.DueAt < limit, cancellationToken));
     }
+
+    async Task<DateTimeOffset?> IQueueControl.NextDue(CancellationToken cancellationToken)
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        var now = Clock.GetUtcNow();
+        var open = Mine(scope.ServiceProvider.GetRequiredService<TDb>()).Where(row => row.DoneAt == null && row.DeadAt == null);
+
+        // Work that is due but leased, for example by a host that is gone, waits for the end of the lease.
+        var due = await open.Where(row => row.DueAt > now && (row.LeaseUntil == null || row.LeaseUntil <= row.DueAt))
+            .MinAsync(row => (DateTimeOffset?)row.DueAt, cancellationToken);
+        var free = await open.Where(row => row.LeaseUntil > now && row.LeaseUntil > row.DueAt)
+            .MinAsync(row => row.LeaseUntil, cancellationToken);
+        return due is null || free < due ? free : due;
+    }
+
+    async Task IQueueControl.Clear(CancellationToken cancellationToken)
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        await Clear(scope.ServiceProvider.GetRequiredService<TDb>(), cancellationToken);
+    }
+
+    private protected virtual Task Clear(TDb db, CancellationToken cancellationToken) => Mine(db).ExecuteDeleteAsync(cancellationToken);
 
     /// <summary>Deletes what was finished before the given time, at most <paramref name="max"/> rows, and returns how many.</summary>
     protected virtual Task<int> DeleteDone(TDb db, DateTimeOffset before, int max, CancellationToken cancellationToken) =>

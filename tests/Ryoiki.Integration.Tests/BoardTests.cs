@@ -324,10 +324,12 @@ internal sealed class BoardApp : IAsyncDisposable
 
     public string Connection { get; }
 
+    public IServiceProvider Services => _services;
+
     public static async Task<BoardApp> Start(
         Postgres postgres, BatchPlan? plan = null, Action<DbContextOptionsBuilder>? options = null,
         Action<NpgsqlDbContextOptionsBuilder>? database = null, HoldPlan? hold = null, Action<WorkerOptions>? workers = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null, Action<IServiceCollection>? replace = null)
     {
         var connection = await postgres.CreateDatabase();
         var services = new ServiceCollection().AddLogging().AddSingleton(plan ?? new BatchPlan((_, _) => []))
@@ -342,6 +344,7 @@ internal sealed class BoardApp : IAsyncDisposable
             options.Enabled = false;
             workers?.Invoke(options);
         });
+        replace?.Invoke(services);
         var app = new BoardApp(connection, services.BuildServiceProvider());
         await app.In(async provider =>
         {
