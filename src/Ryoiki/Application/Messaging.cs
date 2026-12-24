@@ -156,6 +156,12 @@ public sealed record EventSubscription(
         services.GetService<ILoggerFactory>()?.CreateLogger(typeof(EventSubscription));
 }
 
+/// <summary>
+/// A handler with <see cref="OnAttribute.EveryHost"/>. It has no <see cref="EventSubscription.Inbox"/>, and is not registered as a
+/// subscription, because a transport would call it on one host only.
+/// </summary>
+public sealed record HostSubscription(EventSubscription Handler);
+
 /// <summary>What the handlers of a module remember about events, saved together with what they do.</summary>
 public interface IInbox
 {

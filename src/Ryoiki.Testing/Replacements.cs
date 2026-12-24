@@ -21,7 +21,11 @@ public static class Replacements
     {
         // In place of the inbox, which belongs to the unit of work of the real handler.
         var handled = new ConcurrentDictionary<Guid, bool>();
-        return services.Replace<EventSubscription>("handler", handler, subscription => subscription.Handler, subscription => subscription with
+        return services.Any(service => !service.IsKeyedService && service.ImplementationInstance is HostSubscription { Handler: var every } && every.Handler == handler)
+            ? services.Replace<HostSubscription>("handler", handler, subscription => subscription.Handler.Handler, subscription => new(Replaced(subscription.Handler)))
+            : services.Replace<EventSubscription>("handler", handler, subscription => subscription.Handler, Replaced);
+
+        EventSubscription Replaced(EventSubscription subscription) => subscription with
         {
             Deliver = async (provider, envelope, cancellationToken) =>
             {
@@ -38,7 +42,7 @@ public static class Replacements
 
                 return new Delivery.Done();
             },
-        });
+        };
     }
 
     /// <summary>

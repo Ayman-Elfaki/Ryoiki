@@ -422,14 +422,22 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
 
         _message = @event;
         var attribute = @event.Attribute("EventAttribute")!;
+        var everyHost = type.Attribute("OnAttribute")?.Named<bool>("EveryHost") == true;
         return Background(Handle()) is { } model
-            ? model.Outcome == Outcome.Decisions
+            ? everyHost && model.Outcome is Outcome.Decision or Outcome.Decisions
+                ? Fail(type, "runs on every host, so each of them would save its decision. Decide in a handler that runs once")
+            : everyHost && model.Arguments.FirstOrDefault(argument => argument.Kind is ArgumentKind.JobScheduler or ArgumentKind.UnitOfWork) is { } saved
+                ? Fail(type, $"runs on every host, so each of them would {(saved.Kind == ArgumentKind.JobScheduler ? "queue the same job" : "save the same")}. Do that in a handler that runs once")
+            : everyHost && model.GaveUp is not null
+                ? Fail(type, "has a GaveUp, but runs on every host, so each of them could raise the same event. The log says when a host has given up")
+            : model.Outcome == Outcome.Decisions
                 ? Fail(type, "handles an event, so everything it decides must commit together. Return AllOrNothing() of the list or a tuple, or queue a job for each")
                 : model with
                 {
                     Kind = HandlerKind.Event,
                     EventName = attribute.ConstructorArguments[0].Value as string ?? "",
                     EventVersion = DomainParser.Version(attribute),
+                    EveryHost = everyHost,
                 }
             : null;
     }

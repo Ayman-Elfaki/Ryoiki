@@ -145,6 +145,8 @@ Nothing has been published yet. Until 1.0, any version may break.
 - `Validate` can take services and be asynchronous. It then runs after the policies about the user and the message.
 - `[Traced]` on a property of a message adds it to the trace.
 - `[Feature(Verb.Query, "/orders/search")]` answers the HTTP method `QUERY`: a read that takes its query from the body.
+- `[On(EveryHost = true)]` runs an event handler on every host, for example to empty a cache. `WorkerOptions.EveryHost` says whether a
+  host without workers does so too.
 - `[On(IfMissing = Otherwise.Ignore, IfLate = Otherwise.Ignore)]` lets a workflow ignore an event that finds no instance, or that none of
   its states will handle any more.
 - `[Workflow(History = true)]` keeps every step of a workflow with its cause, and `[Workflow(KeepEnded = "30.00:00:00")]` deletes

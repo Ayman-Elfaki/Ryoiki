@@ -82,7 +82,7 @@ What is different although it looks the same:
 | [Order within a group][w-messaging-partitioning] | `DurablePartitionedSlotExpansionCompliance` | `Key` of a job or event, on all hosts and also across retries | `OrderTests` |
 | [Work for one host at a time][w-messaging-exclusive-node-processing] | `exclusive_listeners` | `Key`, or the one lane that events and queues have on each host | `OrderTests`, `MessagingTests` |
 | [Headers][w-messaging-header-propagation], correlation, user name | `correlation_id_from_request_through_to_message_context` | The trace, `IWorkContext` | `MessagingTests`, `SurroundingsTests`, `ContextTests` |
-| [Broadcast to all nodes][w-messaging-broadcast-to-all-nodes] | `broadcast_to_all_nodes` | None | An event is handled once, whatever the number of hosts. To empty a cache on all of them, use a cache library that tells the other hosts. The one that Microsoft ships for `HybridCache` does not |
+| [Broadcast to all nodes][w-messaging-broadcast-to-all-nodes] | `broadcast_to_all_nodes` | `[On(EveryHost = true)]`. Every host reads the outbox for itself | `EveryHostTests` |
 | [Messages from a table of another system][w-messaging-transports-external-tables] | `external_table_polling_lock` | None | A recurring job that loads what is new does the same |
 | [Listeners][w-messaging-listeners], [subscriptions][w-messaging-subscriptions], [routing][w-messaging-policies], [topics][w-messaging-broadcast-to-topic], [endpoints][w-messaging-endpoint-operations], [sending failures][w-messaging-sending-error-handling] | `TransportCompliance` | None | They belong to brokers, which are [not covered](#what-is-not-covered) |
 
@@ -104,7 +104,7 @@ What is different although it looks the same:
 | Dead letters: remove secrets before they are stored | `dead_letter_interceptor` | None | Nothing is copied: dead work is the row that was there all the time. Do not put a secret into an event, a job or the text of an exception |
 | [`Fault<T>`][w-handlers-error-handling] when a message is given up | `DurableFaultPublishingCompliance` | `GaveUp` returns an event, saved together with the end of the work | `FailureTests`, `DurabilityTests` |
 | [Clearing and keeping messages][w-durability-managing] | `MessageStoreCompliance` | `KeepDone`, `KeepDead`. The tables come with the migrations of the module | `MessagingTests`, `DeadWorkTests` |
-| [Roles of nodes][w-durability-node-roles] | `warmup_node_role_assignment_4569` | `WorkerOptions.Enabled` for a host that only answers requests | `ScheduleTests` |
+| [Roles of nodes][w-durability-node-roles] | `warmup_node_role_assignment_4569` | `WorkerOptions.Enabled` for a host that only answers requests, and `EveryHost` for whether it still hears of events | `ScheduleTests`, `EveryHostTests` |
 | [Leaders][w-tutorials-leader-election], agents | `LeadershipElectionCompliance`, `NodePersistenceCompliance` | None | Leases need no leader |
 | [Budgets for connections][w-durability-connection-budgets] | `connection_budgets_tests` | None | They depend on the server. Npgsql has metrics for its pool |
 | [Actors][w-durability-actors] ([tutorial][w-tutorials-actors]) | `ActorTests` | None | A workflow with a `Key` on its events does the same work without a place in memory |
@@ -202,8 +202,6 @@ Ryoiki leaves these to others on purpose:
 | A database for each [tenant][w-tutorials-multi-tenancy] | One schema for each module, and each commit in one of them. Rows can be kept [apart](concepts.md#rows-that-not-everyone-may-see) |
 | [Native AOT][w-aot], [serverless][w-serverless] | EF Core builds its queries at run time, and the workers need a host that stays |
 | [gRPC][w-grpc], [SignalR][w-messaging-transports-signalr], [AI][w-ai], [F#][w-tutorials-fsharp], [Bobcat][w-testing-with-bobcat] | Outside of what Ryoiki is for. Each of them can call the `Handler` of a feature |
-
-This would fit, but does not exist yet: an event that reaches every host.
 
 [w-ai]: https://github.com/JasperFx/wolverine/blob/V7.4.3/docs/guide/ai.md
 [w-analyzers]: https://github.com/JasperFx/wolverine/blob/V7.4.3/docs/guide/analyzers/index.md

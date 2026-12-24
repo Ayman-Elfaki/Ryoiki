@@ -128,6 +128,12 @@ public sealed class OnAttribute : Attribute
     /// tried again in any case.
     /// </summary>
     public Otherwise IfLate { get; set; }
+
+    /// <summary>
+    /// On a static class: the handler runs on every host and not only on one of them, for example to empty a cache in memory. A host that is
+    /// down misses the event, because what it held in memory is gone as well.
+    /// </summary>
+    public bool EveryHost { get; set; }
 }
 
 /// <summary>What becomes of an event that a workflow cannot handle.</summary>

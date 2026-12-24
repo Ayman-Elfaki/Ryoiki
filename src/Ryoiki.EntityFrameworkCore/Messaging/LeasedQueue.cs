@@ -10,6 +10,12 @@ public sealed class WorkerOptions
     /// <summary>Turn off to drive the queues yourself, as tests do.</summary>
     public bool Enabled { get; set; } = true;
 
+    /// <summary>
+    /// Whether the handlers with <see cref="OnAttribute.EveryHost"/> run on this host. The same as <see cref="Enabled"/> if not set. A host
+    /// that only answers requests turns the workers off and this on, because it has caches as well.
+    /// </summary>
+    public bool? EveryHost { get; set; }
+
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(1);
 
     /// <summary>
@@ -523,7 +529,7 @@ public abstract class LeasedQueue<TDb, TRow>(
                 }
 
                 _pause.Add(delivery ?? batch);
-                WorkObserver.Current?.Invoke(db.Module, row, delivery ?? batch);
+                WorkObserver.Current?.Invoke(new(db.Module, row, row.Attempts, delivery ?? batch));
             }
 
             if (done.Count == 0)
@@ -632,7 +638,7 @@ public abstract class LeasedQueue<TDb, TRow>(
             await ReturnPermit(db, permit);
         }
 
-        WorkObserver.Current?.Invoke(db.Module, row, delivery);
+        WorkObserver.Current?.Invoke(new(db.Module, row, row.Attempts, delivery));
         return true;
     }
 

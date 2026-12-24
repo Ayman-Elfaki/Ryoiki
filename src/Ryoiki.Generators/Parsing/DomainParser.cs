@@ -311,6 +311,11 @@ internal static class WorkflowParser
             return Fail($"must return a Decision about {workflow.Name}");
         }
 
+        if (on.Named<bool>("EveryHost"))
+        {
+            return Fail("cannot run on every host, because there is only one instance of the workflow. EveryHost is for event handlers of their own");
+        }
+
         var (ignoresMissing, ignoresLate) = (Ignores(on, "IfMissing"), Ignores(on, "IfLate"));
         if (isStart && (ignoresMissing ?? ignoresLate) is not null)
         {

@@ -65,6 +65,9 @@ public static class ModuleRegistration
 
         AddPump<TDb, OutboxDispatcher<TDb>>(services);
         AddPump<TDb, JobRunner<TDb>>(services);
+        services.AddSingleton<HostListener<TDb>>();
+        services.AddSingleton<IHostListener>(provider => provider.GetRequiredService<HostListener<TDb>>());
+        services.AddSingleton<IHostedService>(provider => provider.GetRequiredService<HostListener<TDb>>());
         foreach (var queue in queues)
         {
             services.AddKeyedSingleton(queue, (provider, _) => ActivatorUtilities.CreateInstance<JobRunner<TDb>>(provider, queue));

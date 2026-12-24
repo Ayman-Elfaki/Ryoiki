@@ -28,6 +28,8 @@ Assert.Equal("send-receipt", Assert.Single(work.Jobs).Name);
 - What was due before the action is done first and does not count.
 - The test fails if any attempt fails, and says which and why. With `allowFailures: true` they are in `work.Failures` instead.
 - What a rule skips is no failure. Its outcome is a `Done` with the reason in `Skipped`.
+- Handlers that run on [every host](concepts.md#on-every-host) run too. Their attempts have the name of the `Handler`, and do not count as those of the
+  event, so they are in `Attempts` and `Failures` but not in `Events`.
 - `Attempts` has every attempt in order, `Events` and `Jobs` the last one of each. `Read<T>()` returns the event or the arguments.
 - Tests that run at the same time do not see each other's work, as long as each has its own database.
 

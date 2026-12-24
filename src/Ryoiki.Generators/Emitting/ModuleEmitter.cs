@@ -164,7 +164,9 @@ internal static class ModuleEmitter
                 code.Line($"services.AddScoped<{type}.Handler>();");
                 break;
             case HandlerKind.Event:
-                Subscription(code, handler.EventName, handler.EventVersion, $"{module}.{handler.Type.LocalName}", $"{type}.Deliver", $"EventType = typeof({handler.Message})", Inbox(database), OnError(handler.OnError), GaveUp());
+                Subscription(
+                    code, handler.EveryHost, handler.EventName, handler.EventVersion, $"{module}.{handler.Type.LocalName}", $"{type}.Deliver", $"EventType = typeof({handler.Message})",
+                    handler.EveryHost ? null : Inbox(database), OnError(handler.OnError), GaveUp());
                 break;
             default:
                 Job(code, module, handler.JobName, handler.Cron, handler.EveryTicks, $"{type}.Run", handler.Queue, handler.Message is null ? null : $"ArgsType = typeof({handler.Message})", TimeZone(), Key(), Unique(), ExpiresAfter(), Timeout(), Batch(), OnError(handler.OnError), GaveUp());
@@ -192,7 +194,7 @@ internal static class ModuleEmitter
         foreach (var group in HandlerEmitter.EventGroups(workflow))
         {
             Subscription(
-                code, group.Key.EventName, group.Key.EventVersion, $"{module}.{workflow.Type.LocalName}",
+                code, false, group.Key.EventName, group.Key.EventVersion, $"{module}.{workflow.Type.LocalName}",
                 $"{runtime}.{HandlerEmitter.EventMethod(workflow, group.Key.Event)}", $"EventType = typeof({group.Key.Event})", Inbox(database), OnError(workflow.OnError));
         }
 
@@ -210,8 +212,8 @@ internal static class ModuleEmitter
     /// <summary>An object initializer with whatever there is to set.</summary>
     private static string With(params string?[] values) => values.Where(value => value is not null).ToList() is { Count: > 0 } set ? $" {{ {string.Join(", ", set)} }}" : "";
 
-    private static void Subscription(CodeWriter code, string @event, int version, string handler, string method, params string?[] values) => code.Line(
-        $"services.AddSingleton(new global::Ryoiki.EventSubscription({@event.Literal()}, {version}, {handler.Literal()}, static (provider, envelope, cancellationToken) => {method}(provider, envelope, {handler.Literal()}, cancellationToken)){With(values)});");
+    private static void Subscription(CodeWriter code, bool everyHost, string @event, int version, string handler, string method, params string?[] values) => code.Line(
+        $"services.AddSingleton(new global::Ryoiki.{(everyHost ? "HostSubscription(new global::Ryoiki." : "")}EventSubscription({@event.Literal()}, {version}, {handler.Literal()}, static (provider, envelope, cancellationToken) => {method}(provider, envelope, {handler.Literal()}, cancellationToken)){With(values)}{(everyHost ? ")" : "")});");
 
     private static void Job(CodeWriter code, string module, string name, string? cron, long every, string method, string? queue, params string?[] values) => code.Line(
         $"services.AddSingleton(new global::Ryoiki.JobDefinition({module.Literal()}, {name.Literal()}, {cron.Literal()}, {(every > 0 ? $"global::System.TimeSpan.FromTicks({every}L)" : "null")}, {method}{(queue is null ? "" : $", {queue.Literal()}")}){With(values)});");

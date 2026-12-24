@@ -137,7 +137,7 @@ internal sealed record HandlerModel(
     string JobName = "", string? Cron = null, long EveryTicks = 0, string? Queue = null, bool ArgsArePublic = false,
     EquatableArray<FailureRuleModel> OnError = default, string? GaveUp = null,
     string? TimeZone = null, JobKeyModel? Key = null, long ExpiresAfterTicks = 0, long TimeoutTicks = 0, int Batch = 0,
-    EquatableArray<TracedModel> Traced = default, EquatableArray<string> Behaviors = default);
+    EquatableArray<TracedModel> Traced = default, EquatableArray<string> Behaviors = default, bool EveryHost = false);
 
 /// <summary>What a job is about.</summary>
 /// <param name="Property">The property of its arguments, as it is written in C#.</param>

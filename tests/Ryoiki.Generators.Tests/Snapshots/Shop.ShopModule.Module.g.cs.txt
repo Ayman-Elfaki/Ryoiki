@@ -35,6 +35,7 @@ partial class ShopModule
         services.AddScoped<global::Shop.CartNews.Handler>();
         services.AddSingleton(new global::Ryoiki.JobDefinition("shop", "limits", null, global::System.TimeSpan.FromTicks(36000000000L), global::Shop.CheckLimits.Run) { OnError = [new(global::Ryoiki.Reaction.GiveUp, Exception: typeof(global::System.InvalidOperationException))], GaveUp = global::Shop.CheckLimits.OnGaveUp });
         services.AddScoped<global::Shop.CloseCart.Handler>();
+        services.AddSingleton(new global::Ryoiki.HostSubscription(new global::Ryoiki.EventSubscription("shop.closed", 1, "shop.ForgetCart", static (provider, envelope, cancellationToken) => global::Shop.ForgetCart.Deliver(provider, envelope, "shop.ForgetCart", cancellationToken)) { EventType = typeof(global::Shop.Closed), OnError = [new(global::Ryoiki.Reaction.Skip, Exception: typeof(global::System.TimeoutException))] }));
         services.AddScoped<global::Shop.GetCart.Handler>();
         services.AddScoped<global::Shop.LabelCart.Handler>();
         services.AddSingleton(new global::Ryoiki.JobDefinition("shop", "nudge", null, null, global::Shop.Nudge.Run) { ArgsType = typeof(global::Shop.Nudge.Args), Key = static args => global::Ryoiki.JobKey.Of(((global::Shop.Nudge.Args)args).Cart), Unique = true, ExpiresAfter = global::System.TimeSpan.FromTicks(864000000000L) });

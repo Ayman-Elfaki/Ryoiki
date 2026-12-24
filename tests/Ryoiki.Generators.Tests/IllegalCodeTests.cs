@@ -446,6 +446,13 @@ public sealed class IllegalCodeTests
     [InlineData("RYK010", "[On(IfMissing = Otherwise.Fail)] public Decision<Gone> Leave", "[On(IfMissing = Otherwise.Fail, IfLate = Otherwise.Fail)] public Decision<Gone> Leave", "[On] public Decision<Gone> Leave", "[On(IfLate = Otherwise.Ignore)] public Decision<Gone> Leave")]
     [InlineData("RYK010", "[On(IfMissing = Otherwise.Ignore, IfLate = Otherwise.Ignore)] public Decision<Here> Stay", "[On(IfMissing = Otherwise.Ignore)] public Decision<Here> Again(Closed closed) => this; [On(IfMissing = Otherwise.Ignore, IfLate = Otherwise.Ignore)] public Decision<Here> Stay")]
     [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [On(IfMissing = Otherwise.Ignore)] public static partial class Hear { static void Handle(Closed closed) { } }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [On(EveryHost = true, IfLate = Otherwise.Ignore)] public static partial class Hear { static void Handle(Closed closed) { } }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [On(EveryHost = true)] public static partial class Hear { static Decision<Cart.Open> Handle(Closed closed) => Cart.Start(closed.CartId); }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [On(EveryHost = true)] public static partial class Hear { static IReadOnlyList<Decision<Cart.Open>> Handle(Closed closed) => [Cart.Start(closed.CartId)]; }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [On(EveryHost = true)] public static partial class Hear { static void Handle(Closed closed, IJobScheduler jobs) { } }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [On(EveryHost = true)] public static partial class Hear { static void Handle(Closed closed, AddItem.Handler other) { } }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [On(EveryHost = true)] public static partial class Hear { static void Handle(Closed closed) { } static IEvent? GaveUp(Failure failure) => null; }")]
+    [InlineData("RYK010", "[On] public static Decision<Here> Begin", "[On(EveryHost = true)] public static Decision<Here> Begin")]
     [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [On(After = \"01:00:00\")] public static partial class Hear { static void Handle(Closed closed) { } }")]
     [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [On(Key = \"CartId\")] public static partial class Hear { static void Handle(Closed closed) { } }")]
     // An event that comes after the workflow was deleted finds none.

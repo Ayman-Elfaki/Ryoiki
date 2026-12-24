@@ -601,6 +601,32 @@ that only the new hosts have never sees it. So deploy the handler of a new event
 
 The class name of a handler is its identity. Renaming it while events are in flight can run it twice.
 
+### On every host
+
+A handler runs once, on one of the hosts. What a host keeps in its own memory concerns each of them:
+
+```csharp
+[On(EveryHost = true)]
+public static partial class ForgetPrice
+{
+    static void Handle(PriceChanged changed, PriceCache cache) => cache.Remove(changed.Sku);
+}
+```
+
+Each host reads the events of its modules for itself, so there is no list of hosts that someone has to keep.
+
+- It comes at least once to every host that runs. One that starts gets the events of the last minute and those
+  that are not done yet, but nothing older, because its memory is still empty. One that could not reach the database for a while gets what it has missed. Nothing is remembered across a restart.
+- It usually comes at once on the host that raised the event, and within `PollInterval` on the others. It does not wait for the handlers that run
+  once, or they for it, so do not rely on an order between them.
+- What fails is tried again on that host alone, by the same rules as any other handler. When its attempts are over there is only a line in
+  the log: nothing is dead, and nobody can retry it. So give what is in the cache an end as well.
+- It cannot decide anything, queue a job or have a `GaveUp`, because every host would do that. It has no record in the inbox either.
+- A host that only answers requests has caches too, but `Enabled = false` turns this off with the workers. Say
+  `workers.EveryHost = true` to leave it on. A host that does neither logs a warning.
+- `KeepDone` must be at least a minute, or the host does not start.
+- A [transport](extending.md#replaceable-services) of your own does not get these handlers. They always read the database.
+
 ### What goes along
 
 An event or job runs later and elsewhere, without the request that caused it. `IWorkContext` is a service that knows more, in features

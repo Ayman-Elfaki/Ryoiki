@@ -179,6 +179,11 @@ internal static class Sources
             static IEnumerable<Decision<Cart.Open>> Handle([Load<Limited>(Max = 10)] IReadOnlyList<Cart.Open> carts) => [];
         }
 
+        [On(EveryHost = true), OnError<TimeoutException>(Reaction.Skip), Watched] public static partial class ForgetCart
+        {
+            static void Handle(Closed closed, IClockFace face) { }
+        }
+
         [Job("nudge", Key = nameof(Args.Cart), Unique = true, UniqueFor = "01:00:00", ExpiresAfter = "1.00:00:00"), Watched] public static partial class Nudge
         {
             public sealed record Args(CartId Cart, string Text);

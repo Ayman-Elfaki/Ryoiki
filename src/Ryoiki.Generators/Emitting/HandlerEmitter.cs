@@ -236,7 +236,9 @@ internal static class HandlerEmitter
             {
                 code.Line($"var message = envelope.Read<{model.Message}>();");
                 Traced(code, model.Traced);
-                code.Line(Once(module, "Execute(services, message, cancellationToken)", Wrap(code, module.WorkBehaviors.Concat(model.Behaviors), model.Message!)));
+
+                // Without a database there is nothing that remembers it, and then it runs wherever the event comes.
+                code.Line(Once(model.EveryHost ? module with { Database = null } : module, "Execute(services, message, cancellationToken)", Wrap(code, module.WorkBehaviors.Concat(model.Behaviors), model.Message!)));
             }
 
             code.Line();

@@ -16,6 +16,9 @@ public sealed record WorkAttempt(string Module, string Name, int? Version, Guid 
 {
     public bool IsEvent => Version is not null;
 
+    /// <summary>The handler, if it is one with <see cref="OnAttribute.EveryHost"/>, which has attempts of its own. Null otherwise.</summary>
+    public string? Handler { get; init; }
+
     /// <summary>The event, or the arguments of the job.</summary>
     public T Read<T>() => Payload is not null && JsonSerializer.Deserialize<T>(Payload, StoredJson.Options) is { } value
         ? value
@@ -30,7 +33,7 @@ public sealed record WorkAttempt(string Module, string Name, int? Version, Guid 
             Delivery.Retry retry => $"failed: {retry.Reason}",
             Delivery.Dead dead => $"dead: {dead.Reason}",
         };
-        return $"{(IsEvent ? "Event" : "Job")} {Name} of {Module}, attempt {Attempt}, {outcome}";
+        return $"{(IsEvent ? "Event" : "Job")} {Name} of {Module}{(Handler is null ? "" : $" for {Handler}")}, attempt {Attempt}, {outcome}";
     }
 }
 
@@ -62,7 +65,7 @@ public sealed class TrackedWork
     public override string ToString() => Attempts is [] ? "Nothing ran." : string.Join('\n', Attempts);
 
     private IEnumerable<WorkAttempt> Last(bool isEvent) =>
-        Attempts.Where(attempt => attempt.IsEvent == isEvent).GroupBy(attempt => attempt.Id).Select(attempts => attempts.Last());
+        Attempts.Where(attempt => attempt.IsEvent == isEvent && attempt.Handler is null).GroupBy(attempt => attempt.Id).Select(attempts => attempts.Last());
 }
 
 /// <summary>Tells a test what an action has set in motion.</summary>
@@ -77,10 +80,11 @@ public static class Tracking
     public static async Task<TrackedWork> Track(
         this IServiceProvider services, Func<Task> action, bool allowFailures = false, CancellationToken cancellationToken = default)
     {
-        if (services.GetRequiredService<WorkerOptions>().Enabled)
+        var workers = services.GetRequiredService<WorkerOptions>();
+        if (workers.Enabled || (workers.EveryHost == true && services.GetServices<HostSubscription>().Any()))
         {
             throw new InvalidOperationException(
-                "The workers would run events and jobs that nobody tracks. Turn them off with ConfigureWorkers(w => w.Enabled = false).");
+                "The workers would run events and jobs that nobody tracks. Turn them off with ConfigureWorkers(w => w.Enabled = false), and do not turn EveryHost on.");
         }
 
         await services.RunDueWork(cancellationToken);
@@ -88,16 +92,16 @@ public static class Tracking
         // Several jobs of one queue can end at the same time.
         var attempts = new ConcurrentQueue<WorkAttempt>();
         var outer = WorkObserver.Current;
-        WorkObserver.Current = (module, row, delivery) =>
+        WorkObserver.Current = work =>
         {
-            var (version, payload) = row switch
+            var (version, payload) = work.Row switch
             {
                 OutboxRow raised => ((int?)raised.EventVersion, raised.Payload),
                 JobRow job => (null, job.Args),
                 _ => (null, null),
             };
-            attempts.Enqueue(new(module, row.Name, version, row.Id, row.Attempts, payload, delivery));
-            outer?.Invoke(module, row, delivery);
+            attempts.Enqueue(new(work.Module, work.Row.Name, version, work.Row.Id, work.Attempt, payload, work.Outcome) { Handler = work.Handler });
+            outer?.Invoke(work);
         };
 
         // It need not be reset: what an asynchronous method sets is gone when it ends.

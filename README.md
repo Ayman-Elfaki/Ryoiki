@@ -92,7 +92,7 @@ app.MapRyoiki();
 | `[Load]`, `[Load<TSpecification>]` | parameter | Load by ID or by rule. The commit fails if it changed in the meantime |
 | `[Require<TPolicy>]`, `[Public]` | feature | Who may call it. An endpoint needs one of them |
 | `[Service]` | class | Pure domain service, or a service in the container |
-| `[On]` | class or workflow method | React to an event, or to time passing |
+| `[On]` | class or workflow method | React to an event, or to time passing. A class can do so on every host |
 | `[Job(name)]` | static class | Scheduled or queued work |
 | `[Workflow]` | record | A persisted process driven by events |
 | `[Behavior]`, `[ModuleContribution]`, `[RyoikiHost]` | attribute, assembly | Extension and host wiring |

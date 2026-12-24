@@ -6,12 +6,15 @@ namespace Ryoiki.Testing;
 /// <summary>Drives outboxes and jobs by hand. Turn the workers off with <c>ConfigureWorkers(w => w.Enabled = false)</c>.</summary>
 public static class BackgroundWork
 {
-    /// <summary>Runs everything that is due in every module, including what that work causes in turn.</summary>
+    /// <summary>
+    /// Runs everything that is due in every module, including what that work causes in turn, and the handlers for every host.
+    /// </summary>
     /// <returns>How many events and jobs were processed.</returns>
     public static async Task<int> RunDueWork(this IServiceProvider services, CancellationToken cancellationToken = default)
     {
         const int limit = 1000;
         var pumps = services.GetServices<IModulePump>().ToList();
+        var listeners = services.GetServices<IHostListener>().ToList();
         var total = 0;
         for (var round = 0; round < limit; round++)
         {
@@ -19,6 +22,11 @@ public static class BackgroundWork
             foreach (var pump in pumps)
             {
                 settled += await pump.RunOnce(cancellationToken);
+            }
+
+            foreach (var listener in listeners)
+            {
+                settled += await listener.RunOnce(cancellationToken);
             }
 
             if (settled == 0)
@@ -53,6 +61,8 @@ public static class BackgroundWork
                 next = await queue.NextDue(cancellationToken) is { } due && due < next ? due : next;
             }
 
+            next = services.GetServices<IHostListener>().Min(listener => listener.NextDue) is { } again && again < next ? again : next;
+
             setClock(next);
             if (clock.GetUtcNow() < next)
             {
@@ -74,6 +84,11 @@ public static class BackgroundWork
         foreach (var queue in services.Queues())
         {
             await queue.Clear(cancellationToken);
+        }
+
+        foreach (var listener in services.GetServices<IHostListener>())
+        {
+            listener.Clear();
         }
     }
 
