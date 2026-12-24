@@ -1,8 +1,10 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Boards;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -64,6 +66,88 @@ public sealed class DataTests(Postgres postgres)
             await Assert.ThrowsAsync<JsonException>(() => remind.Run(services, "{}", Token));
             return Assert.IsType<Delivery.Done>(await remind.Run(services, """{"What":"x"}""", Token));
         });
+    }
+
+    [Theory]
+    [InlineData("0.1", true)]
+    [InlineData("0.10000000000000000001", false)]
+    [InlineData("-79228162514264337593543950335", true)]
+    public void Bounds_of_a_decimal_are_exact(string value, bool isFine) =>
+        Assert.Equal(isFine, Rate.Parse(decimal.Parse(value, CultureInfo.InvariantCulture)).Succeeded);
+
+    [Fact]
+    public void Bounds_are_of_the_type_of_the_value()
+    {
+        Assert.True(Exact.Parse(9007199254740992).Succeeded);
+        Assert.False(Exact.Parse(9007199254740993).Succeeded);
+
+        // As a double, 0.7f is less than 0.7 and 0.1f more than 0.1.
+        Assert.All([0.1f, 0.7f], value => Assert.True(Share.Parse(value).Succeeded));
+        Assert.All([0.09999999f, 0.70000005f, float.NaN], value => Assert.False(Share.Parse(value).Succeeded));
+        Assert.True(Little.Parse(double.MinValue).Succeeded);
+    }
+
+    [Fact]
+    public async Task The_document_has_the_same_bounds()
+    {
+        await using var server = await Server(openApi: true);
+        var document = await server.GetTestClient().GetFromJsonAsync<JsonElement>("/openapi/v1.json", Token);
+        Assert.Equal("9007199254740992", document.GetProperty("components").GetProperty("schemas").GetProperty("Exact").GetProperty("maximum").GetRawText());
+    }
+
+    [Fact]
+    public void Messages_are_the_same_on_every_server()
+    {
+        var before = CultureInfo.CurrentCulture;
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.NumberFormat.NumberDecimalSeparator = ",";
+        try
+        {
+            CultureInfo.CurrentCulture = culture;
+            Assert.All([Message(Rate.Parse(1)), Message(Share.Parse(0)), Message(Little.Parse(1))], message => Assert.EndsWith("0.1.", message));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = before;
+        }
+
+        static string Message<T>(Result<T> result) where T : notnull =>
+            Assert.Single(Assert.IsType<Error.Validation>(result.TryGetValue(out Error? error) ? error : null).Violations).Message;
+    }
+
+    /// <summary>What reads the request before this server, such as a proxy, could go by the other one.</summary>
+    [Theory]
+    [InlineData("""{"count":1,"count":2}""", "count")]
+    [InlineData("""{"count":1,"Count":1}""", "count")]
+    [InlineData("""{"extra":{"first":"a","First":"b"}}""", "extra")]
+    [InlineData("""{"moods":{"Calm":1,"Calm":2}}""", "moods")]
+    public async Task A_property_that_is_given_twice_is_refused(string json, string path)
+    {
+        await using var server = await Server();
+        var response = await server.GetTestClient().PostAsync("/readings", new StringContent(json, Encoding.UTF8, "application/json"), Token);
+        var errors = (await response.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("errors");
+        Assert.Equal([path], errors.EnumerateObject().Select(error => error.Name));
+        Assert.Single(errors.GetProperty(path).EnumerateArray());
+    }
+
+    [Fact]
+    public async Task Properties_given_twice_are_found_at_any_depth_and_without_effect_if_nobody_reads_them()
+    {
+        await using var server = await Server();
+        async Task<string> Send(string url, string json) => await (await server.GetTestClient().PostAsync(
+            url, new StringContent(json, Encoding.UTF8, "application/json"), Token)).Content.ReadAsStringAsync(Token);
+
+        Assert.Contains("inner.number", await Send("/defaults/1", """{"inner":{"number":1,"number":2}}"""));
+        Assert.Contains("\"1 ", await Send("/defaults/1", """{"size":3,"size":4,"unknown":1,"unknown":2}"""));
+    }
+
+    /// <summary>A host that wants a login everywhere means what does not say anything else.</summary>
+    [Fact]
+    public async Task Public_endpoints_stay_open_when_the_host_wants_a_login()
+    {
+        await using var server = await Server(needsLogin: true);
+        Assert.Equal(HttpStatusCode.OK, (await server.GetTestClient().GetAsync("/survey?numbers=2", Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await server.GetTestClient().GetAsync("/members", Token)).StatusCode);
     }
 
     [Fact]
@@ -239,7 +323,7 @@ public sealed class DataTests(Postgres postgres)
 
     private static StringContent Json(string json) => new(json, Encoding.UTF8, "application/json");
 
-    private static async Task<WebApplication> Server(bool openApi = false)
+    private static async Task<WebApplication> Server(bool openApi = false, bool needsLogin = false)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -247,7 +331,18 @@ public sealed class DataTests(Postgres postgres)
         builder.Services.AddOpenApi(options => options.AddRyoiki());
         BoardsModule.ConfigureServices(builder.Services);
         new RyoikiBuilder(builder.Services).UseDatabase((_, _) => { }).ConfigureWorkers(options => options.Enabled = false);
+        if (needsLogin)
+        {
+            builder.Services.AddAuthentication("token").AddBearerToken("token");
+            builder.Services.AddAuthorization(options => options.FallbackPolicy = new AuthorizationPolicyBuilder("token").RequireAuthenticatedUser().Build());
+        }
+
         var app = builder.Build();
+        if (needsLogin)
+        {
+            app.UseAuthentication().UseAuthorization();
+        }
+
         BoardsModule.MapEndpoints(app);
         if (openApi)
         {

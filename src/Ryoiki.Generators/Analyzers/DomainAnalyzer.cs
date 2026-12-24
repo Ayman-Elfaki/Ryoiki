@@ -104,9 +104,20 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
             return "has lengths that no text can satisfy";
         }
 
+        if (double.IsNaN(Named("Min", 0d)) || double.IsNaN(Named("Max", 0d)))
+        {
+            return "has a bound that is not a number";
+        }
+
         if (Named("Min", double.NegativeInfinity) > Named("Max", double.PositiveInfinity))
         {
             return "has a Min above its Max";
+        }
+
+        if (isNumber && Range(primitive.SpecialType) is var (least, most)
+            && (Named("Min", double.NegativeInfinity) > most || Named("Max", double.PositiveInfinity) < least))
+        {
+            return $"has a bound that no {primitive.Name} can meet";
         }
 
         try
@@ -122,6 +133,23 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
         T Named<T>(string name, T fallback) =>
             attribute.NamedArguments.FirstOrDefault(argument => argument.Key == name).Value.Value is T given ? given : fallback;
     }
+
+    private static (double Least, double Most) Range(SpecialType number) => number switch
+    {
+        SpecialType.System_SByte => (sbyte.MinValue, sbyte.MaxValue),
+        SpecialType.System_Byte => (byte.MinValue, byte.MaxValue),
+        SpecialType.System_Int16 => (short.MinValue, short.MaxValue),
+        SpecialType.System_UInt16 => (ushort.MinValue, ushort.MaxValue),
+        SpecialType.System_Int32 => (int.MinValue, int.MaxValue),
+        SpecialType.System_UInt32 => (uint.MinValue, uint.MaxValue),
+        SpecialType.System_Int64 => (long.MinValue, long.MaxValue),
+        SpecialType.System_UInt64 => (ulong.MinValue, ulong.MaxValue),
+        SpecialType.System_Single => (float.MinValue, float.MaxValue),
+        SpecialType.System_Double => (double.MinValue, double.MaxValue),
+
+        // The nearest double is already more than a decimal can hold, so this is the one before it.
+        _ => (-79228162514264328000000000000d, 79228162514264328000000000000d),
+    };
 
     private static void Aggregate(SymbolAnalysisContext context, INamedTypeSymbol type)
     {

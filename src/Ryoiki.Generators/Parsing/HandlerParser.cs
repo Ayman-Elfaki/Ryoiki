@@ -22,6 +22,9 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
     private readonly List<ArgumentModel> _arguments = [];
     private ITypeSymbol? _message;
 
+    /// <summary>What a valid feature shows its behaviors.</summary>
+    public WrappedFeature? Wrapped { get; private set; }
+
     public HandlerModel? Feature(AttributeData attribute)
     {
         _message = Message(type);
@@ -125,6 +128,11 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(type, unanswerable);
         }
 
+        if (compilation.GetTypeByMetadataName("Ryoiki.Success") is { } success)
+        {
+            Wrapped = new WrappedFeature(type, _message ?? success, response ?? success);
+        }
+
         return model with
         {
             Feature = new FeatureModel(
@@ -135,6 +143,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 model.Outcome == Outcome.Decision && respond is not null,
                 validate is not null,
                 (_message?.IsPublic() ?? true) && (response?.IsPublic() ?? true) && type.IsPublic(),
+                type.Has("PublicAttribute"),
                 policies.ToEquatable(),
                 behaviors.ToEquatable(),
                 wire.ToEquatable()),

@@ -72,7 +72,7 @@ internal static class DomainEmitter
                 code.Line(model.IsText
                     ? $"var problem = global::Ryoiki.ValueRules.Text(value, {model.MinLength}, {model.MaxLength}, {(model.Pattern is null ? "null" : "_pattern")});"
                     : model.IsNumber
-                        ? $"var problem = global::Ryoiki.ValueRules.Number((double)value, {model.Min}, {model.Max});"
+                        ? $"var problem = global::Ryoiki.ValueRules.Number({(model.Primitive is "double" or "float" ? "" : "(decimal)")}value, {model.Min}, {model.Max});"
                         : "string? problem = null;");
                 using (code.Block("if (problem is null)"))
                 {

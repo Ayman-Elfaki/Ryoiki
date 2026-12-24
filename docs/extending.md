@@ -21,7 +21,8 @@ public sealed class AuditBehavior<TMessage, TResponse>(AuditLog log) : IBehavior
 ```
 
 `next()` includes the commit, so its result is final. On a module class, the attribute applies to every feature in it.
-Behaviors of the module run outside those of the feature.
+Behaviors of the module run outside those of the feature. A constraint such as `where TMessage : IAudited` does not choose the
+features: one that does not meet it is an error (RYK010). Put the attribute only on those that do.
 
 ## Replaceable services
 

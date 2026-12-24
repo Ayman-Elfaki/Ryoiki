@@ -31,6 +31,7 @@ public static class FeatureEndpoints
         string route,
         string module,
         string feature,
+        bool isPublic,
         ReadRequest<TMessage> read,
         Func<IServiceProvider, TMessage, CancellationToken, Task<Result<TResponse>>> handle)
         where TMessage : notnull
@@ -47,6 +48,12 @@ public static class FeatureEndpoints
         });
 
         endpoint.WithName($"{module}.{feature}").WithTags(module);
+        if (isPublic)
+        {
+            // Says so to ASP.NET Core as well. Otherwise a host that asks everyone to sign in would also ask here.
+            endpoint.AllowAnonymous();
+        }
+
         FeatureDescriptions.Describe<TMessage, TResponse>(endpoint, hasBody);
     }
 

@@ -99,6 +99,15 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             found.Nested.Add((type, called));
         }
 
+        if (parser.Wrapped is { } wrapped)
+        {
+            found.Features.Add(wrapped);
+            if (BehaviorFit.Of(type).Select(behavior => BehaviorFit.Problem(behavior, wrapped, context.Compilation)).FirstOrDefault(misfit => misfit is not null) is { } misfit)
+            {
+                Report(type, $"{type.Name} {misfit}");
+            }
+        }
+
         // These names identify work in the database, so two of the same would silently pass for one.
         if (handler?.Kind == HandlerKind.Event || type.Has("WorkflowAttribute"))
         {
@@ -202,6 +211,15 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             Report(Rules.ModuleShape, stored, $"{stored.Name} needs a database for its aggregates or jobs, but {modules[0].Name} has no class deriving from ModuleDbContext");
         }
 
+        // Those of the module are around every feature.
+        foreach (var feature in modules.Count == 0 ? [] : found.Features)
+        {
+            foreach (var problem in BehaviorFit.Of(modules[0]).Select(behavior => BehaviorFit.Problem(behavior, feature, context.Compilation)).Where(problem => problem is not null))
+            {
+                Report(Rules.HandlerNames, feature.Type, $"{feature.Type.Name} {problem}");
+            }
+        }
+
         // Without a database nothing is committed, so nothing can be lost.
         foreach (var (outer, inner) in found.Databases.IsEmpty ? [] : found.Nested)
         {
@@ -249,6 +267,8 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         public ConcurrentBag<INamedTypeSymbol> Content { get; } = [];
 
         public ConcurrentBag<INamedTypeSymbol> Stored { get; } = [];
+
+        public ConcurrentBag<WrappedFeature> Features { get; } = [];
 
         public ConcurrentBag<(string Name, INamedTypeSymbol Type)> Names { get; } = [];
 

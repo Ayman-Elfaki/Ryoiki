@@ -107,9 +107,11 @@ internal sealed record HandlerModel(
     FeatureModel? Feature = null, string EventName = "", int EventVersion = 0,
     string JobName = "", string? Cron = null, long EveryTicks = 0, bool ArgsArePublic = false);
 
+/// <param name="IsPublic">Whether other assemblies can see it.</param>
+/// <param name="AllowsAnyone">Whether it is marked with <c>[Public]</c>.</param>
 internal sealed record FeatureModel(
     string? Verb, string? Route, bool Reads, string Response, bool HasRespond, bool HasValidate, bool IsPublic,
-    EquatableArray<PolicyModel> Policies, EquatableArray<string> Behaviors, EquatableArray<WireModel> Wire);
+    bool AllowsAnyone, EquatableArray<PolicyModel> Policies, EquatableArray<string> Behaviors, EquatableArray<WireModel> Wire);
 
 internal enum PolicyScope
 {

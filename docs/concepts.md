@@ -27,6 +27,9 @@ public sealed partial record Sku
 }
 ```
 
+`Min` and `Max` are exact for whole numbers and decimals of up to 15 digits. An attribute can only hold them as a `double`, so
+use `Check` for longer ones. `MinLength` and `MaxLength` count as `string.Length` does, where most emoji are two.
+
 `Check(T value, ref string? problem)` adds a rule. Stored values are read without validation, so making a rule stricter
 never locks you out of existing rows.
 
@@ -57,6 +60,9 @@ copies the new state onto the row that was loaded, so EF Core updates only colum
   one parent at a time: if it also stays where it was, the commit throws. Give a copy an ID of its own.
 - JSON that lacks a value is not restored with nulls. What you add to such a record later must be nullable or have a default,
   because older data does not have it. An event can also get a new version instead. Enums are stored by name.
+- Times are kept as exactly as the database can. PostgreSQL has microseconds, a tenth of what .NET has, so a time that was just
+  decided can differ in the last digit from the one that is loaded later.
+- A response cannot hold `NaN` or infinity, because JSON has no way to write them. It would be a 500, so make such a number nullable.
 - Requests are as strict. That includes the items of collections at any depth, also in dictionaries. Nulls are not found
   directly in a list that is itself the property of a state, in a generic record where the items are of a type parameter, and in
   a collection type that does not say whether its items may be null, such as a class deriving from `List<string>`.
@@ -111,7 +117,8 @@ A value means the same in the route, the query string and the body, and there is
 
 The message of a feature with a route can only be set through its parameters (RYK010).
 
-A feature with a route says who may call it: one or more `[Require<TPolicy>]`, which must all agree, or `[Public]`. A
+A feature with a route says who may call it: one or more `[Require<TPolicy>]`, which must all agree, or `[Public]`. `[Public]` also
+counts for ASP.NET Core: such an endpoint stays open under a fallback policy or `RequireAuthorization()` of the host. A
 policy about a state is asked about every aggregate loaded in that state. Leaving out both does not compile (RYK012).
 `SignedIn` is the one policy that comes with Ryoiki.
 

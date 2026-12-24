@@ -64,8 +64,8 @@ public static class OpenApiExtensions
         }
 
         static string? Bound(double value) =>
-            double.IsFinite(value) && Math.Abs(value) < (double)decimal.MaxValue
-                ? ((decimal)value).ToString(CultureInfo.InvariantCulture)
+            decimal.TryParse(value.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out var exact)
+                ? exact.ToString(CultureInfo.InvariantCulture)
                 : null;
     }
 

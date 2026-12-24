@@ -25,10 +25,13 @@ public abstract class ValueAttribute : Attribute
     /// <summary>A regular expression the text must match.</summary>
     public string? Pattern { get; set; }
 
-    /// <summary>Smallest allowed number.</summary>
+    /// <summary>
+    /// Smallest allowed number. An attribute can only hold it as a double, which rounds what has more than 15 digits. Implement
+    /// <c>Check</c> for such a bound.
+    /// </summary>
     public double Min { get; set; } = double.NegativeInfinity;
 
-    /// <summary>Largest allowed number.</summary>
+    /// <summary>Largest allowed number. See <see cref="Min"/> for very long ones.</summary>
     public double Max { get; set; } = double.PositiveInfinity;
 }
 

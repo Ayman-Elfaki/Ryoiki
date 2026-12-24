@@ -38,6 +38,7 @@ Among others, it reports:
 - a message or response with two properties whose names differ only in case, such as `UserID` and `UserId`;
 - a feature, handler, job, aggregate, policy or `[Service]` that is generic, private or named like a keyword, or whose message or
   response is private, because generated code could not name it;
+- a behavior, on the feature or its module, that is private or whose constraints the message or response does not meet;
 - a default in the message of a `Post`, `Put` or `Patch` feature that JSON cannot write: `default` of a date or another struct,
   `NaN` or infinity. The framework would fail to describe the whole API with it;
 - a property of a routed message that can be set but is not a parameter, because a request could not set it;
@@ -75,6 +76,9 @@ A column is named like its property, in snake_case. So `UserID` and `UserId` wou
 column of the `Id`. The names `State`, `Version` and `StateVersion` are taken in a state, `ParentId` and `Position` in an entity.
 A property cannot be named like a keyword either, such as `@class`.
 
+PostgreSQL shortens names to 63 characters. That does no harm, unless two columns or tables of that length begin the same. Creating
+the tables fails then.
+
 ## RYK008: table names
 
 The table of an aggregate or workflow is its name in the plural, and the table of its child entities is its name followed by
@@ -86,6 +90,9 @@ the property's: `Cart.Items` is stored in `cart_items`, and so would be an aggre
 About the candidate, a specification may use its stored properties, comparisons, `&&`, `||`, `!`, null checks, `Any`, `All`
 and `Count` over child entities, `Contains`, `StartsWith` and `EndsWith` on text, and another specification's
 `IsSatisfiedBy`. Everything that does not involve the candidate is evaluated first and sent as a parameter.
+
+Text is compared by its characters, in SQL and in memory, whatever the language of the server. Only `Length` can differ: .NET counts
+most emoji as two, and PostgreSQL as one.
 
 Enums can only be compared with `==` and `!=`. They are stored by name, so SQL would order them alphabetically.
 

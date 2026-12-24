@@ -14,9 +14,9 @@ public readonly struct WireNode
 {
     private readonly List<Violation> _violations;
 
-    internal WireNode(string path, JsonElement? json, StringValues text, List<Violation> violations)
+    internal WireNode(string path, JsonElement? json, StringValues text, List<Violation> violations, bool isRepeated = false)
     {
-        (Path, Json, Text) = (path, json, text);
+        (Path, Json, Text, IsRepeated) = (path, json, text, isRepeated);
         _violations = violations;
     }
 
@@ -25,6 +25,12 @@ public readonly struct WireNode
     internal JsonElement? Json { get; }
 
     internal StringValues Text { get; }
+
+    /// <summary>
+    /// Whether the same object has it more than once. JSON does not say which one counts, and something that checked the
+    /// request on its way here may have gone by the other.
+    /// </summary>
+    internal bool IsRepeated { get; }
 
     internal bool IsMissing => Json is { } json
         ? json.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined
@@ -112,6 +118,11 @@ public sealed class RequestReader
     public T Required<T>(string name, WireReader<T> read)
     {
         var node = Find(name);
+        if (IsRepeated(node))
+        {
+            return default!;
+        }
+
         if (node.IsMissing)
         {
             node.Fail("Is required.");
@@ -122,10 +133,12 @@ public sealed class RequestReader
     }
 
     public T? Optional<T>(string name, WireReader<T> read) where T : class =>
-        Find(name) is { IsMissing: false } node && read(node, out var value) ? value : null;
+        Find(name) is var node && !IsRepeated(node) && !node.IsMissing && read(node, out var value) ? value : null;
 
     public T? OptionalStruct<T>(string name, WireReader<T> read) where T : struct =>
-        Find(name) is { IsMissing: false } node && read(node, out var value) ? value : null;
+        Find(name) is var node && !IsRepeated(node) && !node.IsMissing && read(node, out var value) ? value : null;
+
+    private static bool IsRepeated(WireNode node) => node.IsRepeated && !node.Fail("Is given more than once.");
 
     // The route wins over the body: the URL names the thing being changed.
     private WireNode Find(string name)
@@ -138,12 +151,24 @@ public sealed class RequestReader
 
         if (_json is { ValueKind: JsonValueKind.Object } json)
         {
+            JsonElement? found = null;
+            var isRepeated = false;
             foreach (var property in json.EnumerateObject())
             {
                 if (string.Equals(NameOf(property), name, StringComparison.OrdinalIgnoreCase))
                 {
-                    return new WireNode(path, property.Value, default, _violations);
+                    isRepeated = found is not null;
+                    found ??= property.Value;
+                    if (isRepeated)
+                    {
+                        break;
+                    }
                 }
+            }
+
+            if (found is not null)
+            {
+                return new WireNode(path, found, default, _violations, isRepeated);
             }
         }
 
@@ -192,6 +217,7 @@ public static class WireReaders
     {
         TypeInfoResolver = StoredJson.Complete,
         RespectNullableAnnotations = true,
+        AllowDuplicateProperties = false,
         Converters =
         {
             new EnumConverterFactory(),
