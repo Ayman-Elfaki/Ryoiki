@@ -74,11 +74,14 @@ public static class Telemetry
     }
 
     /// <summary>Runs one event or job as part of the trace that caused it.</summary>
+    /// <param name="others">What caused the rest of a batch, which is only linked, because it can be part of one trace only.</param>
     [EditorBrowsable(EditorBrowsableState.Never)]
-    public static async Task<Delivery> Background(string module, string name, string? traceParent, Func<Task<Delivery>> run)
+    public static async Task<Delivery> Background(
+        string module, string name, string? traceParent, Func<Task<Delivery>> run, IReadOnlyList<string?>? others = null)
     {
         ActivityContext.TryParse(traceParent, null, isRemote: true, out var cause);
-        using var activity = Source.StartActivity($"{module} {name}", ActivityKind.Consumer, cause);
+        using var activity = Source.StartActivity($"{module} {name}", ActivityKind.Consumer, cause, links: Links());
+        activity?.SetTag("ryoiki.batch", others?.Count + 1);
         var started = Stopwatch.GetTimestamp();
         var outcome = "exception";
         try
@@ -109,6 +112,17 @@ public static class Telemetry
             Work.Record(
                 Stopwatch.GetElapsedTime(started).TotalSeconds,
                 new("ryoiki.module", module), new("ryoiki.work", name), new("ryoiki.outcome", outcome));
+        }
+
+        IEnumerable<ActivityLink> Links()
+        {
+            foreach (var other in others?.Distinct() ?? [])
+            {
+                if (other != traceParent && ActivityContext.TryParse(other, null, isRemote: true, out var linked))
+                {
+                    yield return new ActivityLink(linked);
+                }
+            }
         }
     }
 

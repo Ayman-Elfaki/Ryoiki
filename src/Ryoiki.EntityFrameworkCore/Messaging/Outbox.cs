@@ -24,14 +24,40 @@ public sealed class OutboxDispatcher<TDb>(
     private EventEnvelope Envelope(OutboxRow row) => new(
         row.Id, row.Name, row.EventVersion, row.Payload, row.CreatedAt, row.Attempts, IsLast: row.Attempts >= MaxAttempts);
 
+    /// <summary>All events of a module share it, because what happened to one thing can be told by several events. No job has this name.</summary>
+    private const string AllEvents = "*events";
+
+    private protected override string? LockScope(TDb db, OutboxRow row) => row.Key is null ? null : AllEvents;
+
+    private protected override IQueryable<OutboxRow> InTurn(TDb db, IQueryable<OutboxRow> rows, DateTimeOffset now, bool alone)
+    {
+        var events = db.Set<OutboxRow>();
+        return rows.Where(row => row.Key == null || !events.Any(other =>
+            other.Key == row.Key && other.DoneAt == null && other.DeadAt == null
+            && (other.Attempts > 0 || other.DueAt <= now)
+            && (other.CreatedAt < row.CreatedAt || (other.CreatedAt == row.CreatedAt && other.Id.CompareTo(row.Id) < 0))
+            && (alone || other.DueAt > now || other.LeaseUntil > now
+                || other.DueAt > row.DueAt || (other.DueAt == row.DueAt && other.Id.CompareTo(row.Id) > 0))));
+    }
+
+    private protected override IQueryable<OutboxRow> Unlocked(TDb db, IQueryable<OutboxRow> rows, DateTimeOffset now)
+    {
+        var locks = db.Set<WorkLock>();
+        return rows.Where(row => row.Key == null || !locks.Any(held => held.Scope == AllEvents && held.Key == row.Key && held.LeaseUntil > now));
+    }
+
     protected override async Task<int> DeleteDone(TDb db, DateTimeOffset before, int max, CancellationToken cancellationToken) =>
         Math.Max(
             await base.DeleteDone(db, before, max, cancellationToken),
             await db.Set<InboxRow>().Where(row => row.HandledAt < before)
                 .OrderBy(row => row.HandledAt).Take(max).ExecuteDeleteAsync(cancellationToken));
 
-    private protected override Task<int> DeleteExpired(TDb db, DateTimeOffset now, int max, CancellationToken cancellationToken) =>
-        db.Set<WorkKey>().Where(row => row.ExpiresAt < now).OrderBy(row => row.ExpiresAt).Take(max).ExecuteDeleteAsync(cancellationToken);
+    private protected override async Task<int> DeleteExpired(TDb db, DateTimeOffset now, int max, CancellationToken cancellationToken)
+    {
+        // Left behind by workers that died. There are never many.
+        await db.Set<WorkLock>().Where(row => row.LeaseUntil < now).ExecuteDeleteAsync(cancellationToken);
+        return await db.Set<WorkKey>().Where(row => row.ExpiresAt < now).OrderBy(row => row.ExpiresAt).Take(max).ExecuteDeleteAsync(cancellationToken);
+    }
 
     private protected override async Task Clear(TDb db, CancellationToken cancellationToken)
     {

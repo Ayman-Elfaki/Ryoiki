@@ -137,8 +137,9 @@ public sealed class JobAttribute(string name) : Attribute
     public string? Queue { get; set; }
 
     /// <summary>
-    /// The property of <c>Args</c> that says what the job is about, such as the ID of an order. Generates <c>Cancel</c> and
-    /// <c>Reschedule</c>, which find the waiting jobs by it.
+    /// The property of <c>Args</c> that says what the job is about, such as the ID of an order. Jobs with the same key never run at the
+    /// same time, and of those that are due the one that was queued first runs first. It also generates <c>Cancel</c> and <c>Reschedule</c>,
+    /// which find the waiting jobs by it.
     /// </summary>
     public string? Key { get; set; }
 
@@ -158,6 +159,18 @@ public sealed class JobAttribute(string name) : Attribute
     /// How long after its time the job may still start, such as "00:10:00". After that it is skipped, or given up if it has failed before.
     /// </summary>
     public string? ExpiresAfter { get; set; }
+
+    /// <summary>
+    /// How long the job may run, such as "00:05:00", if that is not as long as its queue allows. Then its token is cancelled and it is tried
+    /// again.
+    /// </summary>
+    public string? Timeout { get; set; }
+
+    /// <summary>
+    /// How many of these jobs may run at once, with <c>Handle(IReadOnlyList&lt;Args&gt; batch)</c> and in one commit. Whatever is due is
+    /// taken, so a batch can also be smaller. If it fails, each of its jobs runs alone.
+    /// </summary>
+    public int Batch { get; set; }
 }
 
 /// <summary>

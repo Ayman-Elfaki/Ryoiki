@@ -29,6 +29,10 @@ Among others, it reports:
 - an `Every`, `After`, `UniqueFor` or `ExpiresAfter` that is not written as `[days.]hours:minutes[:seconds]`. .NET reads `24:00:00` as 24 days and `30` as 30 days, so write `1.00:00:00` for a day;
 - an `[On(At = ...)]` that does not name a public `DateTimeOffset` property of its state, or that sets `After` as well;
 - a `Key` of a job that its `Args` do not have, or that might be written in two ways or not at all, such as a `decimal`, a time or anything that may be null;
+- the same for the `Key` of an event;
+- a `Batch` of less than 2, without `Args` or with `UniqueFor`, a `Handle` that takes one message instead of the whole batch or the other way round, and a batch
+  that loads by an ID or returns a list of decisions;
+- a `Timeout` of more than 49 days;
 - a `Unique` or `UniqueFor` without a `Key`, a `TimeZone` without a `Cron`, or an `ExpiresAfter` on a job with neither `Args` nor a schedule;
 - a handler that returns a state instead of a decision, because nothing would be saved;
 - an event handler that returns a list of decisions, because they could not commit together with the event. A tuple or `AllOrNothing` can;

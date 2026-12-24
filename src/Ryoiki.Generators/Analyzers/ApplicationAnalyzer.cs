@@ -133,6 +133,12 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         if (type.Attribute("EventAttribute") is { } @event)
         {
             found.Names.Add(($"event named {@event.ConstructorArguments[0].Value} in version {DomainParser.Version(@event)}", type));
+            if (@event.Named<string>("Key") is { } key && DomainParser.EventKey(type, @event) is null)
+            {
+                Report(type, type.PublicProperties().Any(property => property.Name == key)
+                    ? $"{type.Name} cannot use '{key}' as its Key. {DomainParser.KeyTypes}"
+                    : $"{type.Name} has the Key '{key}', but no such property. Use nameof(…)");
+            }
         }
 
         if (type.IsAggregate() && DomainParser.Aggregate(type) is { } aggregate)

@@ -47,6 +47,7 @@ public sealed class WorkerOptions
     /// <summary>When a queue pauses because too much fails in it. Never if not set.</summary>
     public Breaker? Breaker { get; set; }
 
+    private readonly QueueOptions _events = new();
     private readonly Dictionary<string, QueueOptions> _queues = [];
     private readonly List<FailureRule> _rules = [];
 
@@ -66,6 +67,16 @@ public sealed class WorkerOptions
         }
 
         configure(queue);
+        return this;
+    }
+
+    /// <summary>
+    /// Sets how the events of every module run. With a <see cref="QueueOptions.Parallelism"/> above 1 only those with the same
+    /// <see cref="EventAttribute.Key"/> are handled in order.
+    /// </summary>
+    public WorkerOptions Events(Action<QueueOptions> configure)
+    {
+        configure(_events);
         return this;
     }
 
@@ -101,13 +112,13 @@ public sealed class WorkerOptions
         return this;
     }
 
-    internal QueueSettings For(string? queue)
-    {
-        var own = queue is null ? null : _queues.GetValueOrDefault(queue);
-        return new(
-            own?.Parallelism ?? 1, own?.LeaseDuration ?? LeaseDuration, own?.MaxAttempts ?? MaxAttempts, own?.RetryDelay ?? RetryDelay,
-            Jitter, own?.Breaker ?? Breaker);
-    }
+    internal QueueSettings For(string? queue) => For(queue is null ? null : _queues.GetValueOrDefault(queue));
+
+    internal QueueSettings ForEvents() => For(_events);
+
+    private QueueSettings For(QueueOptions? own) => new(
+        own?.Parallelism ?? 1, own?.LeaseDuration ?? LeaseDuration, own?.MaxAttempts ?? MaxAttempts, own?.RetryDelay ?? RetryDelay,
+        Jitter, own?.Breaker ?? Breaker, own?.Limit);
 
     /// <summary>Some values would stop all work, or give it up without trying, and nothing would say why.</summary>
     internal void Validate()
@@ -118,6 +129,8 @@ public sealed class WorkerOptions
         {
             For(queue).Validate();
         }
+
+        ForEvents().Validate();
 
         if (KeepDone is { } keep)
         {
@@ -131,10 +144,10 @@ public sealed class WorkerOptions
     }
 }
 
-/// <summary>How the jobs of one queue run, where that differs from <see cref="WorkerOptions"/>.</summary>
+/// <summary>How the jobs of one queue run, or all events, where that differs from <see cref="WorkerOptions"/>.</summary>
 public sealed class QueueOptions
 {
-    /// <summary>How many jobs may run at the same time, on each host and in each module. One if not set.</summary>
+    /// <summary>How many may run at the same time, on each host and in each module. One if not set.</summary>
     public int Parallelism { get; set; } = 1;
 
     /// <inheritdoc cref="WorkerOptions.LeaseDuration"/>
@@ -148,10 +161,30 @@ public sealed class QueueOptions
 
     /// <inheritdoc cref="WorkerOptions.Breaker"/>
     public Breaker? Breaker { get; set; }
+
+    /// <summary>How many may start within a time, on all hosts together. As many as there are if not set.</summary>
+    public RateLimit? Limit { get; set; }
+}
+
+/// <summary>
+/// How much of a queue may start within a time. All hosts share it, but each module has its own. What has to wait uses up no attempt.
+/// </summary>
+/// <param name="Count">How many may start. Every attempt counts, and a batch counts once.</param>
+/// <param name="Per">
+/// How long that lasts. The time begins with the first one that starts, and the next begins after it. So around the end of one up to twice as
+/// many can start in a short time.
+/// </param>
+public sealed record RateLimit(int Count, TimeSpan Per)
+{
+    internal void Validate()
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(Count, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(Per, TimeSpan.Zero);
+    }
 }
 
 internal sealed record QueueSettings(
-    int Parallelism, TimeSpan LeaseDuration, int MaxAttempts, Func<int, TimeSpan> RetryDelay, double Jitter, Breaker? Breaker)
+    int Parallelism, TimeSpan LeaseDuration, int MaxAttempts, Func<int, TimeSpan> RetryDelay, double Jitter, Breaker? Breaker, RateLimit? Limit)
 {
     public TimeSpan Delay(int attempt) => RetryDelay(attempt) * (1 + (Random.Shared.NextDouble() * Jitter));
 
@@ -164,6 +197,7 @@ internal sealed record QueueSettings(
         ArgumentOutOfRangeException.ThrowIfNegative(Jitter);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(Jitter, 10);
         Breaker?.Validate();
+        Limit?.Validate();
     }
 }
 
@@ -174,12 +208,18 @@ public abstract class LeasedQueue<TDb, TRow>(
     where TDb : ModuleDbContext
     where TRow : QueueRow
 {
+    /// <summary>The <see cref="QueueRow.FailureKind"/> of what has to run alone the next time, although it has not used up an attempt.</summary>
+    private const string FailedBatch = "batch_failed";
+
     private static readonly TimeSpan CleaningInterval = TimeSpan.FromMinutes(1);
 
-    private readonly QueueSettings _settings = options.For(queue);
-    private readonly QueuePause _pause = new(options.For(queue).Breaker, clock);
+    private readonly QueueSettings _settings = Settings(options, queue);
+    private readonly QueuePause _pause = new(Settings(options, queue).Breaker, clock);
 
     private DateTimeOffset _nextCleaning;
+
+    /// <summary>When the limit allows more, as ticks because several jobs can find out at the same time.</summary>
+    private long _limitedUntil;
 
     protected TimeProvider Clock { get; } = clock;
 
@@ -187,7 +227,20 @@ public abstract class LeasedQueue<TDb, TRow>(
 
     protected string? Queue { get; } = queue;
 
+    bool IQueueControl.IsParallel => _settings.Parallelism > 1;
+
     private protected int MaxAttempts => _settings.MaxAttempts;
+
+    /// <summary>Until when nothing new starts, because of a pause or a limit. Null if it may.</summary>
+    private DateTimeOffset? Waits
+    {
+        get
+        {
+            var limited = new DateTimeOffset(Interlocked.Read(ref _limitedUntil), TimeSpan.Zero);
+            var paused = _pause.Until;
+            return limited <= Clock.GetUtcNow() || limited < paused ? paused : limited;
+        }
+    }
 
     /// <summary>The rules of the host.</summary>
     private protected IReadOnlyList<FailureRule> Rules => options.Rules;
@@ -202,6 +255,33 @@ public abstract class LeasedQueue<TDb, TRow>(
 
     /// <summary>The event that tells others that a row is dead. Saved together with that.</summary>
     private protected virtual IEvent? GaveUp(TDb db, TRow row, Failure failure) => null;
+
+    /// <summary>
+    /// What the key of a row is unique in, if work with the same key must not overlap. Null if this row has none, or if that does not
+    /// matter.
+    /// </summary>
+    private protected virtual string? LockScope(TDb db, TRow row) => null;
+
+    /// <summary>Without those that come after other open work with the same key that has already started or is due.</summary>
+    /// <param name="alone">
+    /// Whether that also goes for earlier work that would be claimed together with them and run before them. A worker that runs one after
+    /// another takes both.
+    /// </param>
+    private protected virtual IQueryable<TRow> InTurn(TDb db, IQueryable<TRow> rows, DateTimeOffset now, bool alone) => rows;
+
+    /// <summary>Without those whose key is locked.</summary>
+    private protected virtual IQueryable<TRow> Unlocked(TDb db, IQueryable<TRow> rows, DateTimeOffset now) => rows;
+
+    /// <summary>How long a row may run.</summary>
+    private protected virtual TimeSpan LeaseOf(TDb db, TRow row) => _settings.LeaseDuration;
+
+    /// <summary>How many rows with the same name may run at once as one batch.</summary>
+    private protected virtual int BatchOf(TDb db, TRow row) => 1;
+
+    /// <summary>Runs a batch, which commits as a whole.</summary>
+    /// <returns>How the batch ended, and for each row how it ended if that was not with the batch.</returns>
+    private protected virtual Task<(Delivery Batch, IReadOnlyList<Delivery?> Apart)> RunTogether(IReadOnlyList<TRow> rows, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
 
     /// <summary>The rows of this queue, if others share its table.</summary>
     protected virtual IQueryable<TRow> Mine(TDb db) => db.Set<TRow>();
@@ -220,48 +300,41 @@ public abstract class LeasedQueue<TDb, TRow>(
         var settled = 0;
         if (_settings.Parallelism > 1)
         {
-            var rows = await Claim(db, _settings.Parallelism, cancellationToken);
-            settled = (await Task.WhenAll(rows.Select(row => ProcessApart(row, cancellationToken)))).Count(isSettled => isSettled);
+            var claimed = await Claim(db, _settings.Parallelism, cancellationToken);
+            settled = (await Task.WhenAll(claimed.Select(rows => ProcessApart(rows, cancellationToken)))).Sum();
         }
         else
         {
-            var rows = await Claim(db, options.BatchSize, cancellationToken);
+            var claimed = await Claim(db, options.BatchSize, cancellationToken);
             try
             {
-                foreach (var row in rows)
+                foreach (var rows in claimed)
                 {
-                    if (_pause.Until is not null)
+                    settled += await Process(db, rows, cancellationToken);
+                    if (Waits is not null)
                     {
-                        await ReleaseAll(rows);
+                        await Release(Leased(db, [.. claimed.SelectMany(rows => rows)]));
                         break;
                     }
-
-                    settled += await Process(db, row, cancellationToken) ? 1 : 0;
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                await ReleaseAll(rows);
+                // The rest need not wait for its lease to expire.
+                await Release(Leased(db, [.. claimed.SelectMany(rows => rows)]));
                 throw;
             }
         }
 
         await Clean(db, cancellationToken);
         return settled;
-
-        // The rest of the batch need not wait for its lease to expire.
-        Task ReleaseAll(List<TRow> rows)
-        {
-            var token = rows[0].LeaseToken;
-            return Release(db.Set<TRow>().Where(row => row.LeaseToken == token));
-        }
     }
 
     /// <summary>
-    /// Works until the host stops. Takes only as many rows as can start at once, so that whatever is claimed also runs, and takes
-    /// the next as soon as one of them has ended.
+    /// Works until the host stops. Takes only as many rows or batches as can start at once, so that whatever is claimed also runs, and
+    /// takes the next as soon as one of them has ended.
     /// </summary>
-    internal async Task Serve(CancellationToken stoppingToken)
+    public async Task Serve(CancellationToken stoppingToken)
     {
         var running = new List<Task>();
         while (!stoppingToken.IsCancellationRequested)
@@ -274,8 +347,15 @@ public abstract class LeasedQueue<TDb, TRow>(
                 var db = scope.ServiceProvider.GetRequiredService<TDb>();
                 await Prepare(db, stoppingToken);
 
-                var rows = await Claim(db, _settings.Parallelism - running.Count, stoppingToken);
-                running.AddRange(rows.Select(row => Watched(ProcessApart(row, stoppingToken))));
+                var claimed = await Claim(db, _settings.Parallelism - running.Count, stoppingToken);
+                running.AddRange(claimed.Select(rows => Watched(ProcessApart(rows, stoppingToken))));
+                await Clean(db, stoppingToken);
+
+                // What fits into a batch leaves its slot to something else.
+                if (running.Count < _settings.Parallelism && claimed.Any(rows => rows.Count > 1))
+                {
+                    continue;
+                }
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
@@ -307,42 +387,226 @@ public abstract class LeasedQueue<TDb, TRow>(
             catch (Exception exception)
             {
                 // Its outcome could not be recorded, so it is tried again after its lease.
-                logger.LogError(exception, "A job in the queue {Queue} of {Database} was lost sight of.", Queue, typeof(TDb).Name);
+                logger.LogError(exception, "Work in the queue {Queue} of {Database} was lost sight of.", Queue, typeof(TDb).Name);
             }
         }
     }
 
     /// <summary>In a scope and on a thread of its own, because several run at once.</summary>
-    private Task<bool> ProcessApart(TRow row, CancellationToken cancellationToken) => Task.Run(
+    private Task<int> ProcessApart(List<TRow> rows, CancellationToken cancellationToken) => Task.Run(
         async () =>
         {
             await using var scope = Scopes.CreateAsyncScope();
-            return await Process(scope.ServiceProvider.GetRequiredService<TDb>(), row, cancellationToken);
+            return await Process(scope.ServiceProvider.GetRequiredService<TDb>(), rows, cancellationToken);
         },
         CancellationToken.None);
 
-    /// <summary>Runs one row. False if another worker has taken it over.</summary>
+    /// <summary>Runs a batch, or a single row, and returns how many of them it settled.</summary>
+    private async Task<int> Process(TDb db, List<TRow> rows, CancellationToken cancellationToken)
+    {
+        var settled = 0;
+        var left = rows;
+        if (rows.Count > 1)
+        {
+            (settled, left) = await ProcessTogether(db, rows, cancellationToken);
+        }
+
+        try
+        {
+            foreach (var row in left)
+            {
+                if (Waits is not null)
+                {
+                    await Release(Leased(db, left));
+                    break;
+                }
+
+                settled += await Process(db, row, cancellationToken) ? 1 : 0;
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await Release(Leased(db, left));
+            throw;
+        }
+
+        return settled;
+    }
+
+    /// <summary>Runs rows that nobody has tried yet as one batch.</summary>
+    /// <returns>How many are settled, and those that have to run alone, because the batch failed.</returns>
+    private async Task<(int Settled, List<TRow> Left)> ProcessTogether(TDb db, List<TRow> rows, CancellationToken cancellationToken)
+    {
+        var length = LeaseOf(db, rows[0]);
+        using var lease = new CancellationTokenSource(length, Clock);
+        var turns = new List<WorkLock>();
+        try
+        {
+            var ready = new List<TRow>();
+            foreach (var row in rows)
+            {
+                if (LockScope(db, row) is { } scope)
+                {
+                    if (await TakeTurn(db, row, scope, length, cancellationToken) is not { } turn)
+                    {
+                        await Release(Leased(db, row));
+                        continue;
+                    }
+
+                    turns.Add(turn);
+                }
+
+                ready.Add(row);
+            }
+
+            DateTimeOffset? permit = null;
+            if (ready.Count > 0 && _settings.Limit is { } limit && (permit = await TakePermit(db, limit, cancellationToken)) is null)
+            {
+                await Release(Leased(db, ready));
+                return (0, []);
+            }
+
+            // Saved before the start, so that if they end this process, each of them is alone the next time.
+            ready = await Start(db, ready, length, cancellationToken);
+            if (ready.Count == 0)
+            {
+                await ReturnPermit(db, permit);
+                return (0, []);
+            }
+
+            IReadOnlyList<Delivery?> apart = [];
+            var batch = await Telemetry.Background(
+                db.Module, rows[0].Name, ready[0].TraceParent,
+                () => TryRun(
+                    ready[0],
+                    async stop =>
+                    {
+                        (var delivery, apart) = await RunTogether(ready, stop);
+                        return delivery;
+                    },
+                    length, lease.Token, cancellationToken),
+                [.. ready.Skip(1).Select(row => row.TraceParent)]);
+            if (batch is not Delivery.Done { Skipped: null })
+            {
+                logger.LogWarning(
+                    "A batch of {Count} {Name} failed, so each of them runs alone. {Reason}", ready.Count, rows[0].Name, (batch as Delivery.Retry)?.Reason);
+
+                // As if they had not been tried, because most of them are not to blame. But they stay marked, because they may have to wait
+                // before they can run alone, and must not be put into a batch again.
+                ready.ForEach(row => row.Attempts = 0);
+                var reason = $"Its batch failed. {(batch as Delivery.Retry)?.Reason}".TrimEnd();
+                await Leased(db, ready).ExecuteUpdateAsync(
+                    set => set
+                        .SetProperty(row => row.Attempts, 0)
+                        .SetProperty(row => row.Failure, reason)
+                        .SetProperty(row => row.FailureKind, FailedBatch),
+                    CancellationToken.None);
+                return (0, ready);
+            }
+
+            var done = ready.Where((_, i) => apart[i] is null).ToList();
+            DateTimeOffset? now = Clock.GetUtcNow();
+            await Leased(db, done).ExecuteUpdateAsync(
+                set => set
+                    .SetProperty(row => row.DoneAt, now)
+                    .SetProperty(row => row.LeaseToken, (Guid?)null)
+                    .SetProperty(row => row.LeaseUntil, (DateTimeOffset?)null),
+                CancellationToken.None);
+            foreach (var (row, delivery) in ready.Zip(apart))
+            {
+                if (delivery is not null)
+                {
+                    await Settle(db, row, delivery);
+                }
+
+                _pause.Add(delivery ?? batch);
+                WorkObserver.Current?.Invoke(db.Module, row, delivery ?? batch);
+            }
+
+            if (done.Count == 0)
+            {
+                await ReturnPermit(db, permit);
+            }
+
+            return (ready.Count, []);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await Leased(db, rows).ExecuteUpdateAsync(
+                set => set
+                    .SetProperty(row => row.Attempts, 0)
+                    .SetProperty(row => row.LeaseToken, (Guid?)null)
+                    .SetProperty(row => row.LeaseUntil, (DateTimeOffset?)null),
+                CancellationToken.None);
+            throw;
+        }
+        finally
+        {
+            foreach (var turn in turns)
+            {
+                await EndTurn(db, turn);
+            }
+        }
+    }
+
+    /// <summary>Runs one row. False if another worker has taken it over, or if it has to wait.</summary>
     private async Task<bool> Process(TDb db, TRow row, CancellationToken cancellationToken)
+    {
+        // Counted from before the lease starts, so that it never ends after it.
+        var length = LeaseOf(db, row);
+        using var lease = new CancellationTokenSource(length, Clock);
+        WorkLock? turn = null;
+        try
+        {
+            if (LockScope(db, row) is { } scope && (turn = await TakeTurn(db, row, scope, length, cancellationToken)) is null)
+            {
+                await Release(Leased(db, row));
+                return false;
+            }
+
+            return await Process(db, row, length, lease.Token, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await Release(Leased(db, row));
+            throw;
+        }
+        finally
+        {
+            // Not earlier: until its outcome is saved, the next one must not start.
+            await EndTurn(db, turn);
+        }
+    }
+
+    private async Task<bool> Process(TDb db, TRow row, TimeSpan length, CancellationToken lease, CancellationToken cancellationToken)
     {
         // Its last attempt ended together with its worker, or could not be recorded.
         var attempts = row.Attempts;
         var neverEnded = attempts >= _settings.MaxAttempts;
+        DateTimeOffset? permit = null;
         Delivery delivery;
-
-        // Counted from before the lease starts, so that it never ends after it.
-        using var lease = new CancellationTokenSource(_settings.LeaseDuration, Clock);
         try
         {
-            if (!neverEnded && !await Start(db, row, cancellationToken))
+            if (!neverEnded)
             {
-                return false;
+                if (_settings.Limit is { } limit && (permit = await TakePermit(db, limit, cancellationToken)) is null)
+                {
+                    await Release(Leased(db, row));
+                    return false;
+                }
+
+                if (!await Start(db, row, length, cancellationToken))
+                {
+                    await ReturnPermit(db, permit);
+                    return false;
+                }
             }
 
             delivery = await Telemetry.Background(db.Module, row.Name, row.TraceParent, async () =>
             {
                 var outcome = neverEnded
                     ? new Delivery.Retry("The last one never ended.") { Cause = new("interrupted", "The last attempt never ended.") }
-                    : await TryRun(row, lease.Token, cancellationToken);
+                    : await TryRun(row, stop => Run(row, stop), length, lease, cancellationToken);
                 return outcome is Delivery.Retry last && row.Attempts >= _settings.MaxAttempts
                     ? await TryGiveUp(row, last, cancellationToken)
                     : outcome;
@@ -360,8 +624,146 @@ public abstract class LeasedQueue<TDb, TRow>(
         }
 
         await Settle(db, row, delivery);
+        if (delivery is Delivery.Done { IsExpected: true })
+        {
+            await ReturnPermit(db, permit);
+        }
+
         WorkObserver.Current?.Invoke(db.Module, row, delivery);
         return true;
+    }
+
+    private static IQueryable<TRow> Leased(TDb db, TRow row) => db.Set<TRow>().Where(r => r.Id == row.Id && r.LeaseToken == row.LeaseToken);
+
+    /// <summary>Those of the rows whose lease is still ours.</summary>
+    private static IQueryable<TRow> Leased(TDb db, List<TRow> rows)
+    {
+        var ids = rows.Select(row => row.Id).ToArray();
+        var tokens = rows.Select(row => row.LeaseToken).Distinct().ToArray();
+        return db.Set<TRow>().Where(row => ids.Contains(row.Id) && row.LeaseToken != null && tokens.Contains(row.LeaseToken));
+    }
+
+    /// <summary>
+    /// Makes sure that nothing else with the same key runs, and that nothing with the same key should run before. Which rows are claimed
+    /// already follows from that, but two workers can look at the same moment, and work can be committed late.
+    /// </summary>
+    /// <returns>Null if the row has to wait.</returns>
+    private async Task<WorkLock?> TakeTurn(TDb db, TRow row, string scope, TimeSpan length, CancellationToken cancellationToken)
+    {
+        var now = Clock.GetUtcNow();
+
+        // Not the token of the row, because a worker claims several rows with the same one.
+        var turn = new WorkLock { Scope = scope, Key = row.Key!, LeaseToken = Guid.NewGuid(), LeaseUntil = now + length };
+        var locks = db.Set<WorkLock>().Where(other => other.Scope == turn.Scope && other.Key == turn.Key);
+        if (await locks.AnyAsync(other => other.LeaseUntil > now, cancellationToken))
+        {
+            return null;
+        }
+
+        try
+        {
+            // One that is over was left behind by a worker that died. Or it is this very one, if the answer to its commit was lost.
+            if (!await TryAdd(db, turn, cancellationToken) && await locks
+                .Where(other => other.LeaseUntil == null || other.LeaseUntil <= now || other.LeaseToken == turn.LeaseToken).ExecuteUpdateAsync(
+                    set => set.SetProperty(other => other.LeaseToken, turn.LeaseToken).SetProperty(other => other.LeaseUntil, turn.LeaseUntil),
+                    cancellationToken) == 0)
+            {
+                return null;
+            }
+
+            if (await InTurn(db, Leased(db, row), now, alone: true).AnyAsync(cancellationToken))
+            {
+                return turn;
+            }
+        }
+        catch
+        {
+            await EndTurn(db, turn);
+            throw;
+        }
+
+        await EndTurn(db, turn);
+        return null;
+    }
+
+    private async Task EndTurn(TDb db, WorkLock? turn)
+    {
+        try
+        {
+            if (turn is not null)
+            {
+                await db.Set<WorkLock>().Where(row => row.Scope == turn.Scope && row.Key == turn.Key && row.LeaseToken == turn.LeaseToken)
+                    .ExecuteDeleteAsync(CancellationToken.None);
+            }
+        }
+        catch (Exception exception)
+        {
+            // The work itself is over, so this is no reason to run it again.
+            logger.LogWarning(exception, "Work with the key {Key} waits until {Until}, because its lock could not be removed.", turn!.Key, turn.LeaseUntil);
+        }
+    }
+
+    /// <summary>Asks whether another one may start.</summary>
+    /// <returns>When the time began that it counts for, or null if it has to wait.</returns>
+    private async Task<DateTimeOffset?> TakePermit(TDb db, RateLimit limit, CancellationToken cancellationToken)
+    {
+        // Each round that does not end here means that someone else was faster.
+        var name = TableName(db);
+        while (true)
+        {
+            var now = Clock.GetUtcNow();
+            if (await db.Set<WorkLimit>().AsNoTracking().FirstOrDefaultAsync(row => row.Name == name, cancellationToken) is not { } used)
+            {
+                await TryAdd(db, new WorkLimit { Name = name, Since = now }, cancellationToken);
+                continue;
+            }
+
+            var current = db.Set<WorkLimit>().Where(row => row.Name == name && row.Since == used.Since);
+            if (now >= used.Since + limit.Per)
+            {
+                await current.ExecuteUpdateAsync(set => set.SetProperty(row => row.Since, now).SetProperty(row => row.Used, 0), cancellationToken);
+            }
+            else if (used.Used >= limit.Count)
+            {
+                Interlocked.Exchange(ref _limitedUntil, (used.Since + limit.Per).UtcTicks);
+                return null;
+            }
+            else if (await current.Where(row => row.Used < limit.Count)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.Used, row => row.Used + 1), cancellationToken) == 1)
+            {
+                return used.Since;
+            }
+        }
+    }
+
+    /// <summary>What did not have to run after all leaves its place to something else.</summary>
+    private async Task ReturnPermit(TDb db, DateTimeOffset? permit)
+    {
+        if (permit is { } since)
+        {
+            var name = TableName(db);
+            await db.Set<WorkLimit>().Where(row => row.Name == name && row.Since == since && row.Used > 0)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.Used, row => row.Used - 1), CancellationToken.None);
+        }
+    }
+
+    /// <summary>False if it is there already.</summary>
+    private static async Task<bool> TryAdd<T>(TDb db, T row, CancellationToken cancellationToken) where T : class
+    {
+        db.Set<T>().Add(row);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateException exception) when (ModuleDbContext.IsDuplicate(exception))
+        {
+            return false;
+        }
+        finally
+        {
+            db.Reset();
+        }
     }
 
     public async Task<QueueStatus> GetStatus(TimeSpan overdueAfter, CancellationToken cancellationToken)
@@ -381,6 +783,9 @@ public abstract class LeasedQueue<TDb, TRow>(
             db.Module, TableName(db), counts?.Waiting ?? 0, counts?.Scheduled ?? 0, counts?.Dead ?? 0, counts?.Overdue ?? 0, _pause.Until);
     }
 
+    /// <summary>Events share no queue with jobs, so they have settings of their own.</summary>
+    private static QueueSettings Settings(WorkerOptions options, string? queue) => typeof(TRow) == typeof(OutboxRow) ? options.ForEvents() : options.For(queue);
+
     private string TableName(TDb db) => db.Set<TRow>().EntityType.GetTableName() + (Queue is null ? "" : $".{Queue}");
 
     async Task<DateTimeOffset?> IQueueControl.NextDue(CancellationToken cancellationToken)
@@ -397,11 +802,12 @@ public abstract class LeasedQueue<TDb, TRow>(
         var next = due is null || free < due ? free : due;
 
         // During a pause what was due before it waits as well, and nothing runs until its end.
-        return _pause.Until is { } until && (next < until || (next is null && await open.AnyAsync(cancellationToken))) ? until : next;
+        return Waits is { } until && (next < until || (next is null && await open.AnyAsync(cancellationToken))) ? until : next;
     }
 
     async Task IQueueControl.Clear(CancellationToken cancellationToken)
     {
+        Interlocked.Exchange(ref _limitedUntil, 0);
         await using var scope = Scopes.CreateAsyncScope();
         await Clear(scope.ServiceProvider.GetRequiredService<TDb>(), cancellationToken);
     }
@@ -463,13 +869,29 @@ public abstract class LeasedQueue<TDb, TRow>(
     /// Counts the attempt and starts a new lease, so that each item gets a whole one however long those before it took.
     /// False if another worker has taken over in the meantime.
     /// </summary>
-    private async Task<bool> Start(TDb db, TRow row, CancellationToken cancellationToken)
+    private async Task<bool> Start(TDb db, TRow row, TimeSpan length, CancellationToken cancellationToken)
     {
-        DateTimeOffset? until = Clock.GetUtcNow() + _settings.LeaseDuration;
+        DateTimeOffset? until = Clock.GetUtcNow() + length;
         row.Attempts++;
-        return await db.Set<TRow>().Where(r => r.Id == row.Id && r.LeaseToken == row.LeaseToken).ExecuteUpdateAsync(
+        return await Leased(db, row).ExecuteUpdateAsync(
             set => set.SetProperty(r => r.LeaseUntil, until).SetProperty(r => r.Attempts, row.Attempts),
             cancellationToken) == 1;
+    }
+
+    /// <summary>The same for a batch. Returns those that no other worker has taken over.</summary>
+    private async Task<List<TRow>> Start(TDb db, List<TRow> rows, TimeSpan length, CancellationToken cancellationToken)
+    {
+        DateTimeOffset? until = Clock.GetUtcNow() + length;
+        var started = await Leased(db, rows).ExecuteUpdateAsync(
+            set => set.SetProperty(row => row.LeaseUntil, until).SetProperty(row => row.Attempts, 1), cancellationToken);
+        rows.ForEach(row => row.Attempts = 1);
+        if (started == rows.Count)
+        {
+            return rows;
+        }
+
+        var ours = await Leased(db, rows).Select(row => row.Id).ToListAsync(cancellationToken);
+        return rows.FindAll(row => ours.Contains(row.Id));
     }
 
     /// <summary>
@@ -478,7 +900,7 @@ public abstract class LeasedQueue<TDb, TRow>(
     /// </summary>
     private static async Task GiveBack(TDb db, TRow row, int attempts)
     {
-        var mine = db.Set<TRow>().Where(r => r.Id == row.Id && r.LeaseToken == row.LeaseToken);
+        var mine = Leased(db, row);
         await mine.ExecuteUpdateAsync(set => set.SetProperty(r => r.Attempts, attempts), CancellationToken.None);
         await Release(mine);
     }
@@ -491,19 +913,20 @@ public abstract class LeasedQueue<TDb, TRow>(
     /// Asks the work to stop when its lease ends, because it holds up everything behind it. Work that does not listen is not
     /// left behind: it may just be slow, and trying it again would run it twice at once.
     /// </summary>
-    private async Task<Delivery> TryRun(TRow row, CancellationToken lease, CancellationToken cancellationToken)
+    private async Task<Delivery> TryRun(
+        TRow row, Func<CancellationToken, Task<Delivery>> run, TimeSpan length, CancellationToken lease, CancellationToken cancellationToken)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(lease, cancellationToken);
         await using var warning = lease.Register(() => logger.LogWarning(
-            "{Queue} {Id} ({Name}) is asked to stop, because its lease of {Lease} is over.", typeof(TRow).Name, row.Id, row.Name, _settings.LeaseDuration));
+            "{Queue} {Id} ({Name}) is asked to stop, because its lease of {Lease} is over.", typeof(TRow).Name, row.Id, row.Name, length));
         Delivery delivery;
         try
         {
-            delivery = await Run(row, stop.Token);
+            delivery = await run(stop.Token);
         }
         catch (OperationCanceledException) when (lease.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {
-            var problem = $"Did not finish within its lease of {_settings.LeaseDuration}.";
+            var problem = $"Did not finish within its lease of {length}.";
             delivery = new Delivery.Retry(problem) { Cause = new("timed_out", problem) };
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
@@ -530,19 +953,62 @@ public abstract class LeasedQueue<TDb, TRow>(
         }
     }
 
-    private async Task<List<TRow>> Claim(TDb db, int max, CancellationToken cancellationToken)
+    /// <summary>
+    /// Claims rows, each for itself or for a batch. Those that have been tried before are always alone, because one of them can be what
+    /// ended its last worker.
+    /// </summary>
+    private async Task<List<List<TRow>>> Claim(TDb db, int max, CancellationToken cancellationToken)
     {
-        if (_pause.Until is not null)
+        var claimed = new List<List<TRow>>();
+        if (Waits is not null)
         {
-            return [];
+            return claimed;
         }
 
+        foreach (var row in await Lease(db, Mine(db), max, cancellationToken))
+        {
+            if (claimed.Find(rows => rows.Count < Room(rows[0]) && Fits(row) && rows[0].Name == row.Name) is { } batch)
+            {
+                batch.Add(row);
+            }
+            else
+            {
+                claimed.Add([row]);
+            }
+        }
+
+        try
+        {
+            foreach (var batch in claimed.Where(rows => rows.Count < Room(rows[0])))
+            {
+                var name = batch[0].Name;
+                batch.AddRange(await Lease(
+                    db, Mine(db).Where(row => row.Name == name && row.Attempts == 0 && row.FailureKind == null), Room(batch[0]) - batch.Count, cancellationToken));
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await Release(Leased(db, [.. claimed.SelectMany(rows => rows)]));
+            throw;
+        }
+
+        return claimed;
+
+        int Room(TRow row) => Fits(row) ? BatchOf(db, row) : 1;
+
+        static bool Fits(TRow row) => row is { Attempts: 0, FailureKind: null };
+    }
+
+    private async Task<List<TRow>> Lease(TDb db, IQueryable<TRow> rows, int max, CancellationToken cancellationToken)
+    {
         var now = Clock.GetUtcNow();
-        var available = Mine(db).AsNoTracking().Where(row =>
+        var available = rows.AsNoTracking().Where(row =>
             row.DoneAt == null && row.DeadAt == null && row.DueAt <= now
             && (row.LeaseUntil == null || row.LeaseUntil <= now));
 
-        var ids = await available.OrderBy(row => row.DueAt).ThenBy(row => row.Id)
+        // Only here and not in the update, because not every database lets an update look at other rows of its table. Whose turn it is
+        // is decided right before the start.
+        var ids = await Unlocked(db, InTurn(db, available, now, alone: _settings.Parallelism > 1), now).OrderBy(row => row.DueAt).ThenBy(row => row.Id)
             .Select(row => row.Id).Take(max).ToListAsync(cancellationToken);
         if (ids.Count == 0)
         {
@@ -596,7 +1062,7 @@ public abstract class LeasedQueue<TDb, TRow>(
 
         // Only while the lease is still ours: a worker that lost it must not overwrite its successor. Not cancelled by a
         // shutdown, because the work is done and would run again.
-        async Task<bool> Write() => await db.Set<TRow>().Where(r => r.Id == row.Id && r.LeaseToken == row.LeaseToken).ExecuteUpdateAsync(
+        async Task<bool> Write() => await Leased(db, row).ExecuteUpdateAsync(
             set => set
                 .SetProperty(r => r.DoneAt, done)
                 .SetProperty(r => r.DeadAt, dead)

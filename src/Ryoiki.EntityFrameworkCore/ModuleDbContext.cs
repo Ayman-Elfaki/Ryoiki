@@ -189,6 +189,7 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
         TraceParent = traceParent ?? Telemetry.TraceParent,
         CreatedAt = at,
         DueAt = at,
+        Key = @event.EventKey,
     });
 
     internal void Schedule(
@@ -274,6 +275,10 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
         ConfigureRows(builder);
         ConfigureQueue(builder.Entity<OutboxRow>().ToTable("outbox"));
         ConfigureQueue(builder.Entity<JobRow>().ToTable("jobs"));
+
+        // The key of a job belongs to its name, but events with different names can share one.
+        builder.Entity<OutboxRow>().HasIndex(row => row.Key);
+        builder.Entity<JobRow>().HasIndex(row => new { row.Name, row.Key });
         builder.Entity<InboxRow>(row =>
         {
             row.ToTable("inbox").HasKey(r => new { r.EventId, r.Handler });
@@ -333,7 +338,6 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
 
         // Finished rows are kept, so a search for open ones must be able to step over them.
         row.HasIndex(r => new { r.DoneAt, r.DeadAt, r.DueAt });
-        row.HasIndex(r => new { r.Name, r.Key });
     }
 
     private static void ConfigureWork(ModelBuilder builder)

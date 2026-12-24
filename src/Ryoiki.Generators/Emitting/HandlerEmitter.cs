@@ -171,9 +171,27 @@ internal static class HandlerEmitter
                 }
             }
 
-            using (code.Block($"internal static async {TaskOf}<{Delivery}> Run(global::System.IServiceProvider services, string? args, {Token})"))
+            if (model.Batch > 0)
             {
-                if (model.Message is not null)
+                code.Line($"internal static {TaskOf}<{Delivery}> Run(global::System.IServiceProvider services, string? args, {Token}) => RunBatch(services, [args], cancellationToken);").Line();
+            }
+
+            using (code.Block(model.Batch > 0
+                ? $"internal static async {TaskOf}<{Delivery}> RunBatch(global::System.IServiceProvider services, global::System.Collections.Generic.IReadOnlyList<string?> batch, {Token})"
+                : $"internal static async {TaskOf}<{Delivery}> Run(global::System.IServiceProvider services, string? args, {Token})"))
+            {
+                if (model.Batch > 0)
+                {
+                    code.Line("var message = global::System.Linq.Enumerable.ToArray(global::System.Linq.Enumerable.Select(batch, Read));");
+                    using (code.Block($"static {model.Message} Read(string? args)"))
+                    {
+                        ReadArguments();
+                        code.Line("return message;");
+                    }
+
+                    code.Line();
+                }
+                else if (model.Message is not null)
                 {
                     ReadArguments();
                 }

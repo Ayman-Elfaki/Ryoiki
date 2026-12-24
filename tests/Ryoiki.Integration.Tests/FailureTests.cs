@@ -172,7 +172,7 @@ public sealed class FailureTests(Postgres postgres)
         Assert.Contains("echo 3", _asked);
         Assert.Equal(1L, await app.Scalar<long>("SELECT count(*) FROM boards.jobs WHERE name = 'ping' AND attempts = 0 AND lease_token IS NULL"));
         var until = _clock.GetUtcNow().AddMinutes(10);
-        Assert.Equal([null, until, null], (await Status(app)).Select(status => status.PausedUntil));
+        Assert.Equal([null, until, null, null, null], (await Status(app)).Select(status => status.PausedUntil));
 
         isDown = false;
         List<DateTimeOffset> stops = [];
@@ -202,7 +202,7 @@ public sealed class FailureTests(Postgres postgres)
         Assert.StartsWith("dead", await State(app, "jobs", "ping"), StringComparison.Ordinal);
         Assert.StartsWith("dead boards.Echo", await State(app, "outbox", "boards.pinged"), StringComparison.Ordinal);
         var until = _start.AddMinutes(10);
-        Assert.Equal([until, until, null], (await Status(app)).Select(status => status.PausedUntil));
+        Assert.Equal([until, until, null, null, null], (await Status(app)).Select(status => status.PausedUntil));
     }
 
     [Fact]

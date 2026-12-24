@@ -70,7 +70,7 @@ public sealed class OperationsTests(Postgres postgres)
 
         var queues = await Read(client, "/ops/queues");
         Assert.Equal(
-            ["billing.jobs", "billing.outbox", "catalog.jobs", "catalog.outbox", "orders.jobs", "orders.jobs.bulk", "orders.outbox"],
+            ["billing.jobs", "billing.outbox", "catalog.jobs", "catalog.outbox", "orders.jobs", "orders.jobs.bulk", "orders.jobs.mail", "orders.outbox"],
             queues.EnumerateArray().Select(queue => $"{queue.GetProperty("module")}.{queue.GetProperty("queue")}").Order(StringComparer.Ordinal));
         var billing = queues.EnumerateArray().Single(queue => queue.GetProperty("module").GetString() == "billing" && queue.GetProperty("queue").GetString() == "outbox");
         Assert.Equal((3, 0), (billing.GetProperty("dead").GetInt32(), billing.GetProperty("waiting").GetInt32()));

@@ -16,7 +16,7 @@ public enum Category
     Equipment,
 }
 
-[Event("catalog.price-changed")]
+[Event("catalog.price-changed", Key = nameof(Sku))]
 public sealed partial record PriceChanged(ProductId ProductId, Sku Sku, Money Price);
 
 /// <summary>An order was placed, but its units could not be set aside.</summary>

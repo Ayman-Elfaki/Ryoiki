@@ -22,6 +22,9 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
     private readonly List<ArgumentModel> _arguments = [];
     private ITypeSymbol? _message;
 
+    /// <summary>The list of messages that a batch takes instead of one.</summary>
+    private ITypeSymbol? _batch;
+
     /// <summary>What a valid feature shows its behaviors.</summary>
     public WrappedFeature? Wrapped { get; private set; }
 
@@ -251,9 +254,14 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(type, cron is null ? "has a TimeZone without a Cron that it is for" : "has a TimeZone without a name");
         }
 
-        if (!Lasts("UniqueFor", out var uniqueFor) || !Lasts("ExpiresAfter", out var expiresAfter))
+        if (!Lasts("UniqueFor", out var uniqueFor) || !Lasts("ExpiresAfter", out var expiresAfter) || !Lasts("Timeout", out var timeout))
         {
             return null;
+        }
+
+        if (timeout > TimeSpan.FromDays(49))
+        {
+            return Fail(type, "has a Timeout of more than 49 days");
         }
 
         if (expiresAfter > TimeSpan.Zero && _message is null && (cron ?? every) is null)
@@ -271,9 +279,9 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                     : $"has the Key '{name}', but its Args have no such property. Use nameof(Args.…)");
             }
 
-            if (!IsKey(property.Type))
+            if (!DomainParser.IsKey(property.Type))
             {
-                return Fail(type, $"cannot use '{name}' as its Key. It must be an ID, a string, a Guid, a whole number, an enum or a [Value] of one of these, and never null, so that the same key is always written the same way");
+                return Fail(type, $"cannot use '{name}' as its Key. {DomainParser.KeyTypes}");
             }
 
             key = new(property.Name.Escaped(), property.Type.FullName(), attribute.Named<bool>("Unique"), uniqueFor.Ticks);
@@ -283,7 +291,34 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(type, $"sets {(uniqueFor > TimeSpan.Zero ? "UniqueFor" : "Unique")} without a Key that says which jobs are the same");
         }
 
-        return Background(Handle()) is { } model
+        var batch = attribute.Named<int>("Batch");
+        var list = _message is null ? null : compilation.GetTypeByMetadataName("System.Collections.Generic.IReadOnlyList`1")?.Construct(_message);
+        var lists = HandleMethod()?.Parameters.Count(parameter => SymbolEqualityComparer.Default.Equals(parameter.Type, list)) ?? 0;
+        if (attribute.NamedArguments.Any(argument => argument.Key == "Batch"))
+        {
+            if ((batch < 2 ? "has a Batch of less than 2, so each would run alone. Remove it"
+                : _message is null ? "has a Batch but no Args that it could collect"
+                : uniqueFor > TimeSpan.Zero ? "sets both Batch and UniqueFor. A batch commits at once, so it could not leave out what has already run"
+                : lists != 1 ? "runs in batches, so Handle must take one IReadOnlyList<Args>"
+                : null) is { } wrong)
+            {
+                return Fail(type, wrong);
+            }
+
+            _batch = list;
+        }
+        else if (lists > 0)
+        {
+            return Fail(type, "takes a list of Args, but runs one job at a time. Set Batch, or take Args");
+        }
+
+        var handled = Background(Handle());
+        if (handled?.Outcome == Outcome.Decisions && _batch is not null)
+        {
+            return Fail(type, "runs in batches, so everything it decides must commit together. Return AllOrNothing() of the list or a tuple");
+        }
+
+        return handled is { } model
             ? model with
             {
                 Kind = HandlerKind.Job,
@@ -295,6 +330,8 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 TimeZone = timeZone,
                 Key = key,
                 ExpiresAfterTicks = expiresAfter.Ticks,
+                TimeoutTicks = timeout.Ticks,
+                Batch = batch,
             }
             : null;
 
@@ -311,15 +348,6 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return false;
         }
     }
-
-    /// <summary>Whether equal values are always written the same way, which is not so for decimals or times.</summary>
-    private static bool IsKey(ITypeSymbol type) => type.NullableAnnotation != NullableAnnotation.Annotated && type switch
-    {
-        { TypeKind: TypeKind.Enum } => true,
-        { SpecialType: SpecialType.System_String or (>= SpecialType.System_SByte and <= SpecialType.System_UInt64) } => true,
-        _ => type.Has("IdAttribute") || type.FullName() == "global::System.Guid"
-            || (type.Attribute("ValueAttribute`1") is { AttributeClass.TypeArguments: [var primitive] } && IsKey(primitive)),
-    };
 
     /// <summary>The behaviors that a type's own attributes stand for.</summary>
     public static IEnumerable<string>? Behaviors(INamedTypeSymbol type, Action<ISymbol, string>? report)
@@ -523,13 +551,16 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
 
         var kind = parameter.Type switch
         {
-            _ when SymbolEqualityComparer.Default.Equals(parameter.Type, _message) => ArgumentKind.Message,
+            _ when SymbolEqualityComparer.Default.Equals(parameter.Type, _batch ?? _message) => ArgumentKind.Message,
+            _ when _batch is not null && SymbolEqualityComparer.Default.Equals(parameter.Type, _message) => null,
             { Name: "CancellationToken" } => ArgumentKind.Token,
             var service when service.IsRyoiki("IJobScheduler") => ArgumentKind.JobScheduler,
             var service when service.IsRyoiki("IUnitOfWork") => ArgumentKind.UnitOfWork,
-            _ => ArgumentKind.Service,
+            _ => (ArgumentKind?)ArgumentKind.Service,
         };
-        return new ArgumentModel(parameter.Name, parameter.SourceName(compilation), kind);
+        return kind is null
+            ? FailArgument(parameter, "is a single message, but the job runs in batches. Take IReadOnlyList<Args>")
+            : new ArgumentModel(parameter.Name, parameter.SourceName(compilation), kind.Value);
     }
 
     private LoadModel? Load(IParameterSymbol parameter, AttributeData attribute)
@@ -542,7 +573,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         }
 
         var max = attribute.Named<int>("Max");
-        var properties = _message?.PublicProperties().ToList() ?? [];
+        var properties = _batch is null ? _message?.PublicProperties().ToList() ?? [] : [];
         var isOptional = !isList && parameter.NullableAnnotation == NullableAnnotation.Annotated;
         if (attribute.Named<string>("Version") is { } seen)
         {
@@ -567,6 +598,11 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             if (isList)
             {
                 return FailLoad(parameter, "loads a list, which needs a specification: [Load<TSpecification>(Max = ...)]");
+            }
+
+            if (_batch is not null)
+            {
+                return FailLoad(parameter, "would be loaded by the ID in a message, but a batch has many. Load a list with a specification that a static method builds from the batch");
             }
 
             var key = attribute.Named<string>("Key");

@@ -22,6 +22,15 @@ public sealed class JobRunner<TDb>(
     private readonly ConcurrentDictionary<string, DateTimeOffset> _queued = new();
     private readonly Timetable _timetable = new(logger);
 
+    /// <summary>The names of the jobs with a key.</summary>
+    private string[]? _keyed;
+
+    /// <summary>Those of them that run in order. Of the others only the last one counts, so it does not wait for those before it.</summary>
+    private string[]? _ordered;
+
+    /// <summary>Those of which several run at once.</summary>
+    private string[]? _batched;
+
     protected override async Task<Delivery> Run(JobRow row, CancellationToken cancellationToken)
     {
         await using var scope = Scopes.CreateAsyncScope();
@@ -46,6 +55,26 @@ public sealed class JobRunner<TDb>(
             logger.LogError(exception, "The job {Job} {Id} failed on attempt {Attempt}.", row.Name, row.Id, row.Attempts);
             return FailureRuntime.React(exception, definition.OnError, Rules);
         }
+    }
+
+    private protected override int BatchOf(TDb db, JobRow row) => Definition(db, row)?.Batch?.Size ?? 1;
+
+    private protected override async Task<(Delivery Batch, IReadOnlyList<Delivery?> Apart)> RunTogether(
+        IReadOnlyList<JobRow> rows, CancellationToken cancellationToken)
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<TDb>();
+        var definition = Definition(db, rows[0])!;
+        var apart = new Delivery?[rows.Count];
+        for (var i = 0; i < rows.Count; i++)
+        {
+            apart[i] = await Unwanted(db, definition, rows[i], cancellationToken);
+        }
+
+        var args = rows.Where((_, i) => apart[i] is null).Select(row => row.Args).ToList();
+
+        // No [OnError], because that is about a job that fails and not about one that is in the same batch.
+        return (args is [] ? new Delivery.Done() : await definition.Batch!.Run(scope.ServiceProvider, args, cancellationToken), apart);
     }
 
     /// <summary>Why a job must not run any more although it is due. Null if it may.</summary>
@@ -135,6 +164,39 @@ public sealed class JobRunner<TDb>(
             : db.Set<JobRow>();
     }
 
+    private protected override TimeSpan LeaseOf(TDb db, JobRow row) => Definition(db, row)?.Timeout ?? base.LeaseOf(db, row);
+
+    private protected override string? LockScope(TDb db, JobRow row) => row.Key is not null && Keyed(db).Contains(row.Name) ? Lock(row.Name) : null;
+
+    private protected override IQueryable<JobRow> InTurn(TDb db, IQueryable<JobRow> rows, DateTimeOffset now, bool alone)
+    {
+        var ordered = _ordered ??= Names(db, job => job.Key is not null && !job.Unique);
+        var batched = _batched ??= Names(db, job => job.Batch is not null);
+        var jobs = db.Set<JobRow>();
+        return ordered is [] ? rows : rows.Where(row => row.Key == null || !ordered.Contains(row.Name) || !jobs.Any(other =>
+            other.Name == row.Name && other.Key == row.Key && other.DoneAt == null && other.DeadAt == null
+            && (other.Attempts > 0 || other.DueAt <= now)
+            && (other.CreatedAt < row.CreatedAt || (other.CreatedAt == row.CreatedAt && other.Id.CompareTo(row.Id) < 0))
+            && (alone || batched.Contains(row.Name) || other.DueAt > now || other.LeaseUntil > now
+                || other.DueAt > row.DueAt || (other.DueAt == row.DueAt && other.Id.CompareTo(row.Id) > 0))));
+    }
+
+    private protected override IQueryable<JobRow> Unlocked(TDb db, IQueryable<JobRow> rows, DateTimeOffset now)
+    {
+        var keyed = Keyed(db);
+        var locks = db.Set<WorkLock>();
+        return keyed is [] ? rows : rows.Where(row => row.Key == null || !keyed.Contains(row.Name) || !locks.Any(held =>
+            held.Scope == row.Name && held.Key == row.Key && held.LeaseUntil > now));
+    }
+
+    private string[] Keyed(TDb db) => _keyed ??= Names(db, job => job.Key is not null);
+
+    private string[] Names(TDb db, Func<JobDefinition, bool> which) =>
+        [.. definitions.Where(job => job.Module == db.Module && which(job)).Select(job => job.Name)];
+
+    /// <summary>The name of a job can have any length. One that is too long is only not found when rows are claimed.</summary>
+    private static string Lock(string name) => JobKey.Of(name);
+
     protected override async Task Prepare(TDb db, CancellationToken cancellationToken)
     {
         var now = Clock.GetUtcNow();
@@ -198,6 +260,8 @@ public sealed class JobRunner<TDb>(
         {
             await db.Set<WorkKey>().ExecuteDeleteAsync(cancellationToken);
             await db.Set<WorkSchedule>().ExecuteDeleteAsync(cancellationToken);
+            await db.Set<WorkLock>().ExecuteDeleteAsync(cancellationToken);
+            await db.Set<WorkLimit>().ExecuteDeleteAsync(cancellationToken);
         }
     }
 

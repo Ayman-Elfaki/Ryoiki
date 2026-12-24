@@ -18,9 +18,9 @@ In the last column, a name in code is a test class of this repository. **Planned
 | Fluent Validation, data annotations | `fluent_validation_middleware` | None | `Validate` and `[Value]` are checked by the compiler, and one rule belongs in one place |
 | Middleware | `middleware_usage` | `[Behavior]` on features | `HttpTests`. On event handlers and jobs: **planned** |
 | Error handling: retry, discard, dead letter, pause, per exception | `ErrorHandling/*` | `[OnError<T>(Reaction.…)]`, by exception or error code, and for the whole host; `Jitter`, `Breaker`. Without a rule everything is retried with a growing delay, then given up | `FailureTests`, `MessagingTests` |
-| Timeout of one handler | `CoreTests` | The lease of a queue | `QueueTests`. Per job: **planned** |
-| Batches | `batch_processing`, `batch_item_isolation` | None | **Planned** |
-| Rate limits | `RateLimitStoreCompliance` | `Parallelism` of a queue | `QueueTests`. Limits shared by all hosts: **planned** |
+| Timeout of one handler | `CoreTests` | `[Job(Timeout = …)]`, or the lease of a queue | `BatchTests`, `QueueTests` |
+| Batches | `batch_processing`, `batch_item_isolation` | `[Job(Batch = …)]`. If one fails, each runs alone | `BatchTests` |
+| Rate limits | `RateLimitStoreCompliance` | `Limit` of a queue or of all events, shared by all hosts | `BatchTests` |
 | Sticky handlers | `sticky_message_handlers` | None | Binds a handler to the endpoint of a broker. Here every handler has its own progress |
 | Several tenants, rows apart | `ConjoinedTenancyCompliance` | Query filters over a scoped service | `ScopeTests`. A database per tenant is not covered |
 
@@ -36,7 +36,7 @@ In the last column, a name in code is a test class of this repository. **Planned
 | Cancel and reschedule | `ScheduledMessageCancellationCompliance` | `[Job(Key = …)]` with `Cancel` and `Reschedule`, in the transaction of the decision | `SchedulingTests` |
 | Expiration | `discarding_expired_envelopes` | `[Job(ExpiresAfter = …)]`. Not for events, which must not get lost | `SchedulingTests` |
 | Recurring messages | `RecurringMessageCompliance` | `[Job(Cron = …, TimeZone = …)]`, `[Job(Every = …)]`, `ISchedules` to pause, resume and trigger | `MessagingTests`, `CronTests`, `ScheduleTests` |
-| Order within a group | `DurablePartitionedSlotExpansionCompliance` | One lane per queue | `MessagingTests`. In parallel, but in order per key: **planned** |
+| Order within a group | `DurablePartitionedSlotExpansionCompliance` | `Key` of a job or event, on all hosts and also across retries | `OrderTests` |
 | Headers, correlation, user name | `correlation_id_from_request_through_to_message_context` | The trace | `MessagingTests`. Values of your own: **planned** |
 | Transports, listeners, subscriptions, routing, sending failures, claim checks, encryption, interop, global partitioning, broadcast | `TransportCompliance` | None | Brokers are not covered. Everything runs in one process on one database |
 
@@ -81,7 +81,7 @@ In the last column, a name in code is a test class of this repository. **Planned
 | History, retention | `SagaHistoryCompliance`, `SagaRetentionCompliance` | None | **Planned** |
 | Counting and finding sagas | `SagaCountCompliance`, `SagaIdleDiagnosticsCompliance` | Queries over `Reads` | `ValueQueryTests` |
 | Parents and children | `SagaChildrenCompliance` | None | Events with the ID of the other workflow, as between any two modules |
-| Fan-in | `fan_in_actor_5666` | Conflicts are retried | Order per key: **planned** |
+| Fan-in | `fan_in_actor_5666` | A `Key` on the events, or conflicts are retried | `OrderTests` |
 | Changing sagas that are running | | Names of events and jobs do not follow types | `DeadlineTests` |
 | Drawing the flow of a saga | `drawing_saga_flows_5670` | None | The states and what leads from one to the next are types |
 

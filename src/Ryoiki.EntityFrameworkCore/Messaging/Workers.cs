@@ -26,6 +26,12 @@ internal sealed class PumpWorker<TDb, TPump>(
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        if (options.Enabled && pump is IQueueControl { IsParallel: true } queue)
+        {
+            await queue.Serve(stoppingToken);
+            return;
+        }
+
         while (options.Enabled && !stoppingToken.IsCancellationRequested)
         {
             // Taken before the run, so a commit during it is not missed.

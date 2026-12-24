@@ -380,7 +380,25 @@ has processed in the same transaction as its changes:
 - What it does elsewhere, such as sending an email, can happen twice. Make it idempotent, or queue a job for it.
 
 One host delivers events in the order they were raised, unless one has to be retried: then later ones overtake it. Several
-hosts share the work, so an event can also overtake one that another host is still handling.
+hosts share the work, so an event can also overtake one that another host is still handling. Where the order matters, say what the event
+is about:
+
+```csharp
+[Event("orders.order-placed", Key = nameof(OrderId))]
+public sealed partial record OrderPlaced(OrderId OrderId, Money Total);
+```
+
+Then an event waits until all earlier ones with the same key, whatever their name, are done or given up, also if one of them is retried.
+All others go on. That holds for the events of one module. See [Order](#order) for its limits. The type of the property counts too, so an
+`OrderId` and a `CustomerId` are never the same key. Prefer an ID to a plain number for that reason.
+
+A host handles one event at a time in each module. If each event that needs an order has a key, it can do more:
+
+```csharp
+ryoiki.ConfigureWorkers(workers => workers.Events(events => events.Parallelism = 4))
+```
+
+Events without a key then overlap and end in any order. `Events` has the same options as a [queue of jobs](#queues).
 
 A failed event is retried with growing delays and is kept as dead after 16 attempts, with the reason in the `failure` column and
 its cause in `failure_kind`. That takes about 45 minutes. `WorkerOptions` has the number of attempts and the delay. Each delay
@@ -450,6 +468,26 @@ RemindToPay.Cancel(jobs, invoice.Id);
 - The key is an ID, a string, a `Guid`, a whole number, an enum or a `[Value]` of one of these. For several properties, make one that puts them
   together: `public string Both => $"{Invoice}/{Customer}";`. Jobs that were queued before their class had a `Key` have none.
 
+### Order
+
+Jobs with the same name and key never run at the same time, on any host, and those that are due run in the order in which they were queued. Others
+run meanwhile, if their queue has a `Parallelism` above 1.
+
+- One that fails holds back the later ones of its key until it succeeds or is given up. With the usual delays that can take 45 minutes. To
+  go on sooner, give it up with `[OnError]`, or set fewer `MaxAttempts` for its queue.
+- One that is not due yet, or that was moved to a later time, holds back nothing until then.
+- With `Unique = true` they do not overlap either, but the newest never waits for an older one to be tried again, because it replaces that one.
+- What dead work held back goes on without it. If you try the dead one again later, it runs after them.
+
+The order has limits, because nobody knows what is still to come:
+
+- It is that of the clocks of the hosts that queued the work. A clock that is behind puts its work too early.
+- What is committed late, for example by a long transaction, can come after newer work that has already run.
+- Work that does not stop when its lease is over can overlap with the next. [Pass the token on](#queues).
+
+Each job and event with a key costs a few more small commands on the database, so do not set one that you do not need. Those of one key are
+only as fast as one after another can be.
+
 ### Run it once, or not too late
 
 | | |
@@ -490,6 +528,33 @@ A job must finish within its lease (`WorkerOptions.LeaseDuration`, one minute by
 `CancellationToken` is cancelled and it is tried again later, maybe by another worker. The same goes for an event, whose
 handlers share one lease. A handler that used it up goes last the next time, so that the others get their turn.
 
+`[Job(Timeout = "00:05:00")]` gives one job more time, or less, whatever its queue allows. 49 days are the most.
+
+### Batches
+
+Many small jobs of one kind are often cheaper together, such as rows for a search index or lines for a report:
+
+```csharp
+[Job("index-order", Batch = 100)]
+public static partial class IndexOrder
+{
+    public sealed record Args(OrderId Order);
+
+    static Task<Result> Handle(IReadOnlyList<Args> batch, ISearchIndex index, CancellationToken cancellationToken) => // ...
+}
+```
+
+They are still queued one by one. A worker takes up to 100 that are due, and does not wait for more. What `Handle` decides is one commit. To load
+what it needs, write a static method that makes a specification of the batch, `static ByIds Which(IReadOnlyList<Args> batch) => …`, and load
+a list. To change several aggregates return `AllOrNothing()` of the decisions.
+
+- If a batch fails, each of its jobs runs alone at once. So one bad job does not hold back the others, and only that one counts an
+  attempt, asks `[OnError]` and raises `GaveUp`. What the batch did outside of the database happens again. If the queue has a limit, each
+  of them counts for it.
+- A job that has been tried before runs alone, also if its worker died during the batch.
+- A batch has one lease, uses one of the slots of its queue, and contains each `Key` at most once.
+- What expired or was replaced is left out. `UniqueFor` cannot be combined with it.
+
 ### Queues
 
 The jobs of a module run one after another on a host. For work that takes long, or that depends on something slow, name a queue:
@@ -509,10 +574,21 @@ ryoiki.ConfigureWorkers(workers => workers.Queue("messaging", queue =>
 }))
 ```
 
-With a `Parallelism` above 1 the jobs of a queue overlap and end in any order, so use it only for jobs that do not depend on each
-other. That is for each host and each module with such jobs. A host claims only as many jobs as it can start at once, so others can take the
+With a `Parallelism` above 1 the jobs of a queue overlap and end in any order. Those that depend on each other need a `Key`, which keeps
+[their order](#order). The number is for each host and each module with such jobs. A host claims only as many jobs as it can start at once, so others can take the
 rest. The queue belongs to the job, not to what is stored: when a job moves to another queue, what was queued before goes along, and
-no migration is needed. Events have no queues, because their order matters. A handler that is slow should queue a job.
+no migration is needed. Events have no queues. A handler that is slow should queue a job.
+
+A limit is for a system that accepts only so many calls:
+
+```csharp
+queue.Limit = new(100, TimeSpan.FromMinutes(1));
+```
+
+All hosts share it, but each module has its own. Every attempt counts, and a batch counts once. What has to wait uses up no attempt.
+The minute begins with the first job that starts in it, and the next one begins after that. So around its end up to 200 can start in a
+short time. If the other side counts more strictly, set half. After a limit a worker looks again at its next poll, so a time much
+shorter than `PollInterval` allows less than it says.
 
 **Pass the token on.** Work that hangs and does not
 listen to the token holds up everything behind it in its queue, until the host is restarted. It is logged as a warning. Work that is
@@ -669,7 +745,8 @@ The hosts whose workers are on read the last two from the database every 30 seco
 report the same number, so take the maximum and not the sum.
 
 `AddHealthChecks().AddRyoiki()` reports `Degraded` while any module has dead work, or work that is more than five minutes
-overdue, or while this host has paused a queue. Do not use it to decide whether to restart a host: that does not bring a dead
+overdue, or while this host has paused a queue. Work that a [key](#order) or a [limit](#queues) holds back counts as overdue too, so choose a
+longer time with `AddRyoiki(overdueAfter: …)` if that is normal for you. Do not use it to decide whether to restart a host: that does not bring a dead
 event back.
 
 ## What is not covered

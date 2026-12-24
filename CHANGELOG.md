@@ -121,6 +121,12 @@ Nothing has been published yet. Until 1.0, any version may break.
   handler that calls them.
 - `[Job]` has `Unique` and `UniqueFor`, so that jobs with one key do not repeat the same work, `ExpiresAfter` for work that is
   pointless when it is late, and a `TimeZone` for `Cron`.
+- Order per key: jobs with the same `Key` never overlap and run in order on all hosts, and so do events with
+  `[Event(Key = nameof(OrderId))]`, also when one is retried. `ConfigureWorkers(workers => workers.Events(...))` lets a host handle several
+  events at once.
+- `[Job(Batch = 100)]` with `Handle(IReadOnlyList<Args> batch)` runs many jobs in one commit. If that fails, each runs alone.
+- `Limit` of a queue says how many may start within a time, on all hosts together.
+- `[Job(Timeout = "00:05:00")]` gives a job more or less time than its queue does.
 - `ISchedules` lists, pauses, resumes and triggers recurring jobs, and so does `MapRyoikiOperations`.
 - The metrics `ryoiki.queue.waiting` and `ryoiki.queue.dead`.
 

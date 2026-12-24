@@ -203,6 +203,9 @@ public sealed class CoreTests
             options => options.Breaker = new(0.5, 0, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1)),
             options => options.Breaker = new(0.5, 1, TimeSpan.Zero, TimeSpan.FromMinutes(1)),
             options => options.Queue("slow", queue => queue.Breaker = new(0.5, 1, TimeSpan.FromMinutes(1), TimeSpan.Zero)),
+            options => options.Queue("slow", queue => queue.Limit = new(0, TimeSpan.FromMinutes(1))),
+            options => options.Queue("slow", queue => queue.Limit = new(1, TimeSpan.Zero)),
+            options => options.Events(events => events.Parallelism = 0),
         ];
 
         Assert.All(wrong, configure => Assert.Throws<ArgumentOutOfRangeException>(
@@ -278,6 +281,19 @@ public sealed class CoreTests
         var texts = new[] { new string('a', 200), new string('a', 201), new string('a', 202), "\0" };
         Assert.Equal(4, texts.Select(JobKey.Of).Distinct().Count());
         Assert.All(texts.Select(JobKey.Of), key => Assert.True(key.Length <= 200 && !key.Contains('\0')));
+    }
+
+    /// <summary>Several events share an order, but an order and a customer with the same ID have nothing to do with each other.</summary>
+    [Fact]
+    public void The_key_of_an_event_tells_what_kind_of_thing_it_is_about()
+    {
+        var id = OrderId.New();
+        var customer = CustomerId.New();
+        IEvent cancelled = new OrderCancelled(id, "why"), overdue = new PaymentOverdue(id);
+        Assert.Equal($"OrderId:{id.Value:D}", cancelled.EventKey);
+        Assert.Equal(cancelled.EventKey, overdue.EventKey);
+        Assert.NotEqual(JobKey.Typed(nameof(OrderId), id), JobKey.Typed(nameof(CustomerId), id));
+        Assert.True(JobKey.Typed(new string('a', 300), customer).Length <= 200);
     }
 
     private static Decision<Order.Draft> Draft() => Order.Open(OrderId.New(), CustomerId.New(), null, Now);

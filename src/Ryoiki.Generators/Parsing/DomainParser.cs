@@ -58,8 +58,25 @@ internal static class DomainParser
 
     public static EventModel? Event(INamedTypeSymbol type, AttributeData attribute) =>
         attribute.ConstructorArguments.FirstOrDefault().Value is string name
-            ? new EventModel(type.Declaration(), name, Version(attribute))
+            ? new EventModel(type.Declaration(), name, Version(attribute), EventKey(type, attribute)?.Name.Escaped(), EventKey(type, attribute)?.Type.Name ?? "")
             : null;
+
+    /// <summary>The property that an event is about, unless it has none or one that cannot be used.</summary>
+    public static IPropertySymbol? EventKey(INamedTypeSymbol type, AttributeData attribute) =>
+        attribute.Named<string>("Key") is { } key
+            ? type.PublicProperties().FirstOrDefault(property => property.Name == key && IsKey(property.Type))
+            : null;
+
+    public const string KeyTypes = "It must be an ID, a string, a Guid, a whole number, an enum or a [Value] of one of these, and never null, so that the same key is always written the same way";
+
+    /// <summary>Whether equal values are always written the same way, which is not so for decimals or times.</summary>
+    public static bool IsKey(ITypeSymbol type) => type.NullableAnnotation != NullableAnnotation.Annotated && type switch
+    {
+        { TypeKind: TypeKind.Enum } => true,
+        { SpecialType: SpecialType.System_String or (>= SpecialType.System_SByte and <= SpecialType.System_UInt64) } => true,
+        _ => type.Has("IdAttribute") || type.FullName() == "global::System.Guid"
+            || (type.Attribute("ValueAttribute`1") is { AttributeClass.TypeArguments: [var primitive] } && IsKey(primitive)),
+    };
 
     public static int Version(AttributeData attribute) =>
         attribute.NamedArguments.Any(argument => argument.Key == "Version") ? attribute.Named<int>("Version") : 1;

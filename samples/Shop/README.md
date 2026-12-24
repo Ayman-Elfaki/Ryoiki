@@ -97,7 +97,9 @@ The database is new at every start.
 | A handler that decides about an aggregate | `CancelUnpaidOrder` in [Background](Shop.Orders/Background.cs) | Lab, "Three days later" |
 | `[Job]` queued by a handler | `RepriceDrafts` in [Background](Shop.Orders/Background.cs) | Lab, "Drafts follow the price" |
 | `[Job(Key = …)]`, `Cancel`, `Reschedule`, `ExpiresAfter` | `RemindOfDraft` in [Background](Shop.Orders/Background.cs), moved and cancelled by the [features](Shop.Orders/Features/Orders.cs) | Operations, jobs of orders, after placing an order |
-| `[Job(Queue = …)]`, `workers.Queue(…)` | `RepriceDrafts` in [Background](Shop.Orders/Background.cs), [Program](Shop.Host/Program.cs) | Lab, "Drafts follow the price" |
+| `[Job(Queue = …, Timeout = …)]` | `RepriceDrafts` in [Background](Shop.Orders/Background.cs) | Lab, "Drafts follow the price" |
+| `[Job(Batch = …)]`, `workers.Queue(…)` with a `Limit` | `SendReceipt` in [Background](Shop.Orders/Background.cs), [Program](Shop.Host/Program.cs) | Operations, jobs of orders, after placing an order |
+| `[Event(Key = …)]`, `workers.Events(…)` | The contracts of the [orders](Shop.Orders.Contracts/Orders.cs) and the [catalog](Shop.Catalog.Contracts/Catalog.cs), [Program](Shop.Host/Program.cs) | Operations, events |
 | `[Job(Cron = …)]` | `ExpireDrafts` in [Background](Shop.Orders/Background.cs) | Operations, +31 days |
 | `[Job(Every = …)]` | `ReorderStock` in the [catalog](Shop.Catalog/Background.cs) | Decaf beans, one minute after the start |
 | `ISchedules` | [Program](Shop.Host/Program.cs), `MapRyoikiOperations` | Operations as Sam, pause and run now |

@@ -204,12 +204,23 @@ public sealed record JobDefinition(
     /// <summary>See <see cref="JobAttribute.ExpiresAfter"/>. For a recurring job, because the others are queued with the time.</summary>
     public TimeSpan? ExpiresAfter { get; init; }
 
+    /// <summary>How long it may run. Null for as long as its queue allows.</summary>
+    public TimeSpan? Timeout { get; init; }
+
+    /// <summary>How to run several at once. Null if each runs alone.</summary>
+    public JobBatch? Batch { get; init; }
+
     /// <summary>What <c>[OnError]</c> says on the job.</summary>
     public IReadOnlyList<FailureRule> OnError { get; init; } = [];
 
     /// <summary>The event that tells others that the job was given up.</summary>
     public Func<string?, Failure, IEvent?>? GaveUp { get; init; }
 }
+
+/// <summary>How to run several jobs with the same name at once, in one commit.</summary>
+/// <param name="Size">At most how many. See <see cref="JobAttribute.Batch"/>.</param>
+/// <param name="Run">Takes the arguments of all of them.</param>
+public sealed record JobBatch(int Size, Func<IServiceProvider, IReadOnlyList<string?>, CancellationToken, Task<Delivery>> Run);
 
 /// <summary>
 /// Queues background work in the current unit of work, so it is scheduled only if the commit succeeds. The same goes for changing what
@@ -231,7 +242,7 @@ public interface IJobScheduler
     void Reschedule(string job, string key, DateTimeOffset due, DateTimeOffset? expires = null);
 }
 
-/// <summary>Writes down what a job is about. Used by generated code.</summary>
+/// <summary>Writes down what a job or event is about. Used by generated code.</summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class JobKey
 {
@@ -241,6 +252,11 @@ public static class JobKey
     public static string Of(object value)
     {
         var key = value is IFormattable formattable ? formattable.ToString(null, CultureInfo.InvariantCulture) : $"{value}";
-        return key.Length <= MaxLength && !key.Contains('\0') ? key : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+        return Short(key);
     }
+
+    /// <summary>The same for values of several types, which are only equal if their type is.</summary>
+    public static string Typed(string type, object value) => Short($"{type}:{Of(value)}");
+
+    private static string Short(string key) => key.Length <= MaxLength && !key.Contains('\0') ? key : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
 }

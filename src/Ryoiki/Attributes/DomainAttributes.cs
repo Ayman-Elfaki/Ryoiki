@@ -64,6 +64,12 @@ public sealed class EventAttribute(string name) : Attribute
     public string Name { get; } = name;
 
     public int Version { get; set; } = 1;
+
+    /// <summary>
+    /// The property that says what the event is about, such as the ID of an order. Of the events of one module with the same key, each is
+    /// handled only after those before it are done or given up. The type of the property counts as part of the key.
+    /// </summary>
+    public string? Key { get; set; }
 }
 
 /// <summary>

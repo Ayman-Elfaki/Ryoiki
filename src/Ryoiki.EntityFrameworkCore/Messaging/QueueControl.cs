@@ -1,10 +1,16 @@
 namespace Ryoiki.EntityFrameworkCore;
 
-/// <summary>What tests need to know about a queue, and to do with it.</summary>
+/// <summary>What workers and tests need to know about a queue, and to do with it.</summary>
 internal interface IQueueControl
 {
     /// <summary>When the next open work that is not due yet can start.</summary>
     Task<DateTimeOffset?> NextDue(CancellationToken cancellationToken);
+
+    /// <summary>Whether several of its rows may run at the same time.</summary>
+    bool IsParallel { get; }
+
+    /// <summary>Works until the host stops.</summary>
+    Task Serve(CancellationToken stoppingToken);
 
     /// <summary>Forgets all work, also what is done.</summary>
     Task Clear(CancellationToken cancellationToken);

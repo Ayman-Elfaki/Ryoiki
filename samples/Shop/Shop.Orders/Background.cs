@@ -63,9 +63,10 @@ public static partial class FollowPriceChange
 
 /// <summary>
 /// Finds only drafts that still have another price. A full batch means there may be more, so it runs again. There may be very
-/// many, and payments must not wait for them, so it has a queue of its own.
+/// many, and payments must not wait for them, so it has a queue of its own, and more time than other jobs. That queue still runs one at a
+/// time: of two new prices for a product, the later one has to win.
 /// </summary>
-[Job("reprice-drafts", Queue = "bulk")]
+[Job("reprice-drafts", Queue = "bulk", Timeout = "00:05:00")]
 public static partial class RepriceDrafts
 {
     private const int Batch = 100;
@@ -84,14 +85,22 @@ public static partial class RepriceDrafts
     }
 }
 
-/// <summary>A queued job, scheduled by the event handler below in the same transaction.</summary>
-[Job("send-receipt")]
+/// <summary>
+/// A queued job, scheduled by the event handler below in the same transaction. After a rush many are due at once, and the mail server prefers
+/// a few large deliveries to many small ones. <c>Program</c> says how many it accepts in a minute.
+/// </summary>
+[Job("send-receipt", Batch = 50, Queue = "mail")]
 public static partial class SendReceipt
 {
     public sealed record Args(OrderId Order, CustomerId Customer);
 
-    static void Handle(Args args, ILoggerFactory loggers) =>
-        loggers.CreateLogger("Shop.Receipts").LogInformation("Receipt for {Order} sent to {Customer}.", args.Order, args.Customer);
+    static void Handle(IReadOnlyList<Args> batch, ILoggerFactory loggers)
+    {
+        foreach (var (order, customer) in batch)
+        {
+            loggers.CreateLogger("Shop.Receipts").LogInformation("Receipt for {Order} sent to {Customer}.", order, customer);
+        }
+    }
 }
 
 [On]

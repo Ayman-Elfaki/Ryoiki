@@ -48,4 +48,7 @@ public interface IEvent
     string EventName { get; }
 
     int EventVersion { get; }
+
+    /// <summary>What the event is about, if those with the same key have to be handled in order. See <see cref="EventAttribute.Key"/>.</summary>
+    string? EventKey => null;
 }

@@ -21,7 +21,9 @@ internal sealed record ValueModel(
     TypeDeclaration Type, string Primitive, bool IsText, bool IsNumber, bool IsComparable,
     int MinLength, int MaxLength, string? Pattern, string Min, string Max);
 
-internal sealed record EventModel(TypeDeclaration Type, string Name, int Version);
+/// <param name="Key">The property that it is about, as it is written in C#.</param>
+/// <param name="KeyType">The name of its type.</param>
+internal sealed record EventModel(TypeDeclaration Type, string Name, int Version, string? Key, string KeyType);
 
 internal sealed record EntityDeclaration(TypeDeclaration Type);
 
@@ -122,7 +124,7 @@ internal sealed record HandlerModel(
     FeatureModel? Feature = null, string EventName = "", int EventVersion = 0,
     string JobName = "", string? Cron = null, long EveryTicks = 0, string? Queue = null, bool ArgsArePublic = false,
     EquatableArray<FailureRuleModel> OnError = default, string? GaveUp = null,
-    string? TimeZone = null, JobKeyModel? Key = null, long ExpiresAfterTicks = 0);
+    string? TimeZone = null, JobKeyModel? Key = null, long ExpiresAfterTicks = 0, long TimeoutTicks = 0, int Batch = 0);
 
 /// <summary>What a job is about.</summary>
 /// <param name="Property">The property of its arguments, as it is written in C#.</param>

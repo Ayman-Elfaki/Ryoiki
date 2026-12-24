@@ -71,6 +71,8 @@ public closed partial record Board(BoardId Id)
 
         public Decision<Open> Ping(int number) => this.Raise(new Pinged(number));
 
+        public Decision<Open> Tell(IEvent what) => this.Raise(what);
+
         public Decision<Open> Set(AlarmSet alarm) => this.Raise(alarm);
 
         /// <summary>Adds a card to the first column.</summary>

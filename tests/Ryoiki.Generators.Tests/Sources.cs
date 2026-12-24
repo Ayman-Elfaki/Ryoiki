@@ -13,7 +13,7 @@ internal static class Sources
         [Event("shop.closed")] public sealed partial record Closed(CartId CartId, DateTimeOffset At);
         [Event("shop.shipped", Version = 2)] public sealed partial record Shipped(CartId CartId);
         [Event("shop.packed")] public sealed partial record PackedUp(CartId CartId);
-        [Event("shop.signed")] public sealed partial record Signed(CartId CartId);
+        [Event("shop.signed", Key = nameof(CartId))] public sealed partial record Signed(CartId CartId);
         public sealed record Note(string Text);
 
         [Entity] public sealed partial record Item(ItemId Id, Name Name, Amount Amount)
@@ -134,6 +134,15 @@ internal static class Sources
         {
             public sealed record Args(CartId Cart, string Text);
             static void Handle(Args args) { }
+        }
+
+        [Job("tidy", Batch = 100, Key = nameof(Args.Cart), Timeout = "00:05:00")] public static partial class Tidy
+        {
+            public sealed record Args(CartId Cart);
+            static IEvent? GaveUp(Args args, Failure failure) => null;
+            static Limited Least(IReadOnlyList<Args> batch) => new(batch.Count);
+            static AllOrNothing<Cart.Open> Handle(IReadOnlyList<Args> batch, [Load<Limited>(Max = 10)] IReadOnlyList<Cart.Open> carts) =>
+                new[] { carts[0].Add(carts[0].Items[0]) }.AllOrNothing();
         }
 
         [Workflow, OnError("conflict", Reaction.Retry)]

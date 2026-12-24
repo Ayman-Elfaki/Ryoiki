@@ -384,7 +384,8 @@ public sealed class SchedulingTests(Postgres postgres)
     [Fact]
     public async Task A_run_that_fails_does_not_count_as_one()
     {
-        await using var app = await Start();
+        // Given up at once, because until then it would hold back the other one.
+        await using var app = await Start(options => options.MaxAttempts = 1);
         _answer = (_, number) => number == 1 ? Fail() : Task.FromResult(Result.Ok);
         var board = await app.Open("board");
         await Stamp(app, board, 1);

@@ -166,7 +166,7 @@ internal static class ModuleEmitter
                 Subscription(code, handler.EventName, handler.EventVersion, $"{module}.{handler.Type.LocalName}", $"{type}.Deliver", $"EventType = typeof({handler.Message})", Inbox(database), OnError(handler.OnError), GaveUp());
                 break;
             default:
-                Job(code, module, handler.JobName, handler.Cron, handler.EveryTicks, $"{type}.Run", handler.Queue, handler.Message is null ? null : $"ArgsType = typeof({handler.Message})", TimeZone(), Key(), Unique(), ExpiresAfter(), OnError(handler.OnError), GaveUp());
+                Job(code, module, handler.JobName, handler.Cron, handler.EveryTicks, $"{type}.Run", handler.Queue, handler.Message is null ? null : $"ArgsType = typeof({handler.Message})", TimeZone(), Key(), Unique(), ExpiresAfter(), Timeout(), Batch(), OnError(handler.OnError), GaveUp());
                 break;
         }
 
@@ -177,6 +177,10 @@ internal static class ModuleEmitter
         string? Unique() => handler.Key?.IsUnique == true ? "Unique = true" : null;
 
         string? ExpiresAfter() => handler.ExpiresAfterTicks == 0 ? null : $"ExpiresAfter = global::System.TimeSpan.FromTicks({handler.ExpiresAfterTicks}L)";
+
+        string? Timeout() => handler.TimeoutTicks == 0 ? null : $"Timeout = global::System.TimeSpan.FromTicks({handler.TimeoutTicks}L)";
+
+        string? Batch() => handler.Batch == 0 ? null : $"Batch = new({handler.Batch}, {type}.RunBatch)";
 
         string? GaveUp() => handler.GaveUp is null ? null : $"GaveUp = {type}.OnGaveUp";
     }

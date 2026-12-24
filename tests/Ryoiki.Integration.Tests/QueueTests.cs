@@ -120,7 +120,10 @@ public sealed class QueueTests(Postgres postgres)
             return all;
         });
         Assert.Equal(
-            [new("boards", "outbox", 0, 0, 0, 0), new("boards", "jobs", 1, 1, 0, 1), new("boards", "jobs.slow", 1, 0, 1, 1)], report);
+            [
+                new("boards", "outbox", 0, 0, 0, 0), new("boards", "jobs", 1, 1, 0, 1), new("boards", "jobs.batches", 0, 0, 0, 0),
+                new("boards", "jobs.keyed", 0, 0, 0, 0), new("boards", "jobs.slow", 1, 0, 1, 1),
+            ], report);
     }
 
     [Fact]

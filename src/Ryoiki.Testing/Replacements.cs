@@ -42,7 +42,7 @@ public static class Replacements
     }
 
     /// <summary>
-    /// Replaces a job. It counts as done unless <paramref name="run"/> throws. Then what <c>[OnError]</c> and <c>GaveUp</c> of the real
+    /// Replaces a job, also one that runs in batches. It counts as done unless <paramref name="run"/> throws. Then what <c>[OnError]</c> and <c>GaveUp</c> of the real
     /// one say applies.
     /// </summary>
     /// <param name="job">The module and the name of the job, such as <c>orders.send-receipt</c>.</param>
@@ -66,6 +66,7 @@ public static class Replacements
                 await run(args, cancellationToken);
                 return new Delivery.Done();
             },
+            Batch = null,
         });
 
     /// <summary>A name that nobody has would leave the real one in place.</summary>
