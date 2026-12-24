@@ -180,7 +180,7 @@ Clear `dead_at` and `attempts` to try again.
 
 Successful rows are kept as well, unless you set `WorkerOptions.KeepDone`. Events and jobs that finished longer ago are then
 deleted, and so is the record of what each handler has processed. Choose a time well above the longest retry, a few days for
-example. Dead rows always stay, but the record of which handlers had already processed a dead event does not. If you try such
+example. Dead rows stay, except those of recurring jobs (see below), but the record of which handlers had already processed a dead event does not. If you try such
 an event again after that time, those handlers run a second time.
 
 When you give an event a new version, keep a handler for the old one until its events are gone. An event whose handlers all
@@ -194,8 +194,11 @@ The class name of a handler is its identity. Renaming it while events are in fli
 ## Jobs
 
 `Cron` (five fields, UTC) and `Every` make a job recurring. Each occurrence is queued once across all hosts. The next
-occurrence is always queued ahead, so if every host is down that one runs late; later ones are skipped. A job without either is queued through its generated `Enqueue` method and runs
-only if the surrounding change commits.
+occurrence is always queued ahead, so if every host is down that one runs late; later ones are skipped. They are also skipped
+while a run is unfinished, so runs of a recurring job do not overlap, and one that fails is tried again before the schedule
+goes on. A job without either is queued through its generated `Enqueue` method and runs only if the surrounding change commits.
+
+Of the runs of a recurring job that were given up, only the last is kept as dead, until a later run succeeds.
 
 Like events, jobs run **at least once**: a worker that dies between a job's commit and reporting it leaves the job to be run
 again. Make jobs idempotent. The usual pattern of loading what still needs work does that by itself.
@@ -207,8 +210,15 @@ A job is queued under its name, and a workflow's timeout under the names of the 
 whose name no host knows is retried, because another host may already have a newer version, and is then kept as dead. So
 after renaming or removing one, what was queued before ends up as dead, including the next occurrence of a recurring job.
 
-A job must finish within its lease (`WorkerOptions.LeaseDuration`, one minute by default, starting when the job does). After
-that another worker may start it again. A job that takes its worker down with it is given up after 16 attempts, like one that fails.
+A job must finish within its lease (`WorkerOptions.LeaseDuration`, one minute by default, starting when the job does). Then its
+`CancellationToken` is cancelled and it is tried again later, maybe by another worker. The same goes for an event, whose
+handlers share one lease. A handler that used it up goes last the next time, so that the others get their turn.
+
+**Pass the token on.** The jobs of a module run one after another on a host, and so do its events. Work that hangs and does not
+listen to the token holds up everything behind it, until the host is restarted. It is logged as a warning. Work that is
+only slow, and ignores the token, can still finish.
+
+A job that takes its worker down with it is given up after 16 attempts, like one that fails.
 
 ## Workflows
 

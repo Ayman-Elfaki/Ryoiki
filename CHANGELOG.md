@@ -26,6 +26,9 @@ Nothing has been published yet. Until 1.0, any version may break.
   but never ran.
 - Events and jobs are tried 16 times instead of 8, about 45 minutes in all, so that an outage of a few minutes leaves nothing dead.
 - `ConfigureWorkers` throws for values that cannot work, such as a `BatchSize` of 0.
+- The `CancellationToken` of an event or job is cancelled when its lease ends, one minute after it started unless you set
+  `WorkerOptions.LeaseDuration`. A job that takes longer and passes the token on used to finish if no other host took over.
+- A recurring job has one run at a time. While one is unfinished, also because it is retried, later occurrences are skipped.
 - More mistakes that used to compile are errors now:
   - two tables of the same name in a module, including `outbox`, `jobs` and `inbox` (RYK008);
   - two modules, events or endpoints of the same name on one host (RYK009);
@@ -63,6 +66,8 @@ Nothing has been published yet. Until 1.0, any version may break.
   is saved now.
 - A feature that called another one while it worked on the same aggregate silently undid that change. That is a conflict now.
 - Jobs queued by a handler that returns a list of decisions were lost when one of the decisions met a conflict.
+- A job or event handler that hung stopped all jobs or events of its module on that host, and then on the next one.
+- A recurring job that kept failing left a dead row for every occurrence. Only the last is kept, until a later run succeeds.
 - A shutdown counted as a failed attempt of the work it interrupted, so a long job could be given up without ever failing. The
   attempt is given back now, and the lease is released.
 - A job that a host did not know was dead at once, even if it came from a newer version that was just being rolled out. It is

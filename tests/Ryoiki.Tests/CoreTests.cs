@@ -185,6 +185,7 @@ public sealed class CoreTests
         [
             options => options.PollInterval = TimeSpan.Zero,
             options => options.LeaseDuration = TimeSpan.FromSeconds(-1),
+            options => options.LeaseDuration = TimeSpan.FromDays(50),
             options => options.BatchSize = 0,
             options => options.MaxAttempts = 0,
             options => options.KeepDone = TimeSpan.Zero,
