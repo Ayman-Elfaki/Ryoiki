@@ -28,12 +28,15 @@ public static class CatalogErrors
 public closed partial record Product(ProductId Id)
 {
     public static Decision<Listed> List(ProductId id, Sku sku, ProductName name, Category category, Money price, Quantity stock) =>
-        new Listed(id, sku, name, category, price, stock.Value, []);
+        new Listed(id, sku, name, category, price, stock.Value, [], null);
 
+    /// <param name="Position">Where the staff put it on the page. One without a position comes after those.</param>
     public sealed partial record Listed(
-        ProductId Id, Sku Sku, ProductName Name, Category Category, Money Price, int Stock, EntityList<Reservation> Reservations)
+        ProductId Id, Sku Sku, ProductName Name, Category Category, Money Price, int Stock, EntityList<Reservation> Reservations, int? Position)
         : Product(Id)
     {
+        public Decision<Listed> MoveTo(int position) => this with { Position = position };
+
         public Decision<Listed> ChangePrice(Money price) => price == Price
             ? CatalogErrors.SamePrice
             : (this with { Price = price }).Raise(new PriceChanged(Id, Sku, price));
@@ -59,7 +62,7 @@ public closed partial record Product(ProductId Id)
             var reservations = Reservations.With(Reservation.Create(ReservationId.New(), order, units));
             return units < Stock
                 ? this with { Stock = Stock - units, Reservations = reservations }
-                : new SoldOut(Id, Sku, Name, Category, Price, reservations, at);
+                : new SoldOut(Id, Sku, Name, Category, Price, reservations, at, Position);
         }
 
         public Decision<Listed> Release(OrderId order) =>
@@ -69,14 +72,16 @@ public closed partial record Product(ProductId Id)
     }
 
     public sealed partial record SoldOut(
-        ProductId Id, Sku Sku, ProductName Name, Category Category, Money Price, EntityList<Reservation> Reservations, DateTimeOffset SoldOutAt)
-        : Product(Id)
+        ProductId Id, Sku Sku, ProductName Name, Category Category, Money Price, EntityList<Reservation> Reservations, DateTimeOffset SoldOutAt,
+        int? Position) : Product(Id)
     {
+        public Decision<SoldOut> MoveTo(int position) => this with { Position = position };
+
         public Decision<Listed> Restock(Quantity units) =>
-            new Listed(Id, Sku, Name, Category, Price, units.Value, Reservations);
+            new Listed(Id, Sku, Name, Category, Price, units.Value, Reservations, Position);
 
         public Decision<Product> Release(OrderId order) => Reserved(Reservations, order) is var units and > 0
-            ? new Listed(Id, Sku, Name, Category, Price, units, Without(Reservations, order))
+            ? new Listed(Id, Sku, Name, Category, Price, units, Without(Reservations, order), Position)
             : this;
 
         public Decision<Discontinued> Discontinue() => new Discontinued(Id, Sku, Name);

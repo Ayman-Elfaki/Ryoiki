@@ -170,7 +170,7 @@ public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
         }
 
         if (value is not IAssignmentOperation && value.Type?.UnwrapTask().Type is INamedTypeSymbol { TypeArguments: [var state] } type
-            && type.IsRyoiki("Decision`1"))
+            && (type.IsRyoiki("Decision`1") || type.IsRyoiki("AllOrNothing`1")))
         {
             Report(context, Rules.Ignored, $"This decides about {state.Name}, but the decision is ignored, so nothing would change. Return it, chain the next one with Then, or write _ = if that is intended");
         }

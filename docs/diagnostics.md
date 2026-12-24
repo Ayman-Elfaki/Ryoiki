@@ -28,7 +28,7 @@ Among others, it reports:
 - a cron expression that could not be run, or that names a day none of its months has, such as `0 0 31 2 *`;
 - an `Every` or `After` that is not written as `[days.]hours:minutes[:seconds]`. .NET reads `24:00:00` as 24 days and `30` as 30 days, so write `1.00:00:00` for a day;
 - a handler that returns a state instead of a decision, because nothing would be saved;
-- an event handler that returns a list of decisions, because they could not commit together with the event. A tuple can;
+- an event handler that returns a list of decisions, because they could not commit together with the event. A tuple or `AllOrNothing` can;
 - a route placeholder without a matching message property;
 - a response of a feature with a route that JSON would not write as it is: a closed or abstract type without `[JsonDerivedType]`,
   a tuple, a public field, `IResult`, a `Stream` or a `BigInteger`. An open record that others derive from is not found, and
@@ -46,7 +46,7 @@ Among others, it reports:
 - a `Version` in a `[Load]` that is not a `long` or `long?` of the message, is on a list or in a background handler, or is never null
   although the aggregate may be;
 - a policy about a state that may be null, because there may be nothing to ask about;
-- a tuple that holds anything but decisions, or a `Respond` that does not take every new state;
+- a tuple that holds anything but decisions and `AllOrNothing`, or a `Respond` that does not take every new state;
 - a `Respond` that returns a task, a `Result` or a `Decision`, because that itself would be sent as the response;
 - a `[Load]` whose specification is about another state, cannot be filled, or loads a list without `Max`;
 - a handler that returns a list of decisions but loads a single aggregate, which could change between their commits;
@@ -95,6 +95,9 @@ the property's: `Cart.Items` is stored in `cart_items`, and so would be an aggre
 About the candidate, a specification may use its stored properties, comparisons, `&&`, `||`, `!`, null checks, `Any`, `All`
 and `Count` over child entities, `Contains`, `StartsWith` and `EndsWith` on text, and another specification's
 `IsSatisfiedBy`. Everything that does not involve the candidate is evaluated first and sent as a parameter.
+
+`Contains` also works on a list, array or set of values that is not part of the candidate: `Ids.Contains(slide.Id)`. An empty one
+matches nothing.
 
 Text is compared by its characters, in SQL and in memory, whatever the language of the server. Only `Length` can differ: .NET counts
 most emoji as two, and PostgreSQL as one.

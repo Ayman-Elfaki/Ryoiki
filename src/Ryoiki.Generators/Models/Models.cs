@@ -93,7 +93,8 @@ internal enum Outcome
 }
 
 /// <summary>One aggregate that a handler decides about.</summary>
-internal sealed record DecidedModel(string State, string Aggregate, string IdType);
+/// <param name="IsMany">Whether there are any number of them, which commit together.</param>
+internal sealed record DecidedModel(string State, string Aggregate, string IdType, bool IsMany);
 
 internal enum HandlerKind
 {

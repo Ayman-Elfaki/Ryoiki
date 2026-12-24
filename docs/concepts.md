@@ -153,7 +153,7 @@ caller has to send it. What null means depends on whether there has to be an agg
 ## Features
 
 `Handle` takes the message, loaded aggregates, services and a `CancellationToken`, in any order. It returns a `Decision`,
-a tuple of them, a `Result`, a plain value, or nothing. Any of them may be a `Task`.
+`AllOrNothing` or a list of them, a tuple of these, a `Result`, a plain value, or nothing. Any of them may be a `Task`.
 
 1. The request is read into the message, collecting every problem into one 400 response. What it leaves out gets the default
    of its parameter, if there is one.
@@ -217,7 +217,7 @@ example with `[Authorize]` next to the policy. Its other attributes [work as wel
 A feature or job may return a list of decisions. Each is saved on its own, and one that is rejected or conflicts is logged
 and skipped, not retried. So is one that the database refuses, for example because it breaks a constraint of your own. Any other
 failure, such as an outage, ends the run, and a job is tried again. That suits recurring jobs, whose next run finds what is left.
-An event handler cannot do that, because its decisions must commit together with the proof that it ran. It can return a tuple.
+An event handler cannot do that, because its decisions must commit together with the proof that it ran. It can return `AllOrNothing` or a tuple.
 
 A list is loaded in the order of the IDs, up to `Max`. If `Handle` would turn down the same ones in every run, `Max` of them are
 enough to keep the rest from ever being loaded. Put such a rule in the specification, so that they are not loaded at all. A row that
@@ -243,7 +243,20 @@ static (Decision<Order.Cancelled>, Decision<Order.Draft>) Handle(
     (other.Merge(), order.Take(other));
 ```
 
-Changing the same aggregate twice in one tuple is a `Conflict`. The more aggregates a decision involves, the more often it
+For any number of them, end with `AllOrNothing()`. An `Error` converts to it as well, and `Respond` gets an `IReadOnlyList` of the new
+states. It can also be one element of a tuple:
+
+```csharp
+static AllOrNothing<Slide.Shown> Handle(Command command, [Load<AnyOf>(Max = 100)] IReadOnlyList<Slide.Shown> slides) =>
+    slides.Count == command.Ids.Count
+        ? slides.Select(slide => slide.MoveTo(command.Ids.IndexOf(slide.Id))).AllOrNothing()
+        : new Error.NotFound("slide");
+```
+
+`AnyOf` is a specification of your own that uses `Ids.Contains(slide.Id)`. IDs that match nothing are simply not in the list, so
+compare the counts.
+
+Changing the same aggregate twice in one commit is a `Conflict`. The more aggregates a decision involves, the more often it
 meets another one, so use this for rules that must hold at every moment, and events for everything that may follow later.
 Other modules can only be reached through events.
 
@@ -252,7 +265,7 @@ Not checked are:
 - what you read through `Reads`, or asked another module;
 - aggregates that match a specification only since it was loaded. If something must be unique, add a unique index in
   `OnRowsConfigured`;
-- lists of decisions. Each commits on its own, so such a handler can load a list but not a single aggregate next to it.
+- plain lists of decisions. Each commits on its own, so such a handler can load a list but not a single aggregate next to it.
 
 The check locks the aggregate's row until the commit, so handlers that load the same one briefly wait for each other. Load
 what the decision needs, and use `Reads` for anything that may be slightly out of date.

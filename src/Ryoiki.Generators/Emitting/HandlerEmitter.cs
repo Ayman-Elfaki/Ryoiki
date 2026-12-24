@@ -351,14 +351,21 @@ internal static class HandlerEmitter
         for (var i = 0; i < model.Decided.Count; i++)
         {
             var (decided, suffix) = (model.Decided[i], Suffix(model, i));
-            code.Line($"var staged{suffix} = {Store(decided.Aggregate, decided.IdType)}.Save(outcome{(suffix.Length > 0 ? $".Item{suffix}" : "")});");
+            var (store, outcome) = (Store(decided.Aggregate, decided.IdType), $"outcome{(suffix.Length > 0 ? $".Item{suffix}" : "")}");
+            code.Line($"var staged{suffix} = {(decided.IsMany ? $"global::Ryoiki.FeatureRuntime.SaveAll({store}, {outcome})" : $"{store}.Save({outcome})")};");
             ReturnIfFailed(code, $"staged{suffix}", $"error{suffix}", fail);
-            code.Line($"staged{suffix}.TryGetValue(out {decided.State}? state{suffix});");
+            code.Line($"staged{suffix}.TryGetValue(out {(decided.IsMany ? $"global::System.Collections.Generic.IReadOnlyList<{decided.State}>" : decided.State)}? state{suffix});");
 
             // Both would start from the same state, so the later one would undo the earlier.
             for (var j = 0; j < i; j++)
             {
-                if (model.Decided[j].Aggregate == decided.Aggregate)
+                if (model.Decided[j].Aggregate == decided.Aggregate && (decided.IsMany || model.Decided[j].IsMany))
+                {
+                    ReturnIfFailed(
+                        code, $"global::Ryoiki.FeatureRuntime.CheckDistinct<{decided.Aggregate}, {decided.IdType}>([{States(j)}, {States(i)}])",
+                        $"twice{suffix}_{Suffix(model, j)}", fail);
+                }
+                else if (model.Decided[j].Aggregate == decided.Aggregate)
                 {
                     using (code.Block($"if (state{Suffix(model, j)}!.Id == state{suffix}!.Id)"))
                     {
@@ -368,6 +375,8 @@ internal static class HandlerEmitter
                 }
             }
         }
+
+        string States(int index) => $"{(model.Decided[index].IsMany ? ".. " : "")}state{Suffix(model, index)}!";
     }
 
     private static string Suffix(HandlerModel model, int index) =>

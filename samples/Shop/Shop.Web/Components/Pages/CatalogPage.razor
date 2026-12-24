@@ -35,7 +35,10 @@
                         <td>@product.Category</td>
                         <td class="number">@product.Price.Euro()</td>
                         <td class="number">@if (product.IsLow) { <BbBadge Variant="BadgeVariant.SoftWarning">@product.Stock</BbBadge> } else { @product.Stock }</td>
-                        <td class="number"><BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" AriaLabel="@($"Edit {product.Name.Value}")" OnClick="() => Edit(product)">Edit</BbButton></td>
+                        <td class="number">
+                            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" AriaLabel="@($"Move {product.Name.Value} up")" Disabled="IsBusy || product == _products[0]" OnClick="() => MoveUp(product)">↑</BbButton>
+                            <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" AriaLabel="@($"Edit {product.Name.Value}")" OnClick="() => Edit(product)">Edit</BbButton>
+                        </td>
                     </tr>
                 }
             </tbody>
@@ -126,6 +129,7 @@
     <Part Name="[Value<T>]" File="Shop.Orders.Contracts/Orders.cs">The form checks its fields with <code>Sku.Parse</code> and the others, the same code that the shop uses.</Part>
     <Part Name="OnRowsConfigured" File="Shop.Catalog/CatalogModule.cs">SKUs have a unique index. A second product with the same one is a 409, not an exception.</Part>
     <Part Name="[Load(Version = …)]" File="Shop.Catalog/Features/Products.cs">The price is sent with the version that the dialog was opened for. If the product changed since, for example because someone bought one, the answer is a 409.</Part>
+    <Part Name="AllOrNothing()" File="Shop.Catalog/Features/Products.cs">Moving a product sends the whole order. Every product gets its new position in one commit, or none does.</Part>
     <Part Name="[Behavior]" File="Shop.Auditing/Auditing.cs">The audit log is a plugin. <code>[Audited]</code> on the module covers all of its features that change something, and the plugin brings its own endpoint.</Part>
     <Part Name="[Job(Every = …)]" File="Shop.Catalog/Background.cs">Every minute a job orders 25 more of whatever has fewer than 5 left.</Part>
     <Part Name="PriceChanged" File="Shop.Orders/Background.cs">A new price reaches open drafts through an event and a job. Placed orders keep theirs.</Part>
@@ -178,6 +182,14 @@
 
     private void Edit(ProductItem product) =>
         (_edited, _price, _units, _name, _category) = (product, product.Price.Value, 10, product.Name.Value, product.Category);
+
+    private Task MoveUp(ProductItem product)
+    {
+        var ids = _products!.Select(item => item.Id).ToList();
+        var position = ids.IndexOf(product.Id);
+        (ids[position - 1], ids[position]) = (ids[position], ids[position - 1]);
+        return Do(() => Shop.Put("/products/order", new { Ids = ids }), $"{product.Name.Value} moved.");
+    }
 
     private Task ChangePrice() => Change(id => Shop.Put($"/products/{id}/price", new { Price = _price, _edited!.Version }), "Price changed.");
 

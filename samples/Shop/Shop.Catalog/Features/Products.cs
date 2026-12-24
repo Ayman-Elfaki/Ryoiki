@@ -63,7 +63,7 @@ public static partial class BrowseProducts
             ? reads.Products.Where(rules.Aggregate((left, right) => left & right))
             : reads.Products.Where(row => row.State != nameof(Product.Discontinued));
 
-        return new Response(await products.OrderBy(row => row.Sku)
+        return new Response(await products.OrderBy(row => row.Position ?? int.MaxValue).ThenBy(row => row.Sku)
             .Select(row => new Item(row.Id, row.Sku, row.Name, row.Category!.Value, row.Price!, row.Stock ?? 0, (row.Stock ?? 0) < low.Below, row.Version))
             .ToListAsync(cancellationToken));
     }
@@ -115,6 +115,38 @@ public static partial class EditProduct
         : [];
 
     static Decision<Product.Listed> Handle(Command command, [Load] Product.Listed product) => product.Edit(command.Name, command.Category);
+}
+
+/// <summary>
+/// Half of a new order would be no order at all. So these are any number of decisions but one commit, where a plain list of them
+/// is saved one by one.
+/// </summary>
+[Feature(Verb.Put, "/products/order"), Require<Staff>]
+public static partial class ArrangeProducts
+{
+    private const int Most = 200;
+
+    public sealed partial record Command(NonEmpty<ProductId> Ids);
+
+    static IEnumerable<Violation> Validate(Command command) => command.Ids.Count > Most || command.Ids.Distinct().Count() < command.Ids.Count
+        ? [new Violation("ids", $"Must be at most {Most}, each of them once.")]
+        : [];
+
+    static AllOrNothing<Product> Handle(Command command, [Load<AnyOf>(Max = Most)] IReadOnlyList<Product> products)
+    {
+        if (products.Count < command.Ids.Count)
+        {
+            return new Error.NotFound("product");
+        }
+
+        var positions = command.Ids.Index().ToDictionary(item => item.Item, item => item.Index);
+        return products.Select(product => product switch
+        {
+            Product.Listed listed => listed.MoveTo(positions[listed.Id]).As<Product>(),
+            Product.SoldOut soldOut => soldOut.MoveTo(positions[soldOut.Id]).As<Product>(),
+            Product.Discontinued => CatalogErrors.Discontinued,
+        }).AllOrNothing();
+    }
 }
 
 /// <summary>Both policies must agree.</summary>

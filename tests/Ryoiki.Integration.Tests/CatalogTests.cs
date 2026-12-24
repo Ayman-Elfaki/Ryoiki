@@ -90,6 +90,29 @@ public sealed class CatalogTests(Postgres postgres)
     }
 
     [Fact]
+    public async Task Products_are_arranged_together_or_not_at_all()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var staff = shop.For(_customer, "staff");
+        var (a, b, c) = (await Listed(staff, "A-1"), await Listed(staff, "B-1"), await Listed(staff, "C-1"));
+
+        Assert.Equal(HttpStatusCode.NoContent, (await Arrange(c, a)).StatusCode);
+        Assert.Equal(["C-1", "A-1", "B-1"], await Skus());
+
+        Assert.Equal(HttpStatusCode.NotFound, (await Arrange(b, a, Guid.NewGuid())).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Arrange(b, b)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Arrange()).StatusCode);
+        (await staff.DeleteAsync($"/products/{c}", Token)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await Arrange(b, a, c)).StatusCode);
+        Assert.Equal(["A-1", "B-1"], await Skus());
+
+        Task<HttpResponseMessage> Arrange(params Guid[] ids) => staff.PutAsJsonAsync("/products/order", new { ids }, Token);
+
+        async Task<string?[]> Skus() =>
+            [.. (await (await staff.GetAsync("/products", Token)).Json()).GetProperty("products").EnumerateArray().Select(product => product.GetProperty("sku").GetString())];
+    }
+
+    [Fact]
     public async Task An_order_that_the_client_names_is_opened_once()
     {
         await using var shop = new ShopApp(await postgres.CreateDatabase());

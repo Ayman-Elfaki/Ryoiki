@@ -47,4 +47,7 @@ public static class DecisionExtensions
     /// <summary>Accepts this state and raises an event. Only valid inside the owning aggregate.</summary>
     public static Decision<T> Raise<T>(this T state, IEvent @event) where T : class, IState =>
         new Decision<T>.Accepted(state, [@event]);
+
+    /// <summary>Has a handler save all of these decisions in one commit. If one is rejected, none is saved.</summary>
+    public static AllOrNothing<T> AllOrNothing<T>(this IEnumerable<Decision<T>> decisions) where T : class => new([.. decisions]);
 }
