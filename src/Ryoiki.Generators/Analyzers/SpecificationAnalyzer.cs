@@ -61,7 +61,7 @@ public sealed class SpecificationAnalyzer : DiagnosticAnalyzer
                 : $"{owner.Name}.{reference.Property.Name} is not stored, so it cannot be used in a query",
         IInvocationOperation call => IsTranslatable(call)
             ? null
-            : $"{call.TargetMethod.Name} has no SQL equivalent here. Use comparisons, boolean logic, and Any, All or Count over child entities",
+            : $"{call.TargetMethod.Name} has no SQL equivalent here. Use comparisons, boolean logic, Contains on a list of values, and Any, All or Count over child entities",
         IFieldReferenceOperation field => $"{field.Field.Name} is not stored, so it cannot be used in a query",
         IBinaryOperation { OperatorKind: not (BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals) } binary
             when (Enum(binary.LeftOperand.Type) ?? Enum(binary.RightOperand.Type)) is { } compared =>
@@ -87,10 +87,21 @@ public sealed class SpecificationAnalyzer : DiagnosticAnalyzer
         {
             { Name: "Any" or "All" or "Count", ContainingType: { Name: "Enumerable" } } => true,
             { Name: "Contains" or "StartsWith" or "EndsWith", ContainingType.SpecialType: SpecialType.System_String, Parameters.Length: 1 } => true,
+            { Name: "Contains" } => Collection(call) is { } collection && !DependsOnCandidate(collection),
             { Name: "IsSatisfiedBy" } => call.Instance is { Type: { } type } instance && type.Has("SpecificationAttribute")
                 && !DependsOnCandidate(instance),
             _ => false,
         };
+
+    /// <summary>What a value is looked for in. C# prefers the method for spans when it is an array. One that compares its own way does not count.</summary>
+    private static IOperation? Collection(IInvocationOperation call) => call.TargetMethod switch
+    {
+        { IsStatic: true, ContainingType.Name: "Enumerable" or "MemoryExtensions" }
+            when call.Arguments.Skip(2).All(argument => argument.ArgumentKind == ArgumentKind.DefaultValue) => call.Arguments[0],
+        { IsStatic: false, Parameters.Length: 1, ContainingType.ContainingNamespace: { } space }
+            when space.ToDisplayString() is "System.Collections.Generic" or "System.Collections.Immutable" => call.Instance,
+        _ => null,
+    };
 
     private static bool DependsOnCandidate(IOperation operation) =>
         operation.DescendantsAndSelf().Any(node =>

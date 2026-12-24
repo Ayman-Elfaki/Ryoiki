@@ -5,6 +5,13 @@ using Shop.Orders.Contracts;
 
 namespace Shop.Catalog.Domain;
 
+/// <summary>About any product, so it can only ask for what every state has.</summary>
+[Specification]
+public sealed partial record AnyOf(NonEmpty<ProductId> Ids)
+{
+    private Expression<Func<Product, bool>> Criteria() => product => Ids.Contains(product.Id);
+}
+
 [Specification]
 public sealed partial record InCategory(Category Category)
 {

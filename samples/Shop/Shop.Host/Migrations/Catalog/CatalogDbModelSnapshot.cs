@@ -16,7 +16,7 @@ partial class CatalogDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223212130_Initial";
+    public override string LastMigrationId => "20261224150213_ArrangedProducts";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -215,6 +215,10 @@ partial class CatalogDbModelSnapshot : ModelSnapshot
                     .HasColumnType("character varying(80)")
                     .HasColumnName("name");
 
+                b.Property<int?>("Position")
+                    .HasColumnType("integer")
+                    .HasColumnName("position");
+
                 b.Property<decimal?>("Price")
                     .HasColumnType("numeric")
                     .HasColumnName("price");
@@ -246,7 +250,9 @@ partial class CatalogDbModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.HasIndex("Sku")
-                    .IsUnique();
+                    .IsUnique()
+                    .HasAnnotation("Ryoiki:ConflictCode:", "product.sku_taken")
+                    .HasAnnotation("Ryoiki:ConflictMessage:", "Another product has this SKU.");
 
                 b.ToTable("products", "catalog");
             });

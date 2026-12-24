@@ -67,6 +67,41 @@ public static class FeatureRuntime
         return isCurrent ? Result.Ok : new Error.Conflict($"Someone else changed this {typeof(TAggregate).Name} in the meantime.");
     }
 
+    /// <summary>Stages decisions that commit together. Two about the same aggregate would undo each other.</summary>
+    public static Result<IReadOnlyList<TState>> SaveAll<TAggregate, TId, TState>(
+        IAggregateStore<TAggregate, TId> store, AllOrNothing<TState> decisions)
+        where TAggregate : class, IAggregate<TId>
+        where TId : struct, IId<TId>
+        where TState : class, TAggregate
+    {
+        var states = new List<TState>();
+        foreach (var decision in decisions.Decisions)
+        {
+            if (store.Save(decision) is var saved && !saved.TryGetValue(out TState? state))
+            {
+                saved.TryGetValue(out Error? error);
+                return new Result<IReadOnlyList<TState>>(error!);
+            }
+
+            states.Add(state!);
+        }
+
+        return CheckDistinct<TAggregate, TId>(states).TryGetValue(out Error? twice)
+            ? new Result<IReadOnlyList<TState>>(twice)
+            : new Result<IReadOnlyList<TState>>(states);
+    }
+
+    /// <summary>Fails if an aggregate is among them twice.</summary>
+    public static Result CheckDistinct<TAggregate, TId>(params IEnumerable<TAggregate> decided)
+        where TAggregate : class, IAggregate<TId>
+        where TId : struct, IId<TId>
+    {
+        var ids = new HashSet<TId>();
+        return decided.All(aggregate => ids.Add(aggregate.Id)) ? Result.Ok : Twice<TAggregate>();
+    }
+
+    private static Error.Conflict Twice<TAggregate>() => new($"The same {typeof(TAggregate).Name} cannot be changed twice at once.");
+
     /// <summary>
     /// Saves decisions one by one, so one that is rejected, conflicts or cannot be stored does not hold back the others. Of
     /// several about the same aggregate only the first counts: the others were made without knowing about it and would undo it.
@@ -112,7 +147,7 @@ public static class FeatureRuntime
         {
             if (!decided.Add(id))
             {
-                return new Error.Conflict($"The same {typeof(TAggregate).Name} cannot be changed twice at once.");
+                return Twice<TAggregate>();
             }
 
             foreach (var seen in loaded.Where(aggregate => aggregate.Id.Equals(id)))

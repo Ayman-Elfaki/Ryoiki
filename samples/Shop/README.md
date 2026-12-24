@@ -66,16 +66,20 @@ The database is new at every start.
 | `Validate` | `EditProduct`, [`MergeOrders`](Shop.Orders/Features/Orders.cs) | The API: change nothing, or merge an order with itself |
 | `Respond` | `OpenOrder`, and with two states `ChangeOrder` in [Orders](Shop.Orders/Features/Orders.cs) | An order, Change order |
 | `[Public]` | `BrowseProducts` in [Products](Shop.Catalog/Features/Products.cs) | Store, not signed in |
-| `[Require<SignedIn>]` | [Orders](Shop.Orders/Features/Orders.cs) | Lab, "Strangers" |
+| `[Require<SignedIn>]`, for a whole module | [`OrdersModule`](Shop.Orders/OrdersModule.cs) | Lab, "Strangers" |
+| An attribute of ASP.NET Core | `[EndpointSummary]` on `BrowseProducts` in [Products](Shop.Catalog/Features/Products.cs) | The OpenAPI document |
 | A policy about the user | `Staff` in [Products](Shop.Catalog/Features/Products.cs) | Catalog, as Alice |
 | A policy about the message, and two policies at once | `ManagerForLargeAmounts` in [Products](Shop.Catalog/Features/Products.cs) | Lab, "Two policies" |
-| A policy about the loaded state | `OwnsOrder` in [Orders](Shop.Orders/Features/Orders.cs) | Lab, "Strangers" |
+| A policy about the loaded state, for any message | `OwnsOrder` in [Orders](Shop.Orders/Features/Orders.cs) | Lab, "Strangers" |
 | A policy that asks another module | `OwnsPaidOrder` in [Billing](Shop.Billing/Billing.cs) | An order, payments |
 | `[Load]` | `PlaceOrder` in [Orders](Shop.Orders/Features/Orders.cs) | Placing an order |
 | `[Load(Key = …)]` | `MergeOrders` in [Orders](Shop.Orders/Features/Orders.cs) | Merging drafts |
+| `[Load(Version = …)]` | `ChangePrice` in [Products](Shop.Catalog/Features/Products.cs) | Lab, "Two people, one form" |
+| A `[Load]` that may be null | `SaveDraft` in [Orders](Shop.Orders/Features/Orders.cs) | Lab, "The same request twice" |
 | `[Load<TSpecification>]`, filled by a method or from the message | `AddProduct`, `RemoveLine` in [Orders](Shop.Orders/Features/Orders.cs) | Store, your draft |
 | `[Load<TSpecification>(Max = …)]` | `ExpireDrafts` in [Background](Shop.Orders/Background.cs) | Operations, +31 days |
 | Several aggregates in one commit | `MergeOrders`, `ChangeOrder` in [Orders](Shop.Orders/Features/Orders.cs) | Lab, "Both or neither" |
+| Any number of aggregates in one commit | `ArrangeProducts` in [Products](Shop.Catalog/Features/Products.cs) | Catalog, ↑ |
 | Versions and conflicts | Every aggregate | Lab, "Lost race" |
 | `Reads` for queries | `ListOrders` in [Orders](Shop.Orders/Features/Orders.cs) | Orders |
 
@@ -102,7 +106,7 @@ The database is new at every start.
 |---|---|---|
 | `[Module]`, contracts and lookups | [`ICatalogLookup`](Shop.Catalog.Contracts/Catalog.cs), [`IOrderLookup`](Shop.Orders.Contracts/Orders.cs) | Store, adding a product |
 | `OnConfigureServices`, `OnMapEndpoints` | [`CatalogModule`](Shop.Catalog/CatalogModule.cs) | Catalog, CSV |
-| `OnRowsConfigured` | [`CatalogDb`](Shop.Catalog/CatalogModule.cs), [`OrdersDb`](Shop.Orders/OrdersModule.cs) | Lab, "One SKU, one product" |
+| `OnRowsConfigured`, `HasConflict` | [`CatalogDb`](Shop.Catalog/CatalogModule.cs), [`OrdersDb`](Shop.Orders/OrdersModule.cs) | Lab, "One SKU, one product" |
 | `[Behavior]` on a feature and on a module | [`AuditedAttribute`](Shop.Auditing/Auditing.cs) | Catalog, audit log, as Sam |
 | `[ModuleContribution]`, services and endpoints | [`AuditingContribution`](Shop.Auditing/Auditing.cs) | Catalog, audit log, as Sam |
 | `[RyoikiHost]`, `AddRyoiki`, `MapRyoiki` | [Program](Shop.Host/Program.cs) | |

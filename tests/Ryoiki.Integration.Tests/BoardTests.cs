@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Boards;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -350,8 +351,9 @@ internal sealed class BoardApp : IAsyncDisposable
     public async Task<IReadOnlyList<string>> Cards(BoardId id) =>
         [.. (await Read(id)).Columns.SelectMany(column => column.Cards).Select(card => card.Text)];
 
-    public Task<Delivery> RunJob(string name) => In(services => services.GetServices<JobDefinition>()
-        .Single(job => job.Name == name).Run(services, null, TestContext.Current.CancellationToken));
+    public Task<Delivery> RunJob(string name, object? args = null) => In(services => services.GetServices<JobDefinition>()
+        .Single(job => job.Name == name).Run(
+            services, args is null ? null : JsonSerializer.Serialize(args, StoredJson.Options), TestContext.Current.CancellationToken));
 
     public async Task<T> Scalar<T>(string sql)
     {

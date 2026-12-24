@@ -1,5 +1,5 @@
 using System.Collections.Generic;
-using System.Collections.Immutable;
+
 using System.Linq;
 using Ryoiki.Generators.Models;
 using Ryoiki.Generators.Support;
@@ -11,8 +11,6 @@ internal static class PersistenceEmitter
 {
     private const string Ef = "global::Ryoiki.EntityFrameworkCore";
 
-    /// <summary>Column names that every row already has.</summary>
-    public static readonly ImmutableHashSet<string> Reserved = ["State", "Version", "StateVersion", "Position", "ParentId"];
 
     /// <summary>The columns of all states together. A column is nullable unless every state has it and none allows null.</summary>
     public static List<PropertyModel> Columns(AggregateModel model)

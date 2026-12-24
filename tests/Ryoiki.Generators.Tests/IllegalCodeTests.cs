@@ -30,6 +30,7 @@ public sealed class IllegalCodeTests
     [InlineData("RYK002", "static CartId Bad() => new();")]
     // The new state would be thrown away.
     [InlineData("RYK014", "static Result Bad(Cart.Open cart, Item item) { cart.Add(item); return Result.Ok; }")]
+    [InlineData("RYK014", "static void Bad(Cart.Open cart, Item item) => new[] { cart.Add(item) }.AllOrNothing();")]
     [InlineData("RYK014", "static void Bad(Cart.Open? cart, Item item) => cart?.Add(item);")]
     [InlineData("RYK014", "static async Task Bad(Task<Decision<Cart.Open>> cart) => await cart;")]
     [InlineData("RYK014", "static void Bad(List<Cart.Open> carts, Item item) => carts.ForEach(cart => cart.Add(item));")]
@@ -160,6 +161,7 @@ public sealed class IllegalCodeTests
     [InlineData("RYK010", "[Module(\"shop\")]", "[Module(\"shop\"), Require<MayClose>]")]
     [InlineData("RYK010", "[Module(\"shop\")]", "[Module(\"shop\"), Require<Mixed>]", "public interface IClockFace;", "public interface IClockFace; public sealed class Mixed : IPolicy, IPolicy<CloseCart.Command> { public ValueTask<bool> Allows(ICurrentUser user, CancellationToken token) => new(true); public ValueTask<bool> Allows(ICurrentUser user, CloseCart.Command message, CancellationToken token) => new(true); }")]
     [InlineData("RYK012", "[Module(\"shop\")]", "[Module(\"shop\"), Public]")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Feature] public static partial class Late { public sealed record Command(CartId Id); static (AllOrNothing<Cart.Open>, int) Handle(Command command, [Load] Cart.Open cart) => (new[] { cart.Add(cart.Items[0]) }.AllOrNothing(), 1); }")]
     // A policy cannot decide about something that may not be there.
     [InlineData("RYK010", "[Load<Holding>] Cart.Open cart, TimeProvider clock) => cart.Close(", "[Load<Holding>] Cart.Open? cart, TimeProvider clock) => cart!.Close(")]
     [InlineData("RYK010", "[Load(Key = \"From\")]", "[Load(Key = \"From\", Version = \"Nothing\")]")]
@@ -257,6 +259,9 @@ public sealed class IllegalCodeTests
     [InlineData("RYK011", "cart => cart.Limit > Least", "cart => cart.GetHashCode() > Least")]
     [InlineData("RYK011", "item => item.Name == Name", "item => item.Name.Value == Name.Value")]
     [InlineData("RYK011", "item => item.Name == Name", "item => string.IsNullOrEmpty(item.Name.ToString())")]
+    // What is looked for may come from the candidate, but not what it is looked for in, and SQL compares only one way.
+    [InlineData("RYK011", "item => item.Name == Name", "item => new[] { item.Name }.Contains(Name)")]
+    [InlineData("RYK011", "item => item.Name == Name", "item => new[] { Name }.Contains(item.Name, EqualityComparer<Name>.Default)")]
     // The names of an enum are stored, and they sort differently.
     [InlineData("RYK011", "public interface IClockFace;", "public interface IClockFace; public enum Rank { Low, High }", "int? Limit) : Cart(Id)", "int? Limit, Rank Rank, Rank? Other) : Cart(Id)", "new Open(id, [], [], null)", "new Open(id, [], [], null, Rank.Low, null)", "cart => cart.Limit > Least", "cart => cart.Rank > Rank.Low")]
     [InlineData("RYK011", "public interface IClockFace;", "public interface IClockFace; public enum Rank { Low, High }", "int? Limit) : Cart(Id)", "int? Limit, Rank Rank, Rank? Other) : Cart(Id)", "new Open(id, [], [], null)", "new Open(id, [], [], null, Rank.Low, null)", "cart => cart.Limit > Least", "cart => Rank.High <= cart.Other")]

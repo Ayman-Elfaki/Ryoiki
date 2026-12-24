@@ -77,6 +77,8 @@ Nothing has been published yet. Until 1.0, any version may break.
 
 - A feature, event handler or job can change several aggregates in one commit by returning a tuple of decisions.
 - `[Load(Key = "...")]` chooses the ID to load by when the message has several of that type.
+- `decisions.AllOrNothing()` saves any number of decisions in one commit. A plain list still commits them one by one.
+- A specification can use `Contains` on a collection of values, for example to load by a list of IDs.
 - `[Load(Version = "...")]` compares an aggregate with the version that the caller has seen, and answers 409 if it changed since.
 - Traces and metrics under `Telemetry.Name`, and a health check: `AddHealthChecks().AddRyoiki()`.
 - `WorkerOptions.KeepDone` deletes finished events and jobs after a while.
@@ -92,6 +94,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 
 ### Fixed
 
+- A state could not have a property named `Position` or `ParentId`, although only the rows of entities have such columns (RYK008).
 - `Min` and `Max` of a `[Value]` were compared as `double`. A `long` or `decimal` slightly above its maximum passed, and a `float`
   equal to it could fail. An infinite bound did not compile, and the OpenAPI document rounded long ones.
 - The messages about them used the decimal separator of the server's language.

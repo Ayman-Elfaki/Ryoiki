@@ -104,7 +104,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         }
 
         if (respond is not null && (respond.ReturnsVoid || respond.ReturnType.UnwrapTask().Async
-            || respond.ReturnType.IsRyoiki("Result") || respond.ReturnType.IsRyoiki("Result`1") || respond.ReturnType.IsRyoiki("Decision`1")))
+            || respond.ReturnType.IsRyoiki("Result") || respond.ReturnType.IsRyoiki("Result`1") || CommitsAtOnce(respond.ReturnType)))
         {
             return Fail(respond, "must return the response itself from Respond. The decision is already made by then, so there is nothing to wait for or to reject");
         }
@@ -192,7 +192,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         var attribute = @event.Attribute("EventAttribute")!;
         return Background(Handle()) is { } model
             ? model.Outcome == Outcome.Decisions
-                ? Fail(type, "handles an event, so everything it decides must commit together. Return a tuple of decisions, or queue a job for each")
+                ? Fail(type, "handles an event, so everything it decides must commit together. Return AllOrNothing() of the list or a tuple, or queue a job for each")
                 : model with
                 {
                     Kind = HandlerKind.Event,
@@ -312,20 +312,20 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         var (outcome, decided) = returned switch
         {
             null => (Outcome.Nothing, []),
-            INamedTypeSymbol { TypeArguments: [var state] } decision when decision.IsRyoiki("Decision`1") => (Outcome.Decision, [state]),
-            INamedTypeSymbol { IsTupleType: true } tuple when tuple.TupleElements.All(element => element.Type.IsRyoiki("Decision`1")) =>
-                (Outcome.Decision, [.. tuple.TupleElements.Select(element => ((INamedTypeSymbol)element.Type).TypeArguments[0])]),
+            INamedTypeSymbol decision when CommitsAtOnce(decision) => (Outcome.Decision, [decision]),
+            INamedTypeSymbol { IsTupleType: true } tuple when tuple.TupleElements.All(element => CommitsAtOnce(element.Type)) =>
+                (Outcome.Decision, [.. tuple.TupleElements.Select(element => (INamedTypeSymbol)element.Type)]),
             INamedTypeSymbol
             {
                 Name: "IEnumerable" or "IReadOnlyList" or "IReadOnlyCollection" or "List",
-                TypeArguments: [INamedTypeSymbol { TypeArguments: [var state] } decision],
-            } when decision.IsRyoiki("Decision`1") => (Outcome.Decisions, [state]),
+                TypeArguments: [INamedTypeSymbol decision],
+            } when decision.IsRyoiki("Decision`1") => (Outcome.Decisions, [decision]),
             _ when returned.IsRyoiki("Result") => (Outcome.Result, []),
             _ when returned.IsRyoiki("Result`1") => (Outcome.ResultOfValue, []),
-            _ => (Outcome.Value, (ITypeSymbol[])[]),
+            _ => (Outcome.Value, (INamedTypeSymbol[])[]),
         };
 
-        if (decided.FirstOrDefault(state => state.AggregateOf()?.IdType() is null) is { } unknown)
+        if (decided.Select(decision => decision.TypeArguments[0]).FirstOrDefault(state => state.AggregateOf()?.IdType() is null) is { } unknown)
         {
             return Fail(method, $"returns a Decision about {unknown.Name}, which is not an aggregate or one of its states");
         }
@@ -337,7 +337,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
 
         if (outcome == Outcome.Decisions && _arguments.FirstOrDefault(argument => argument.Load is { IsList: false }) is { } single)
         {
-            return Fail(method, $"returns a list of decisions, which commit one by one, so '{single.Name}' could change in between. Return one decision or a tuple of them, or queue a job for each");
+            return Fail(method, $"returns a list of decisions, which commit one by one, so '{single.Name}' could change in between. Return AllOrNothing() of the list or a tuple, which commit at once, or queue a job for each");
         }
 
         return new HandlerModel(
@@ -347,9 +347,15 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             _arguments.ToEquatable(),
             outcome,
             isAsync,
-            decided.Select(state => new DecidedModel(
-                state.FullName(), state.AggregateOf()!.FullName(), state.AggregateOf()!.IdType()!.FullName())).ToEquatable());
+            decided.Select(decision =>
+            {
+                var state = decision.TypeArguments[0];
+                var aggregate = state.AggregateOf()!;
+                return new DecidedModel(state.FullName(), aggregate.FullName(), aggregate.IdType()!.FullName(), decision.IsRyoiki("AllOrNothing`1"));
+            }).ToEquatable());
     }
+
+    private static bool CommitsAtOnce(ITypeSymbol type) => type.IsRyoiki("Decision`1") || type.IsRyoiki("AllOrNothing`1");
 
     private static bool HoldsState(ITypeSymbol type) =>
         type.AggregateOf() is not null

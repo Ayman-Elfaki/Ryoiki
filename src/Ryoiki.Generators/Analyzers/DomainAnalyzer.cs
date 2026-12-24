@@ -235,6 +235,9 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
         }
     }
 
+    /// <summary>What the rows of an aggregate and of an entity have besides their <c>Id</c>.</summary>
+    private static readonly string[] StateColumns = ["State", "Version", "StateVersion"], EntityColumns = ["ParentId", "Position"];
+
     private static void Storage(SymbolAnalysisContext context, INamedTypeSymbol aggregate, List<INamedTypeSymbol> states)
     {
         var columns = new Dictionary<string, PropertyModel>();
@@ -254,18 +257,18 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
 
             if (!property.IsCollection)
             {
-                Column(context, parameter, names, "State", "Version", "StateVersion");
+                Column(context, parameter, names, StateColumns);
             }
 
             columns[property.Name] = property;
-            Stored(context, parameter, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+            Stored(context, parameter, StateColumns, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
         }
     }
 
-    private static void Stored(SymbolAnalysisContext context, IParameterSymbol parameter, HashSet<ITypeSymbol> visited)
+    private static void Stored(SymbolAnalysisContext context, IParameterSymbol parameter, string[] reserved, HashSet<ITypeSymbol> visited)
     {
         var (type, _) = parameter.Type.Unwrap();
-        if (PersistenceEmitter.Reserved.Contains(parameter.Name))
+        if (reserved.Contains(parameter.Name))
         {
             Report(context, Rules.Storage, parameter, $"{parameter.ContainingType.Name}.{parameter.Name} collides with a column every row has. Choose another name");
         }
@@ -298,10 +301,10 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
                 {
                     if (!(child.Type is INamedTypeSymbol { TypeArguments: [var inner] } && inner.Has("EntityAttribute")))
                     {
-                        Column(context, child, names, "ParentId", "Position");
+                        Column(context, child, names, EntityColumns);
                     }
 
-                    Stored(context, child, visited);
+                    Stored(context, child, EntityColumns, visited);
                 }
 
                 visited.Remove(item);
@@ -314,7 +317,7 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>Columns are named in snake_case, where <c>UserID</c> and <c>UserId</c> are the same.</summary>
-    private static void Column(SymbolAnalysisContext context, IParameterSymbol parameter, Dictionary<string, string> names, params string[] reserved)
+    private static void Column(SymbolAnalysisContext context, IParameterSymbol parameter, Dictionary<string, string> names, string[] reserved)
     {
         var name = PersistenceEmitter.SnakeCase(parameter.Name);
         if (reserved.Contains(parameter.Name))
