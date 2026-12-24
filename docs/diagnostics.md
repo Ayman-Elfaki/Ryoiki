@@ -8,16 +8,17 @@ into an error, they enforce what C# alone cannot. Generated code is exempt. Edit
 | <a id="ryk001"></a>RYK001 | States, entities and values are only created or changed by their own type; entities also by an aggregate. A state cannot be wrapped in a `Decision` elsewhere, because its events would be lost | Call a factory, a transition or `Parse` |
 | <a id="ryk002"></a>RYK002 | No `default` or `new()` for an ID | `OrderId.New()`, or make it nullable |
 | <a id="ryk003"></a>RYK003 | An aggregate is a `closed partial record`. Every record nested in it is a sealed state that passes `Id` on, and no state lives elsewhere | Move helper records out of the aggregate |
-| <a id="ryk004"></a>RYK004 | Domain types are immutable all the way down | `init`, `EntityList`, `NonEmpty` or an immutable collection |
+| <a id="ryk004"></a>RYK004 | Domain types are immutable all the way down | A parameter instead of a setter; `EntityList`, `NonEmpty` or an immutable collection |
 | <a id="ryk005"></a>RYK005 | Every state can be reached from a factory, and methods that are not private return `Decision<State>`, not the bare state | Add the transition, or remove the state |
 | <a id="ryk006"></a>RYK006 | Only generated code writes rows, tracks them or calls `SaveChanges` | Query with `Reads`, change through decisions |
 | <a id="ryk007"></a>RYK007 | A module does not reference another module | Reference its contracts assembly |
-| <a id="ryk008"></a>RYK008 | A property has one type across all states, does not use a reserved column name, and can be stored. What becomes JSON, including events and job arguments, can be read back without loss. No two tables of a module get the same name | Rename it, refer to another aggregate by ID, or use a sealed record |
+| <a id="ryk008"></a>RYK008 | A property has one type across all states, does not use a reserved column name, and can be stored. What a state, entity or value keeps is a parameter of it, because nothing else is saved. What becomes JSON, including events and job arguments, can be read back without loss. No two tables of a module get the same name | Rename it, make it a parameter, refer to another aggregate by ID, or use a sealed record |
 | <a id="ryk009"></a>RYK009 | One `[Module]` and at most one database class per assembly. Both are required once something needs them, such as an aggregate or a job. The modules of one host share no module name, event (name and version) or endpoint (verb and route) | Add the missing class, or rename one of the two |
 | <a id="ryk010"></a>RYK010 | A feature, handler, job or workflow has a shape that can be wired up | The message says what is missing |
 | <a id="ryk011"></a>RYK011 | A specification uses only what SQL can express | See below |
 | <a id="ryk012"></a>RYK012 | A feature with a route has a `[Require<...>]` or `[Public]`, not both | `Require<SignedIn>`, or a policy of your own |
 | <a id="ryk013"></a>RYK013 | The rules of a `[Value]` fit its type and can be met, and its pattern is a valid regular expression | Correct them, or implement `Check` |
+| <a id="ryk014"></a>RYK014 | A decision is not ignored. `order.Place(now);` alone changes nothing. One kept in a variable that is never used is not found | Return it, chain with `Then`, or write `_ =` if you mean it |
 
 ## RYK010 in detail
 
@@ -25,6 +26,7 @@ Among others, it reports:
 
 - a `Verb.Get` feature, or one with a `Query`, that returns a `Decision` or takes an `IJobScheduler`, because reads never commit;
 - a cron expression that could not be run, or that names a day none of its months has, such as `0 0 31 2 *`;
+- an `Every` or `After` that is not written as `[days.]hours:minutes[:seconds]`. .NET reads `24:00:00` as 24 days and `30` as 30 days, so write `1.00:00:00` for a day;
 - a handler that returns a state instead of a decision, because nothing would be saved;
 - an event handler that returns a list of decisions, because they could not commit together with the event. A tuple can;
 - a route placeholder without a matching message property;
@@ -42,6 +44,19 @@ Among others, it reports:
 - two handlers, jobs, events or endpoints with the same name;
 - two features with the same verb and route. Different placeholder names or letter case do not make a route different.
 
+## RYK008: what JSON can restore
+
+A record is the safe choice. Among others, the rule reports:
+
+- a class or record with several public constructors, unless it has one without parameters or one is marked with `[JsonConstructor]`;
+- a constructor parameter without a property of the same name;
+- a public field, and a property that only another constructor can set;
+- a type without anything to set, such as `BigInteger` or a struct that hides its value;
+- `ImmutableStack`, which would come back in reverse order.
+
+`init` properties are fine in events, job arguments and other JSON. They are not in states and entities, which are created from
+their parameters alone. Of a class from another assembly only the public part is known, so some losses are not found there.
+
 ## RYK008: table names
 
 The table of an aggregate or workflow is its name in the plural, and the table of its child entities is its name followed by
@@ -53,5 +68,7 @@ the property's: `Cart.Items` is stored in `cart_items`, and so would be an aggre
 About the candidate, a specification may use its stored properties, comparisons, `&&`, `||`, `!`, null checks, `Any`, `All`
 and `Count` over child entities, `Contains`, `StartsWith` and `EndsWith` on text, and another specification's
 `IsSatisfiedBy`. Everything that does not involve the candidate is evaluated first and sent as a parameter.
+
+Enums can only be compared with `==` and `!=`. They are stored by name, so SQL would order them alphabetically.
 
 Compare value objects themselves, not their `Value`: `line.Sku == Sku`.

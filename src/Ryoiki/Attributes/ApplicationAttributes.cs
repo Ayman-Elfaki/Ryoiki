@@ -86,7 +86,7 @@ public sealed class ServiceAttribute(ServiceLifetime lifetime = ServiceLifetime.
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
 public sealed class OnAttribute : Attribute
 {
-    /// <summary>In a workflow state: run this long after entering the state, as a <see cref="TimeSpan"/> literal.</summary>
+    /// <summary>In a workflow state: run this long after entering the state, such as "00:30:00", or "3.00:00:00" for three days.</summary>
     public string? After { get; set; }
 
     /// <summary>In a workflow: the event property that identifies the instance, when more than one could.</summary>
@@ -102,7 +102,7 @@ public sealed class JobAttribute(string name) : Attribute
     /// <summary>A five-field cron expression, in UTC.</summary>
     public string? Cron { get; set; }
 
-    /// <summary>A fixed interval as a <see cref="TimeSpan"/> literal.</summary>
+    /// <summary>A fixed interval, such as "00:05:00", or "1.00:00:00" for a day.</summary>
     public string? Every { get; set; }
 }
 

@@ -76,6 +76,30 @@ internal static class Symbols
         type.GetMembers().OfType<IPropertySymbol>().Where(property =>
             !property.IsStatic && !property.IsIndexer && property.DeclaredAccessibility == Accessibility.Public);
 
+    /// <summary>
+    /// Properties that can be set, but are not a parameter of the primary constructor, also those of parent types. What is
+    /// created from the parameters alone, such as a loaded state or a request, does not have them.
+    /// </summary>
+    public static IEnumerable<IPropertySymbol> SetApart(this INamedTypeSymbol type)
+    {
+        var parameters = type.PrimaryParameters();
+        for (var parent = type; parent is not null; parent = parent.BaseType)
+        {
+            foreach (var property in parent.GetMembers().OfType<IPropertySymbol>())
+            {
+                if (property is { IsStatic: false, IsIndexer: false, SetMethod: not null }
+                    && !parameters.Any(parameter => parameter.Name == property.Name))
+                {
+                    yield return property;
+                }
+            }
+        }
+    }
+
+    /// <summary>Whether the property has a field of its own. Not known for compiled assemblies, where the answer is no.</summary>
+    public static bool HasStorage(this IPropertySymbol property) => property.ContainingType.GetMembers().OfType<IFieldSymbol>()
+        .Any(field => SymbolEqualityComparer.Default.Equals(field.AssociatedSymbol, property));
+
     /// <summary>Unwraps <c>T?</c> for structs and reports whether the type allows null.</summary>
     public static (ITypeSymbol Type, bool Nullable) Unwrap(this ITypeSymbol type) =>
         type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable

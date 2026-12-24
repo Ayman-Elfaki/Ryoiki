@@ -33,6 +33,13 @@ Nothing has been published yet. Until 1.0, any version may break.
   - a `Respond` that returns a task, a `Result` or a `Decision` (RYK010);
   - a cron expression for a day that none of its months has, or with `L`, `W` or `#` in a list (RYK010);
   - `with` on an accepted decision, and passing `Rehydrate` or `Raise` as a method (RYK001).
+- These compiled and then lost data or did something else:
+  - a property of a state, entity or value that can be set but is not a parameter (RYK008). It was never saved;
+  - a type in an event, job argument or JSON column that comes back changed or not at all, such as `BigInteger`, a struct with
+    public fields, or a class with several constructors (RYK008);
+  - an `Every` or `After` such as `24:00:00` or `30`, which meant 24 and 30 days (RYK010);
+  - `<`, `>` and casts on an enum in a specification (RYK011). SQL compared the names;
+  - a decision that is made and then ignored (RYK014, new).
 - Events, job arguments and JSON columns that lack a value are refused, unless it is nullable or has a default. They used to be
   restored with nulls. The same holds for requests, and for nulls inside collections. Enums are stored by name in them; numbers can still be read.
 - Text with a null character is refused, because PostgreSQL cannot store it.

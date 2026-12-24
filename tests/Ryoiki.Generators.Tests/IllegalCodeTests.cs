@@ -28,6 +28,11 @@ public sealed class IllegalCodeTests
     [InlineData("RYK002", "static CartId Bad() => default;")]
     [InlineData("RYK002", "static CartId Bad() => default(CartId);")]
     [InlineData("RYK002", "static CartId Bad() => new();")]
+    // The new state would be thrown away.
+    [InlineData("RYK014", "static Result Bad(Cart.Open cart, Item item) { cart.Add(item); return Result.Ok; }")]
+    [InlineData("RYK014", "static void Bad(Cart.Open? cart, Item item) => cart?.Add(item);")]
+    [InlineData("RYK014", "static async Task Bad(Task<Decision<Cart.Open>> cart) => await cart;")]
+    [InlineData("RYK014", "static void Bad(List<Cart.Open> carts, Item item) => carts.ForEach(cart => cart.Add(item));")]
     // A handler that returns a state without its decision would answer with the state and save nothing.
     [InlineData("RYK010", "[Feature(Verb.Post, \"/x\"), Public] public static partial class Bad { static Cart.Done Handle() => null!; }")]
     [InlineData("RYK010", "[Feature] public static partial class Bad { static Result<Cart.Done> Handle() => null!; }")]
@@ -78,6 +83,23 @@ public sealed class IllegalCodeTests
     [InlineData("RYK008", "record Shipped(CartId CartId)", "record Shipped(CartId CartId, object? Extra = null)")]
     [InlineData("RYK008", "record Shipped(CartId CartId)", "record Shipped(CartId CartId, (int Width, int Height) Size = default)")]
     [InlineData("RYK008", "static partial class CheckLimits\n{", "static partial class CheckLimits\n{ public sealed record Args(object What);", "Every = \"01:00:00\"", "")]
+    // Rows hold the parameters, so anything else would be gone when the aggregate is loaded.
+    [InlineData("RYK008", "int? Limit) : Cart(Id)\n    {", "int? Limit) : Cart(Id)\n    {\n        public string? Remark { get; init; }")]
+    [InlineData("RYK008", "public closed partial record Cart(CartId Id)\n{", "public closed partial record Cart(CartId Id)\n{ private string? Remark { get; init; }")]
+    [InlineData("RYK008", "public static Item Create(Name name", "public string? Color { get; init; }\n    public static Item Create(Name name")]
+    // Written as JSON, but not as a whole, or not readable again.
+    [InlineData("RYK008", "record Shipped(CartId CartId)", "record Shipped(CartId CartId, System.Numerics.BigInteger Extra)", "public interface IClockFace;", "public interface IClockFace; ")]
+    [InlineData("RYK008", "record Shipped(CartId CartId)", "record Shipped(CartId CartId, System.Index Extra)", "public interface IClockFace;", "public interface IClockFace; ")]
+    [InlineData("RYK008", "record Shipped(CartId CartId)", "record Shipped(CartId CartId, System.Numerics.Vector2 Extra)", "public interface IClockFace;", "public interface IClockFace; ")]
+    [InlineData("RYK008", "record Shipped(CartId CartId)", "record Shipped(CartId CartId, System.Net.IPAddress Extra)", "public interface IClockFace;", "public interface IClockFace; ")]
+    [InlineData("RYK008", "record Shipped(CartId CartId)", "record Shipped(CartId CartId, System.Collections.Immutable.ImmutableStack<int> Extra)", "public interface IClockFace;", "public interface IClockFace; ")]
+    [InlineData("RYK008", "record Shipped(CartId CartId)", "record Shipped(CartId CartId, Point Extra)", "public interface IClockFace;", "public interface IClockFace; public readonly struct Point { public readonly int X; public Point(int x) => X = x; }")]
+    [InlineData("RYK008", "record Shipped(CartId CartId)", "record Shipped(CartId CartId, Point Extra)", "public interface IClockFace;", "public interface IClockFace; public readonly struct Point { public Point(int x) => X = x; public int X { get; } }")]
+    [InlineData("RYK008", "record Shipped(CartId CartId)", "record Shipped(CartId CartId, Place Extra)", "public interface IClockFace;", "public interface IClockFace; public sealed class Place { public Place() { } public Place(string city) => City = city; public string City { get; } = \"\"; }")]
+    [InlineData("RYK008", "record Shipped(CartId CartId)", "record Shipped(CartId CartId, Place Extra)", "public interface IClockFace;", "public interface IClockFace; public sealed class Place(string label) { public string City { get; } = label; }")]
+    [InlineData("RYK008", "record Shipped(CartId CartId)", "record Shipped(CartId CartId, Place Extra)", "public interface IClockFace;", "public interface IClockFace; public sealed record Place(string City, int Zip) { public Place(string city) : this(city, 0) { } }")]
+    [InlineData("RYK008", "record Shipped(CartId CartId)", "record Shipped(CartId CartId, NonEmpty<object> Extra)", "public interface IClockFace;", "public interface IClockFace; ")]
+    [InlineData("RYK008", "record Shipped(CartId CartId);", "record Shipped(CartId CartId) { public Shipped(string cart) : this(CartId.New()) { } }")]
     // Two tables of the same name, or two row classes.
     [InlineData("RYK008", "public interface IClockFace;", "public interface IClockFace; [Aggregate] public closed partial record Job(CartId Id) { public static Decision<Open> Start(CartId id) => new Open(id); public sealed partial record Open(CartId Id) : Job(Id); }")]
     [InlineData("RYK008", "public interface IClockFace;", "public interface IClockFace; [Aggregate] public closed partial record CartItem(CartId Id) { public static Decision<Open> Start(CartId id) => new Open(id); public sealed partial record Open(CartId Id) : CartItem(Id); }")]
@@ -98,6 +120,12 @@ public sealed class IllegalCodeTests
     [InlineData("RYK010", "static Decision<Cart.Open> Handle() =>", "static Decision<Cart.Open> Manage() =>")]
     [InlineData("RYK010", "record Shipped(CartId CartId)", "record Shipped(CartId CartId, CartId Other)")]
     [InlineData("RYK010", "After = \"1.00:00:00\"", "After = \"soon\"")]
+    // A TimeSpan reads both as days.
+    [InlineData("RYK010", "After = \"1.00:00:00\"", "After = \"24:00:00\"")]
+    [InlineData("RYK010", "After = \"1.00:00:00\"", "After = \"30\"")]
+    [InlineData("RYK010", "Every = \"01:00:00\"", "Every = \"24:00:00\"")]
+    [InlineData("RYK010", "Every = \"01:00:00\"", "Every = \"30\"")]
+    [InlineData("RYK010", "Every = \"01:00:00\"", "Every = \"00:00:00\"")]
     [InlineData("RYK010", "Every = \"01:00:00\"", "Cron = \"often\"")]
     [InlineData("RYK010", "Every = \"01:00:00\"", "Cron = \"99 99 * * *\"")]
     [InlineData("RYK010", "Every = \"01:00:00\"", "Cron = \"0 3 * * FOO\"")]
@@ -140,6 +168,11 @@ public sealed class IllegalCodeTests
     [InlineData("RYK011", "cart => cart.Limit > Least", "cart => cart.GetHashCode() > Least")]
     [InlineData("RYK011", "item => item.Name == Name", "item => item.Name.Value == Name.Value")]
     [InlineData("RYK011", "item => item.Name == Name", "item => string.IsNullOrEmpty(item.Name.ToString())")]
+    // The names of an enum are stored, and they sort differently.
+    [InlineData("RYK011", "public interface IClockFace;", "public interface IClockFace; public enum Rank { Low, High }", "int? Limit) : Cart(Id)", "int? Limit, Rank Rank, Rank? Other) : Cart(Id)", "new Open(id, [], [], null)", "new Open(id, [], [], null, Rank.Low, null)", "cart => cart.Limit > Least", "cart => cart.Rank > Rank.Low")]
+    [InlineData("RYK011", "public interface IClockFace;", "public interface IClockFace; public enum Rank { Low, High }", "int? Limit) : Cart(Id)", "int? Limit, Rank Rank, Rank? Other) : Cart(Id)", "new Open(id, [], [], null)", "new Open(id, [], [], null, Rank.Low, null)", "cart => cart.Limit > Least", "cart => Rank.High <= cart.Other")]
+    [InlineData("RYK011", "public interface IClockFace;", "public interface IClockFace; public enum Rank { Low, High }", "int? Limit) : Cart(Id)", "int? Limit, Rank Rank, Rank? Other) : Cart(Id)", "new Open(id, [], [], null)", "new Open(id, [], [], null, Rank.Low, null)", "cart => cart.Limit > Least", "cart => (int)cart.Rank == Least")]
+    [InlineData("RYK011", "public interface IClockFace;", "public interface IClockFace; public enum Rank { Low, High }", "int? Limit) : Cart(Id)", "int? Limit, Rank Rank, Rank? Other) : Cart(Id)", "new Open(id, [], [], null)", "new Open(id, [], [], null, Rank.Low, null)", "cart => cart.Limit > Least", "cart => (cart.Rank & Rank.High) != 0")]
     [InlineData("RYK010", "static IEnumerable<Violation> Validate(Command command)", "static IEnumerable<string> Validate(Command command)", "[new Violation(\"notes\", \"Too many.\")]", "[]")]
     [InlineData("RYK011", "Expression<Func<Cart.Open, bool>> Criteria() => cart => cart.Limit > Least", "Expression<Func<string, bool>> Criteria() => text => text.Length > Least", "[Load<Limited>(Max = 10)] IReadOnlyList<Cart.Open> carts", "")]
     public Task Application(string id, params string[] changes) => Fails(id, Change(changes));
@@ -149,6 +182,25 @@ public sealed class IllegalCodeTests
     [InlineData("[Event(\"mine.done\")] public sealed partial record Done(int Number); [On] public static partial class Follow { static void Handle(Done done, IJobScheduler jobs) { } }")]
     public Task Jobs_need_a_database(string code) =>
         Fails("RYK009", $"[Module(\"mine\")] public static partial class MyModule; {code}");
+
+    [Theory]
+    [InlineData("int? Limit) : Cart(Id)\n    {", "int? Limit) : Cart(Id)\n    {\n        public int Size => Items.Count;\n        public int? Limit { get; init; } = Limit is < 0 ? null : Limit;\n        public int? Most { get => Limit; init => Limit = value; }")]
+    [InlineData("cart => cart.Limit > Least", "cart => cart.Rank == Rank.Low || cart.Rank != Rank.High && Rank.High > Rank.Low", "public interface IClockFace;", "public interface IClockFace; public enum Rank { Low, High }", "int? Limit) : Cart(Id)", "int? Limit, Rank Rank) : Cart(Id)", "new Open(id, [], [], null)", "new Open(id, [], [], null, Rank.Low)")]
+    [InlineData("public interface IClockFace;", "public interface IClockFace; static class Fine { static Decision<Cart.Open> Add(Cart.Open cart, Item item) { var next = cart.Add(item); next = next.Then(one => one.Add(item)); _ = cart.Add(item); return next; } }")]
+    [InlineData("Every = \"01:00:00\"", "Every = \"1.12:30\"", "After = \"1.00:00:00\"", "After = \"23:59:59.5\"")]
+    [InlineData("record Shipped(CartId CartId);", "record Shipped(CartId CartId, Uri Link, Version Version, Half Half, char Letter, KeyValuePair<string, int> Pair, ReadOnlyMemory<byte> Bytes, System.Text.Json.JsonElement Json, Spot Spot, Place Place, Marker Marker, Tuple<int, int> Two, NonEmpty<Spot> Spots) { public string? Extra { get; init; } public string Text { get; } = Link.ToString(); }", "public interface IClockFace;", "public interface IClockFace; public readonly record struct Spot(int X, int Y); public sealed record Marker; public sealed class Place(string city) { public string City { get; } = city; public int Length => City.Length; [System.Text.Json.Serialization.JsonIgnore] public int Cache = 0; }")]
+    public async Task What_looks_similar_but_is_fine_compiles(params string[] changes) => Assert.Empty(await Compiler.Errors(Change(changes)));
+
+    [Fact]
+    public async Task Types_of_other_assemblies_are_checked_as_well()
+    {
+        var reference = Reference("Other", """
+            public readonly struct Point { public readonly int X; public Point(int x) => X = x; }
+            public sealed record Place(string City) { public int Length => City.Length; }
+            """);
+        Assert.StartsWith("RYK008", Assert.Single(await Compiler.Errors(Compiler.Compile("[Event(\"a\")] public sealed partial record Done(Point Point);", "Mine", reference))));
+        Assert.Empty(await Compiler.Errors(Compiler.Compile("[Event(\"a\")] public sealed partial record Done(Place Place);", "Mine", reference)));
+    }
 
     [Fact]
     public async Task A_module_cannot_reference_another_module()

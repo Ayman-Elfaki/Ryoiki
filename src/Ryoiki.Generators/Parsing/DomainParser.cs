@@ -195,9 +195,9 @@ internal static class WorkflowParser
         {
             return isStart ? Fail("cannot use After, because there is no state to wait in")
                 : !method.Parameters.IsEmpty ? Fail("must not have parameters when it uses After")
-                : TimeSpan.TryParse(after, CultureInfo.InvariantCulture, out var delay) && delay > TimeSpan.Zero
+                : Duration.TryParse(after, out var delay)
                     ? new WorkflowHandler(method.Name, type.Name, type.FullName(), null, "", 0, null, delay.Ticks)
-                    : Fail($"has an invalid duration '{after}'");
+                    : Fail($"has an invalid duration '{after}'. {Duration.Format}");
         }
 
         if (method.Parameters is not [{ Type: INamedTypeSymbol @event }] || @event.Attribute("EventAttribute") is not { } data)

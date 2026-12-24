@@ -20,6 +20,7 @@ internal static class Rules
     public static readonly DiagnosticDescriptor Translation = Rule("RYK011", "Specifications can become SQL");
     public static readonly DiagnosticDescriptor Access = Rule("RYK012", "Every endpoint says who may call it");
     public static readonly DiagnosticDescriptor Value = Rule("RYK013", "The rules of a value make sense for its type");
+    public static readonly DiagnosticDescriptor Ignored = Rule("RYK014", "A decision is not ignored");
 
     /// <param name="atEnd">Whether it is found only by looking at the whole compilation, which editors do not do while typing.</param>
     private static DiagnosticDescriptor Rule(string id, string title, bool atEnd = false) =>
