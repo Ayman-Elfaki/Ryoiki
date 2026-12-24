@@ -211,6 +211,18 @@ internal static class PersistenceEmitter
             }
         }
 
+        if (columns.Any(column => column.IsCollection))
+        {
+            code.Line();
+            using (code.Block($"public static void Release({row} row, {Ef}.ChildRows children)"))
+            {
+                foreach (var column in columns.Where(column => column.IsCollection))
+                {
+                    code.Line($"Sync{name}{column.Name}(row.{column.Name}, [], children);");
+                }
+            }
+        }
+
         foreach (var (table, entity, _) in tables)
         {
             var children = Children(entity).ToList();

@@ -26,6 +26,9 @@ public sealed partial record SlideNote(NoteId Id, string Text)
 [Event("boards.slide_moved")]
 public sealed partial record SlideMoved(SlideId SlideId, int To);
 
+[Event("boards.slide_removed")]
+public sealed partial record SlideRemoved(SlideId SlideId, int Notes);
+
 /// <summary>Slides have an order, which only makes sense if all of them agree on it.</summary>
 [Aggregate]
 public closed partial record Slide(SlideId Id)
@@ -41,9 +44,20 @@ public closed partial record Slide(SlideId Id)
             Position == 0 && position != 0 ? Fixed : (this with { Position = position }).Raise(new SlideMoved(Id, position));
 
         public Decision<Hidden> Hide() => new Hidden(Id);
+
+        public Decision<Removed<Shown>> Remove() => Position == 0 ? Fixed : this.AsRemoved().Raise(new SlideRemoved(Id, Notes.Count));
     }
 
-    public sealed partial record Hidden(SlideId Id) : Slide(Id);
+    public sealed partial record Hidden(SlideId Id) : Slide(Id)
+    {
+        public Decision<Removed<Hidden>> Remove() => this.AsRemoved().Raise(new SlideRemoved(Id, 0));
+    }
+}
+
+[Specification]
+public sealed partial record HiddenOnes
+{
+    Expression<Func<Slide.Hidden, bool>> Criteria() => slide => true;
 }
 
 [Specification]
@@ -125,4 +139,47 @@ public static partial class CloseGap
 
     static AllOrNothing<Slide.Shown> Handle(Args args, [Load<AnyOf>(Max = 10)] IReadOnlyList<Slide.Shown> slides) =>
         slides.Select(slide => slide.MoveTo(slide.Position - 1)).AllOrNothing();
+}
+
+[Feature]
+public static partial class RemoveSlide
+{
+    public sealed record Command(SlideId Id, long? Version);
+
+    public sealed record Response(int Position);
+
+    static async Task<Decision<Removed<Slide.Shown>>> Handle(Command command, [Load(Version = "Version")] Slide.Shown slide, Pause pause)
+    {
+        await pause.Reached();
+        return slide.Remove();
+    }
+
+    static Response Respond(Removed<Slide.Shown> slide) => new(slide.State.Position);
+}
+
+[Feature]
+public static partial class RemoveSlides
+{
+    public sealed record Command(IReadOnlyList<SlideId> Ids);
+
+    static AllOrNothing<Removed<Slide.Shown>> Handle(Command command, [Load<AnyOf>(Max = 10)] IReadOnlyList<Slide.Shown> slides) =>
+        slides.Select(slide => slide.Remove()).AllOrNothing();
+}
+
+/// <summary>Removes and changes, which must not be the same slide.</summary>
+[Feature]
+public static partial class RemoveAndMove
+{
+    public sealed record Command(SlideId Id, SlideId Other);
+
+    static (Decision<Removed<Slide.Shown>>, Decision<Slide.Shown>) Handle(
+        Command command, [Load(Key = "Id")] Slide.Shown slide, [Load(Key = "Other")] Slide.Shown other) => (slide.Remove(), other.MoveTo(9));
+}
+
+/// <summary>Cleans up one by one.</summary>
+[Job("sweep")]
+public static partial class Sweep
+{
+    static IEnumerable<Decision<Removed<Slide.Hidden>>> Handle([Load<HiddenOnes>(Max = 10)] IReadOnlyList<Slide.Hidden> slides) =>
+        slides.Select(slide => slide.Remove());
 }

@@ -113,6 +113,22 @@ public sealed class CatalogTests(Postgres postgres)
     }
 
     [Fact]
+    public async Task A_product_listed_by_mistake_can_be_removed_until_someone_orders_it()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var staff = shop.For(_customer, "staff");
+        Assert.Equal(HttpStatusCode.NoContent, (await staff.PostAsync($"/products/{await Listed(staff, "A-1")}/remove", null, Token)).StatusCode);
+        Assert.Equal(0L, await shop.Scalar<long>("SELECT count(*) FROM catalog.products"));
+
+        // Its SKU is free again, which a discontinued product still holds.
+        var again = await Listed(staff, "A-1");
+        await shop.For(_customer).OpenAndPlace();
+        await shop.Services.RunDueWork(Token);
+        var refused = await staff.PostAsync($"/products/{again}/remove", null, Token);
+        Assert.Equal((HttpStatusCode.UnprocessableEntity, "product.reserved"), (refused.StatusCode, (await refused.Json()).GetProperty("code").GetString()));
+    }
+
+    [Fact]
     public async Task An_order_that_the_client_names_is_opened_once()
     {
         await using var shop = new ShopApp(await postgres.CreateDatabase());

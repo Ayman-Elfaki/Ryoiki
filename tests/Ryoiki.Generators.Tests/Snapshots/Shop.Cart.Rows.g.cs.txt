@@ -92,6 +92,11 @@ internal sealed class CartRowMapper : global::Ryoiki.EntityFrameworkCore.IRowMap
         }
     }
 
+    public static void Release(CartRow row, global::Ryoiki.EntityFrameworkCore.ChildRows children)
+    {
+        SyncCartItems(row.Items, [], children);
+    }
+
     private static global::Shop.Item RestoreCartItems(CartItemsRow row) => new(
         row.Id,
         row.Name,

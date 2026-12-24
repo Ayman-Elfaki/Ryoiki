@@ -215,9 +215,16 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
                 {
                     Report(context, Rules.Transitions, method, $"{type.Name}.{method.Name} returns a bare state. Return Decision<{returned.Name}> so its events are kept, or make it private");
                 }
-                else if (Lifecycle.Decided(method) is { } state && !SymbolEqualityComparer.Default.Equals(state.AggregateOf(), aggregate))
+                else if (Lifecycle.Decided(method) is { } state)
                 {
-                    Report(context, Rules.Transitions, method, $"{type.Name}.{method.Name} decides about {state.Name}, which does not belong to {aggregate.Name}");
+                    if (!SymbolEqualityComparer.Default.Equals(state.Subject().AggregateOf(), aggregate))
+                    {
+                        Report(context, Rules.Transitions, method, $"{type.Name}.{method.Name} decides about {state.Subject().Name}, which does not belong to {aggregate.Name}");
+                    }
+                    else if (state.IsRyoiki("Removed`1") && aggregate.Has("WorkflowAttribute"))
+                    {
+                        Report(context, Rules.Transitions, method, $"{type.Name}.{method.Name} removes the workflow. The next event for it would start another one, so end in a state that handles nothing");
+                    }
                 }
             }
         }

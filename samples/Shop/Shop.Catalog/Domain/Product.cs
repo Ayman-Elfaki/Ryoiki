@@ -20,6 +20,8 @@ public static class CatalogErrors
 
     public static readonly DomainError Discontinued = new("product.discontinued", "This product is no longer sold.");
 
+    public static readonly DomainError Reserved = new("product.reserved", "Someone has already ordered it. Discontinue it instead.");
+
     public static readonly DomainError SamePrice = new("product.same_price", "It already has this price.");
 }
 
@@ -69,6 +71,9 @@ public closed partial record Product(ProductId Id)
             this with { Stock = Stock + Reserved(Reservations, order), Reservations = Without(Reservations, order) };
 
         public Decision<Discontinued> Discontinue() => new Discontinued(Id, Sku, Name);
+
+        /// <summary>For one that was listed by mistake. Nothing of it is kept, and its SKU is free again.</summary>
+        public Decision<Removed<Listed>> Remove() => Reservations.Count > 0 ? CatalogErrors.Reserved : this.AsRemoved();
     }
 
     public sealed partial record SoldOut(

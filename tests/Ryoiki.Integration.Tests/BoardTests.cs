@@ -292,6 +292,25 @@ public sealed class BoardTests(Postgres postgres)
         Assert.Equal(["a"], await app.Cards(id));
     }
 
+    [Fact]
+    public async Task A_removed_board_stays_when_the_change_is_discarded()
+    {
+        await using var app = await BoardApp.Start(postgres);
+        var id = await app.Open("board", Column.Create(Card.Create("a")));
+        await app.In(async services =>
+        {
+            var store = services.GetRequiredService<Store>();
+            var unitOfWork = services.GetRequiredKeyedService<IUnitOfWork>("boards");
+            Assert.True(store.Remove((await Load(store, id)).Remove()).Succeeded);
+            unitOfWork.Discard();
+
+            // The same scope can load it again and work on.
+            Assert.True(store.Update((await Load(store, id)).Add("b")).Succeeded);
+            return await unitOfWork.Commit(Token);
+        });
+        Assert.Equal(["a", "b"], await app.Cards(id));
+    }
+
     private static async Task<Board.Open> Load(Store store, BoardId id) => Assert.IsType<Board.Open>(await store.Find(id, Token));
 }
 

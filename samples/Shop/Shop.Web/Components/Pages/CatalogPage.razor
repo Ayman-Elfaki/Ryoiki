@@ -79,6 +79,7 @@
                 </div>
             </div>
             <BbDialogFooter>
+                <BbButton Variant="ButtonVariant.Outline" Disabled="IsBusy" OnClick="Remove">Remove, listed by mistake</BbButton>
                 <BbButton Variant="ButtonVariant.Destructive" Disabled="IsBusy" OnClick="Discontinue">Discontinue</BbButton>
             </BbDialogFooter>
         }
@@ -129,6 +130,7 @@
     <Part Name="[Value<T>]" File="Shop.Orders.Contracts/Orders.cs">The form checks its fields with <code>Sku.Parse</code> and the others, the same code that the shop uses.</Part>
     <Part Name="OnRowsConfigured" File="Shop.Catalog/CatalogModule.cs">SKUs have a unique index. A second product with the same one is a 409, not an exception.</Part>
     <Part Name="[Load(Version = …)]" File="Shop.Catalog/Features/Products.cs">The price is sent with the version that the dialog was opened for. If the product changed since, for example because someone bought one, the answer is a 409.</Part>
+    <Part Name="Removed<T>" File="Shop.Catalog/Domain/Product.cs">Discontinuing leads to a state that remembers the product. Removing deletes it, and is refused once someone has ordered it.</Part>
     <Part Name="AllOrNothing()" File="Shop.Catalog/Features/Products.cs">Moving a product sends the whole order. Every product gets its new position in one commit, or none does.</Part>
     <Part Name="[Behavior]" File="Shop.Auditing/Auditing.cs">The audit log is a plugin. <code>[Audited]</code> on the module covers all of its features that change something, and the plugin brings its own endpoint.</Part>
     <Part Name="[Job(Every = …)]" File="Shop.Catalog/Background.cs">Every minute a job orders 25 more of whatever has fewer than 5 left.</Part>
@@ -198,6 +200,8 @@
     private Task Save() => Change(id => Shop.Patch($"/products/{id}", new { Name = _name, Category = _category.ToString() }), "Saved.");
 
     private Task Discontinue() => Change(id => Shop.Delete($"/products/{id}"), "Discontinued.");
+
+    private Task Remove() => Change(id => Shop.Post($"/products/{id}/remove"), "Removed.");
 
     private async Task Change(Func<ProductId, Task<Reply>> send, string done)
     {

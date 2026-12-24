@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace Ryoiki.EntityFrameworkCore;
@@ -51,10 +52,17 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
     public void Discard()
     {
         Children.Clear();
+
+        // At any other time children wait, because they may still move. Now they go with their parent, or the next load would
+        // find them as they were.
+        var timing = ChangeTracker.CascadeDeleteTiming;
+        ChangeTracker.CascadeDeleteTiming = CascadeTiming.Immediate;
         foreach (var entry in ChangeTracker.Entries().Where(entry => entry.State != EntityState.Unchanged).ToList())
         {
             entry.State = EntityState.Detached;
         }
+
+        ChangeTracker.CascadeDeleteTiming = timing;
     }
 
     internal void Publish(IEvent @event, DateTimeOffset at) => Set<OutboxRow>().Add(new OutboxRow

@@ -100,6 +100,75 @@ public sealed class SlideTests(Postgres postgres)
     }
 
     [Fact]
+    public async Task A_removed_aggregate_is_gone_with_its_children_and_says_so()
+    {
+        await using var app = await BoardApp.Start(postgres);
+        var ids = await Show(app, 0, 1, 2);
+
+        Assert.IsType<Error.Conflict>(Failure(await Remove(app, ids[1], 7)));
+        Assert.Equal(Slide.Fixed, Failure(await Remove(app, ids[0], 1)));
+        Assert.True((await Remove(app, ids[1], 1)).TryGetValue(out RemoveSlide.Response? response));
+        Assert.Equal(1, response.Position);
+        Assert.IsType<Error.NotFound>(Failure(await Remove(app, ids[1], null)));
+
+        Assert.Equal("0 2", await app.Scalar<string>(Order));
+        Assert.Equal(2L, await app.Scalar<long>("SELECT count(*) FROM boards.slide_notes"));
+        Assert.Equal("boards.slide_removed", await app.Scalar<string>("SELECT string_agg(name, ',') FROM boards.outbox"));
+    }
+
+    [Fact]
+    public async Task What_changed_in_the_meantime_is_not_removed()
+    {
+        await using var app = await BoardApp.Start(postgres);
+        var ids = await Show(app, 0, 1);
+        Assert.IsType<Error.Conflict>(Failure(await Remove(app, ids[1], 1, async () => Assert.Null(Failure(await Arrange(app, ids))))));
+        Assert.IsType<Error.Conflict>(Failure(await Remove(app, ids[1], null, async () => Assert.Null(Failure(await Remove(app, ids[1], null))))));
+        Assert.Equal("0", await app.Scalar<string>(Order));
+        Assert.Equal(1L, await app.Scalar<long>("SELECT count(*) FROM boards.outbox WHERE name = 'boards.slide_removed'"));
+    }
+
+    [Fact]
+    public async Task Several_are_removed_at_once_or_one_by_one()
+    {
+        await using var app = await BoardApp.Start(postgres);
+        var ids = await Show(app, 0, 1, 2, 3, 4);
+
+        Assert.Equal(Slide.Fixed, Failure(await RemoveAll([ids[1], ids[0]])));
+        Assert.Equal("0 1 2 3 4", await app.Scalar<string>(Order));
+        Assert.Null(Failure(await RemoveAll([ids[1], ids[2]])));
+        Assert.Equal("0 3 4", await app.Scalar<string>(Order));
+
+        Assert.IsType<Error.Conflict>(Failure(await app.In(services =>
+            services.GetRequiredService<RemoveAndMove.Handler>().Handle(new(ids[3], ids[3]), Token))));
+        Assert.Null(Failure(await app.In(services => services.GetRequiredService<RemoveAndMove.Handler>().Handle(new(ids[3], ids[4]), Token))));
+        Assert.Equal("0 9", await app.Scalar<string>(Order));
+
+        await app.Scalar<object>("UPDATE boards.slides SET state = 'Hidden', position = NULL, look = NULL");
+        Assert.IsType<Delivery.Done>(await app.RunJob("sweep"));
+        Assert.Equal(0L, await app.Scalar<long>("SELECT count(*) FROM boards.slides"));
+        Assert.Equal(0L, await app.Scalar<long>("SELECT count(*) FROM boards.slide_notes"));
+
+        Task<Result<Success>> RemoveAll(IReadOnlyList<SlideId> of) =>
+            app.In(services => services.GetRequiredService<RemoveSlides.Handler>().Handle(new(of), Token));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Children_that_move_elsewhere_survive_the_removal_of_their_parent(bool removedFirst)
+    {
+        await using var app = await BoardApp.Start(postgres);
+        var from = await app.Open("from", Column.Create(Card.Create("a"), Card.Create("b")), Column.Create(Card.Create("c")));
+        var to = await app.Open("to", Column.Create(Card.Create("d")));
+
+        Assert.Null(Failure(await app.In(services => removedFirst
+            ? services.GetRequiredService<JoinBoards.Handler>().Handle(new(to, from), Token)
+            : services.GetRequiredService<JoinBoardsLast.Handler>().Handle(new(to, from), Token))));
+        Assert.Equal(["d", "a", "b", "c"], await app.Cards(to));
+        Assert.Equal(1L, await app.Scalar<long>("SELECT count(*) FROM boards.boards"));
+    }
+
+    [Fact]
     public async Task Any_collection_of_values_finds_the_same_in_the_database_and_in_memory()
     {
         await using var app = await BoardApp.Start(postgres);
@@ -148,6 +217,13 @@ public sealed class SlideTests(Postgres postgres)
         {
             services.GetRequiredService<Pause>().Reached = meanwhile ?? (() => Task.CompletedTask);
             return services.GetRequiredService<ArrangeSlides.Handler>().Handle(new(ids), Token);
+        });
+
+    private static Task<Result<RemoveSlide.Response>> Remove(BoardApp app, SlideId id, long? version, Func<Task>? meanwhile = null) =>
+        app.In(services =>
+        {
+            services.GetRequiredService<Pause>().Reached = meanwhile ?? (() => Task.CompletedTask);
+            return services.GetRequiredService<RemoveSlide.Handler>().Handle(new(id, version), Token);
         });
 
     private static Error? Failure<T>(Result<T> result) where T : notnull => result.TryGetValue(out Error? error) ? error : null;

@@ -21,7 +21,7 @@ internal sealed class Lifecycle
         {
             foreach (var method in Methods(type))
             {
-                if (Decided(method) is { } state)
+                if (Decided(method) is { } state && !state.IsRyoiki("Removed`1"))
                 {
                     // Static methods create, wherever they are declared. A decision about the aggregate may be any state.
                     _next[method.IsStatic ? aggregate : type].AddRange(

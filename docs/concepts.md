@@ -44,6 +44,18 @@ aggregate can create them.
 Equality compares identity within one state type. A `Draft` and a `Placed` with the same ID are not equal; use
 `SameIdentityAs` for that, and `ShouldHaveSameContentAs` from `Ryoiki.Testing` to compare content in tests.
 
+Most aggregates end in a state, which remembers them. One that should leave nothing behind can decide to be removed:
+
+```csharp
+public Decision<Removed<Listed>> Remove() =>
+    Reservations.Count > 0 ? CatalogErrors.Reserved : this.AsRemoved().Raise(new ProductRemoved(Id));
+```
+
+A handler returns that like any other decision, also in a tuple, a list or `AllOrNothing`. The row and its children are deleted if
+the aggregate is still as it was loaded, together with the events in one commit. An entity that another aggregate takes over in
+the same commit moves there. `Respond` gets the `Removed<Listed>`, whose `State` is what the aggregate was last. A workflow cannot
+be removed (RYK005), because the next event for it would start another one.
+
 ## Persistence
 
 The generator writes a mutable row class per aggregate, internal to the module, and the mapping in both directions. Saving

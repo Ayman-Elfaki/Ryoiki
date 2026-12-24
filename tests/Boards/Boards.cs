@@ -64,6 +64,11 @@ public closed partial record Board(BoardId Id)
     {
         public Decision<Open> Arrange(params ReadOnlySpan<Column> columns) => this with { Columns = [.. columns] };
 
+        /// <summary>Takes over the columns of a board that is about to be removed.</summary>
+        public Decision<Open> Take(Open other) => this with { Columns = [.. Columns, .. other.Columns] };
+
+        public Decision<Removed<Open>> Remove() => this.AsRemoved();
+
         /// <summary>Adds a card to the first column.</summary>
         public Decision<Open> Add(string text) => this with { Columns = Columns.With(Columns[0].With(Card.Create(text))) };
     }
@@ -164,4 +169,23 @@ public static partial class Batch
 
     static IEnumerable<Decision<Board.Open>> Handle(
         [Load<Titled>(Max = 10)] IReadOnlyList<Board.Open> boards, IJobScheduler jobs, BatchPlan plan) => plan.Decide(boards, jobs);
+}
+
+/// <summary>The columns move before or after their board is removed, depending on the order of the tuple.</summary>
+[Feature]
+public static partial class JoinBoards
+{
+    public sealed record Command(BoardId Id, BoardId From);
+
+    static (Decision<Removed<Board.Open>>, Decision<Board.Open>) Handle(
+        Command command, [Load(Key = "Id")] Board.Open board, [Load(Key = "From")] Board.Open other) => (other.Remove(), board.Take(other));
+}
+
+[Feature]
+public static partial class JoinBoardsLast
+{
+    public sealed record Command(BoardId Id, BoardId From);
+
+    static (Decision<Board.Open>, Decision<Removed<Board.Open>>) Handle(
+        Command command, [Load(Key = "Id")] Board.Open board, [Load(Key = "From")] Board.Open other) => (board.Take(other), other.Remove());
 }

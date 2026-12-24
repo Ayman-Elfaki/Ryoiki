@@ -72,23 +72,43 @@ public static class FeatureRuntime
         IAggregateStore<TAggregate, TId> store, AllOrNothing<TState> decisions)
         where TAggregate : class, IAggregate<TId>
         where TId : struct, IId<TId>
-        where TState : class, TAggregate
+        where TState : class, TAggregate =>
+        StageAll<TAggregate, TId, TState>(decisions, store.Save, state => state);
+
+    /// <inheritdoc cref="SaveAll{TAggregate, TId, TState}"/>
+    public static Result<IReadOnlyList<Removed<TState>>> RemoveAll<TAggregate, TId, TState>(
+        IAggregateStore<TAggregate, TId> store, AllOrNothing<Removed<TState>> decisions)
+        where TAggregate : class, IAggregate<TId>
+        where TId : struct, IId<TId>
+        where TState : class, TAggregate =>
+        StageAll<TAggregate, TId, Removed<TState>>(decisions, store.Remove, removed => removed.State);
+
+    private static Result<IReadOnlyList<T>> StageAll<TAggregate, TId, T>(
+        AllOrNothing<T> decisions, Func<Decision<T>, Result<T>> stage, Func<T, TAggregate> about)
+        where TAggregate : class, IAggregate<TId>
+        where TId : struct, IId<TId>
+        where T : class
     {
-        var states = new List<TState>();
+        var staged = new List<T>();
+        var ids = new HashSet<TId>();
         foreach (var decision in decisions.Decisions)
         {
-            if (store.Save(decision) is var saved && !saved.TryGetValue(out TState? state))
+            if (decision is Decision<T>.Accepted accepted && !ids.Add(about(accepted.State).Id))
             {
-                saved.TryGetValue(out Error? error);
-                return new Result<IReadOnlyList<TState>>(error!);
+                return new Result<IReadOnlyList<T>>(Twice<TAggregate>());
             }
 
-            states.Add(state!);
+            var result = stage(decision);
+            if (result.TryGetValue(out Error? error))
+            {
+                return new Result<IReadOnlyList<T>>(error);
+            }
+
+            result.TryGetValue(out T? value);
+            staged.Add(value!);
         }
 
-        return CheckDistinct<TAggregate, TId>(states).TryGetValue(out Error? twice)
-            ? new Result<IReadOnlyList<TState>>(twice)
-            : new Result<IReadOnlyList<TState>>(states);
+        return new Result<IReadOnlyList<T>>(staged);
     }
 
     /// <summary>Fails if an aggregate is among them twice.</summary>
@@ -106,7 +126,7 @@ public static class FeatureRuntime
     /// Saves decisions one by one, so one that is rejected, conflicts or cannot be stored does not hold back the others. Of
     /// several about the same aggregate only the first counts: the others were made without knowing about it and would undo it.
     /// </summary>
-    public static async Task CommitEach<TAggregate, TId, TState>(
+    public static Task CommitEach<TAggregate, TId, TState>(
         IAggregateStore<TAggregate, TId> store,
         IUnitOfWork unitOfWork,
         IEnumerable<Decision<TState>> decisions,
@@ -115,14 +135,41 @@ public static class FeatureRuntime
         CancellationToken cancellationToken)
         where TAggregate : class, IAggregate<TId>
         where TId : struct, IId<TId>
-        where TState : class, TAggregate
+        where TState : class, TAggregate =>
+        CommitEach(store, unitOfWork, decisions, store.Save, state => state, loaded, loggers, cancellationToken);
+
+    /// <summary>The same for decisions that remove an aggregate.</summary>
+    public static Task RemoveEach<TAggregate, TId, TState>(
+        IAggregateStore<TAggregate, TId> store,
+        IUnitOfWork unitOfWork,
+        IEnumerable<Decision<Removed<TState>>> decisions,
+        IReadOnlyList<TAggregate> loaded,
+        ILoggerFactory loggers,
+        CancellationToken cancellationToken)
+        where TAggregate : class, IAggregate<TId>
+        where TId : struct, IId<TId>
+        where TState : class, TAggregate =>
+        CommitEach(store, unitOfWork, decisions, store.Remove, removed => removed.State, loaded, loggers, cancellationToken);
+
+    private static async Task CommitEach<TAggregate, TId, T>(
+        IAggregateStore<TAggregate, TId> store,
+        IUnitOfWork unitOfWork,
+        IEnumerable<Decision<T>> decisions,
+        Func<Decision<T>, Result<T>> stage,
+        Func<T, TAggregate> about,
+        IReadOnlyList<TAggregate> loaded,
+        ILoggerFactory loggers,
+        CancellationToken cancellationToken)
+        where TAggregate : class, IAggregate<TId>
+        where TId : struct, IId<TId>
+        where T : class
     {
         var decided = new HashSet<TId>();
         foreach (var decision in decisions)
         {
-            var staged = decision is Decision<TState>.Accepted accepted && Outdated(accepted.State.Id) is { } outdated
+            var staged = decision is Decision<T>.Accepted accepted && Outdated(about(accepted.State).Id) is { } outdated
                 ? outdated
-                : store.Save(decision);
+                : stage(decision);
             try
             {
                 if (!staged.TryGetValue(out Error? error) && !(await unitOfWork.Commit(cancellationToken)).TryGetValue(out error))

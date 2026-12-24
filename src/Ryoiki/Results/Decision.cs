@@ -48,6 +48,10 @@ public static class DecisionExtensions
     public static Decision<T> Raise<T>(this T state, IEvent @event) where T : class, IState =>
         new Decision<T>.Accepted(state, [@event]);
 
+    /// <summary>Decides that this aggregate is deleted, with everything in it. Only valid inside the owning aggregate.</summary>
+    public static Decision<Removed<T>> AsRemoved<T>(this T state) where T : class, IEntity =>
+        new Decision<Removed<T>>.Accepted(new Removed<T>(state), []);
+
     /// <summary>Has a handler save all of these decisions in one commit. If one is rejected, none is saved.</summary>
     public static AllOrNothing<T> AllOrNothing<T>(this IEnumerable<Decision<T>> decisions) where T : class => new([.. decisions]);
 }

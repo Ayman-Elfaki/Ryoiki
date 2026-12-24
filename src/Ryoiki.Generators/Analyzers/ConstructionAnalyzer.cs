@@ -97,7 +97,7 @@ public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
     {
         var conversion = (IConversionOperation)context.Operation;
         if (conversion.OperatorMethod?.ContainingType is { } target && target.IsRyoiki("Decision`1")
-            && conversion.Operand.Type?.AggregateOf() is not null)
+            && conversion.Operand.Type?.Subject().AggregateOf() is not null)
         {
             Wrapping(context, conversion.Operand.Type);
         }
@@ -106,7 +106,7 @@ public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
             // Converting a whole tuple converts its elements without an operation for each.
             foreach (var (source, result) in from.TupleElements.Zip(to.TupleElements, (source, result) => (source.Type, result.Type)))
             {
-                if (result.IsRyoiki("Decision`1") && source.AggregateOf() is not null)
+                if (result.IsRyoiki("Decision`1") && source.Subject().AggregateOf() is not null)
                 {
                     Wrapping(context, source);
                 }
@@ -120,7 +120,7 @@ public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
         var method = invocation.TargetMethod;
         switch (method.Name)
         {
-            case "Raise" or "Rehydrate":
+            case "Raise" or "AsRemoved" or "Rehydrate":
                 Bypass(context, method);
                 break;
             case "SaveChanges" or "SaveChangesAsync" when invocation.Instance?.Type is { } instance && IsModuleDatabase(instance):
@@ -153,6 +153,11 @@ public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
         if (method.Name == "Raise" && method.ContainingType.IsRyoiki("DecisionExtensions"))
         {
             Wrapping(context, method.TypeArguments[0]);
+        }
+        else if (method.Name == "AsRemoved" && method.ContainingType.IsRyoiki("DecisionExtensions")
+            && method.TypeArguments[0].AggregateOf() is { } removed && !IsInside(context, removed))
+        {
+            Report(context, Rules.Construction, $"Removing a {method.TypeArguments[0].Name} outside {removed.Name} bypasses its rules. Call a method of the aggregate that decides it");
         }
         else if (method.Name == "Rehydrate" && method.ContainingType.Has("ValueAttribute`1") && !IsInside(context, method.ContainingType))
         {
@@ -247,9 +252,9 @@ public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
 
     private static void Wrapping(OperationAnalysisContext context, ITypeSymbol state, string? action = null)
     {
-        if (state.AggregateOf() is { } aggregate && !IsInside(context, aggregate))
+        if (state.Subject().AggregateOf() is { } aggregate && !IsInside(context, aggregate))
         {
-            Report(context, Rules.Construction, $"{(action is null ? $"Turning a {state.Name} into a decision" : $"{action} {state.Name}")} outside {aggregate.Name} could lose events. Return the decision the aggregate made");
+            Report(context, Rules.Construction, $"{(action is null ? $"Turning a {state.Subject().Name} into a decision" : $"{action} {state.Subject().Name}")} outside {aggregate.Name} could lose events. Return the decision the aggregate made");
         }
     }
 

@@ -53,6 +53,7 @@ The database is new at every start.
 | `DomainError` | `OrderErrors`, [`CatalogErrors`](Shop.Catalog/Domain/Product.cs) | Lab, "Rules and states" |
 | `Decision.Then` | `Draft.Take` in [`Order`](Shop.Orders/Domain/Order.cs) | Merging drafts |
 | `Decision.Raise` | `Draft.Place` in [`Order`](Shop.Orders/Domain/Order.cs) | Operations, events |
+| `Decision<Removed<T>>` | `Remove` in [`Product`](Shop.Catalog/Domain/Product.cs) | Catalog, Edit, Remove |
 | A transition that can end in two states | `Reserve` in [`Product`](Shop.Catalog/Domain/Product.cs) | Buying the last units |
 | `[Specification]`, combined with `&`, `\|`, `!` | [Specifications](Shop.Catalog/Domain/Specifications.cs), `BrowseProducts` in [Products](Shop.Catalog/Features/Products.cs) | Store, filters |
 | `[Service]`, static, scoped and singleton | `Pricing` in [`Order`](Shop.Orders/Domain/Order.cs), [`OrderLookup`](Shop.Orders/Background.cs), [`ProductCsv`](Shop.Catalog/CatalogModule.cs) | Catalog, CSV |

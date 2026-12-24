@@ -5,11 +5,11 @@ into an error, they enforce what C# alone cannot. Generated code is exempt. Edit
 
 | ID | Rule | Typical fix |
 |---|---|---|
-| <a id="ryk001"></a>RYK001 | States, entities and values are only created or changed by their own type; entities also by an aggregate. A state cannot be wrapped in a `Decision` elsewhere, because its events would be lost | Call a factory, a transition or `Parse` |
+| <a id="ryk001"></a>RYK001 | States, entities and values are only created or changed by their own type; entities also by an aggregate. A state cannot be wrapped in a `Decision` or removed elsewhere, because its events would be lost | Call a factory, a transition or `Parse` |
 | <a id="ryk002"></a>RYK002 | No `default` or `new()` for an ID | `OrderId.New()`, or make it nullable |
 | <a id="ryk003"></a>RYK003 | An aggregate is a `closed partial record`. Every record nested in it is a sealed state that passes `Id` on, and no state lives elsewhere | Move helper records out of the aggregate |
 | <a id="ryk004"></a>RYK004 | Domain types are immutable all the way down | A parameter instead of a setter; `EntityList`, `NonEmpty` or an immutable collection |
-| <a id="ryk005"></a>RYK005 | Every state can be reached from a factory, and methods that are not private return `Decision<State>`, not the bare state | Add the transition, or remove the state |
+| <a id="ryk005"></a>RYK005 | Every state can be reached from a factory, and methods that are not private return `Decision<State>`, not the bare state. A workflow cannot be removed | Add the transition, or remove the state |
 | <a id="ryk006"></a>RYK006 | Only generated code writes rows, tracks them or calls `SaveChanges` | Query with `Reads`, change through decisions |
 | <a id="ryk007"></a>RYK007 | A module does not reference another module | Reference its contracts assembly |
 | <a id="ryk008"></a>RYK008 | A property has one type across all states, does not use a reserved column name, and can be stored. What a state, entity or value keeps is a parameter of it, because nothing else is saved. What becomes JSON, including events and job arguments, can be read back without loss. No two tables of a module get the same name | Rename it, make it a parameter, refer to another aggregate by ID, or use a sealed record |

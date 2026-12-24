@@ -47,6 +47,11 @@ public interface IRowMapper<TAggregate, TId, TRow>
 
     static abstract void Apply(TRow row, TAggregate aggregate, ChildRows children);
 
+    /// <summary>Empties the lists of children before the row is deleted, because some may move to another aggregate.</summary>
+    static virtual void Release(TRow row, ChildRows children)
+    {
+    }
+
     static virtual IReadOnlyList<StateTimeout> Timeouts(string state) => [];
 }
 
