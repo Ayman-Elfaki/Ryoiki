@@ -27,6 +27,13 @@ public sealed partial record WarePart(PartId Id, WareName Name, Pieces Pieces, P
     public static WarePart Create(WareName name, Pieces pieces, Price price) => new(PartId.New(), name, pieces, price);
 }
 
+/// <summary>Stored by name, so SQL sorts Coarse before Fine.</summary>
+public enum Grade
+{
+    Fine,
+    Coarse,
+}
+
 /// <summary>Stored as JSON.</summary>
 public sealed record Maker(WareName Name);
 
@@ -36,10 +43,10 @@ public closed partial record Ware(WareId Id)
 {
     /// <summary>The name is also that of its maker.</summary>
     public static Decision<Offered> Offer(WareId id, WareId? replaces, WareName name, Price price, Since since, params ReadOnlySpan<WarePart> parts) =>
-        new Offered(id, replaces, name, price, since, new(name), [.. parts]);
+        new Offered(id, replaces, name, price, since, price.Value < 100 ? Grade.Coarse : Grade.Fine, price.Value > 20, new(name), [.. parts]);
 
     public sealed partial record Offered(
-        WareId Id, WareId? Replaces, WareName Name, Price Price, Since Since, Maker Maker, EntityList<WarePart> Parts) : Ware(Id)
+        WareId Id, WareId? Replaces, WareName Name, Price Price, Since Since, Grade Grade, bool IsDear, Maker Maker, EntityList<WarePart> Parts) : Ware(Id)
     {
         public Decision<Gone> Withdraw() => new Gone(Id, Name);
     }

@@ -80,6 +80,8 @@ Nothing has been published yet. Until 1.0, any version may break.
 - An aggregate can be deleted: `this.AsRemoved()` makes a `Decision<Removed<T>>`.
 - `decisions.AllOrNothing()` saves any number of decisions in one commit. A plain list still commits them one by one.
 - A specification can use `Contains` on a collection of values, for example to load by a list of IDs.
+- `ToPage` reads a sorted query page by page, with a `Cursor` to the next and the previous one.
+- IDs can be compared with `<`, `>`, `<=` and `>=`, also in SQL. One made in a later millisecond is greater.
 - Queries and specifications can use the `Value` of a value object or ID, to search text or to sum amounts in SQL.
 - `[Load(Version = "...")]` compares an aggregate with the version that the caller has seen, and answers 409 if it changed since.
 - Traces and metrics under `Telemetry.Name`, and a health check: `AddHealthChecks().AddRyoiki()`.
@@ -96,6 +98,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 
 ### Fixed
 
+- Generic types in OpenAPI, such as a `Page<Item>` in two features, shared a name that did not say which `Item` it was about.
 - A state could not have a property named `Position` or `ParentId`, although only the rows of entities have such columns (RYK008).
 - `Min` and `Max` of a `[Value]` were compared as `double`. A `long` or `decimal` slightly above its maximum passed, and a `float`
   equal to it could fail. An infinite bound did not compile, and the OpenAPI document rounded long ones.

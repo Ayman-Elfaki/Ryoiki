@@ -24,4 +24,12 @@ partial record struct ItemId : global::Ryoiki.IId<ItemId>, global::System.ICompa
     public int CompareTo(ItemId other) => _value.CompareTo(other._value);
 
     public override string ToString() => _value.ToString();
+
+    public static bool operator <(ItemId left, ItemId right) => left._value < right._value;
+
+    public static bool operator >(ItemId left, ItemId right) => left._value > right._value;
+
+    public static bool operator <=(ItemId left, ItemId right) => left._value <= right._value;
+
+    public static bool operator >=(ItemId left, ItemId right) => left._value >= right._value;
 }

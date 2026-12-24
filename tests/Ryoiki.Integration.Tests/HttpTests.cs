@@ -279,6 +279,14 @@ public sealed class HttpTests(Postgres postgres)
         Assert.True(schemas.TryGetProperty("OpenOrderResponse", out _));
         Assert.True(schemas.TryGetProperty("GetOrderResponse", out _));
         Assert.True(schemas.TryGetProperty("AddLinesLine", out _));
+
+        // So does each list of its items.
+        Assert.True(schemas.TryGetProperty("PageOfListOrdersItem", out var orders));
+        Assert.True(schemas.TryGetProperty("PageOfBrowseProductsItem", out var products));
+        Assert.NotEqual(orders.GetProperty("properties").GetProperty("items").ToString(), products.GetProperty("properties").GetProperty("items").ToString());
+        Assert.Equal("string", schemas.GetProperty("Cursor").GetProperty("type").GetString());
+        Assert.Equal(["cursor:query", "size:query"], paths.GetProperty("/orders").GetProperty("get").GetProperty("parameters").EnumerateArray()
+            .Select(parameter => $"{parameter.GetProperty("name")}:{parameter.GetProperty("in")}"));
         Assert.Equal("uuid", schemas.GetProperty("OrderId").GetProperty("format").GetString());
 
         static JsonElement Body(JsonElement operation) =>

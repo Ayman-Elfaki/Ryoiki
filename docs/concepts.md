@@ -87,7 +87,36 @@ copies the new state onto the row that was loaded, so EF Core updates only colum
 - A query can look into a value or an ID: `row.Name.Value.ToLower().Contains(text)`, `EF.Functions.ILike(row.Name.Value, "%tea%")`,
   `row.Lines.Sum(line => line.Quantity.Value * line.Price.Value)`. That works on the columns of a row, not inside a JSON column. To
   compare whole values, leave it out: `row.Sku == sku`.
+- `ToPage` reads long lists in [pages](#pages).
 - Override `OnRowsConfigured` in your database class to add indexes, choose column names and the like.
+
+### Pages
+
+```csharp
+[Feature(Verb.Get, "/orders")]
+public static partial class ListOrders
+{
+    public sealed partial record Query(Cursor? Cursor, int Size = 20);
+
+    public sealed record Item(OrderId Id, string State, DateTimeOffset? PlacedAt);
+
+    static Task<Result<Page<Item>>> Handle(Query query, OrdersDb.Reads reads, CancellationToken cancellationToken) =>
+        reads.Orders.OrderByDescending(row => row.PlacedAt).ToPage(
+            query.Cursor, query.Size, row => new Item(row.Id, row.State, row.PlacedAt), cancellationToken: cancellationToken);
+}
+```
+
+A `Page` has the `Items` and two cursors, `Next` and `Previous`, which are null at the end and the start of the list. The client sends one back
+to get there. A cursor holds what the item there is sorted by. The query goes on after that instead of counting rows, so the last page
+is as fast as the first if there is an index, and nothing is repeated or left out because something was added in between.
+
+- The order is that of the query, by any number of columns and in both directions. The ID is added, so that it is always the same.
+- What has no value comes last in both directions, such as an order that was not placed yet.
+- `Size` is brought into the range from 1 to `maxSize`, which is 100 unless you say otherwise. `withTotal: true` also counts the list.
+- A cursor from another list, or from another order of it, is a `Validation` error about `cursor`. It does not remember the filters, so
+  the client has to send them again.
+- Anyone can read a cursor. Do not sort by what a caller must not know.
+- Sort by columns or something calculated from them. An index helps if it has the same columns, and the ID last.
 
 ### Rows that not everyone may see
 

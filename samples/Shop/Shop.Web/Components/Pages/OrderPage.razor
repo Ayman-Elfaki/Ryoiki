@@ -134,8 +134,8 @@ else
 
         var payments = await Shop.Get($"/payments?order={id}");
         _payments = payments.Ok ? payments.Read<PaymentList>().Payments : [];
-        var orders = _order.State == "Draft" ? await Shop.Get("/orders") : null;
-        _drafts = orders is { Ok: true } ? [.. orders.Read<OrderList>().Orders.Where(order => order.State == "Draft" && order.Id != _order.Id)] : [];
+        var orders = _order.State == "Draft" ? await Shop.Get("/orders?size=50") : null;
+        _drafts = orders is { Ok: true } ? [.. orders.Read<Page<OrderItem>>().Items.Where(order => order.State == "Draft" && order.Id != _order.Id)] : [];
     }
 
     private static string Explain(string fulfilment) => fulfilment switch

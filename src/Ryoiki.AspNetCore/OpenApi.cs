@@ -88,20 +88,33 @@ public static class OpenApiExtensions
         }
     }
 
-    /// <summary>By default all nested types called Command would share one schema.</summary>
+    /// <summary>By default all nested types called Command would share one schema, and so would every list of an Item.</summary>
     private static string? SchemaName(JsonTypeInfo info, ConcurrentDictionary<string, Type> names)
     {
-        if (OpenApiOptions.CreateDefaultSchemaReferenceId(info) is not { } name)
+        if (OpenApiOptions.CreateDefaultSchemaReferenceId(info) is null)
         {
             return null;
         }
 
-        for (var outer = info.Type.IsGenericType ? null : info.Type.DeclaringType; outer is not null; outer = outer.DeclaringType)
+        var name = FullName(info.Type);
+        return names.GetOrAdd(name, info.Type) == info.Type ? name : $"{info.Type.Namespace?.Replace(".", "")}{name}";
+    }
+
+    /// <summary>The name with those of the types around it and inside of it, such as <c>PageOfListOrdersItem</c>.</summary>
+    private static string FullName(Type type)
+    {
+        if (type.IsArray)
         {
-            name = outer.Name + name;
+            return $"ArrayOf{FullName(type.GetElementType()!)}";
         }
 
-        return names.GetOrAdd(name, info.Type) == info.Type ? name : $"{info.Type.Namespace?.Replace(".", "")}{name}";
+        var name = type.Name.Split('`')[0];
+        for (var outer = type.DeclaringType; outer is not null; outer = outer.DeclaringType)
+        {
+            name = outer.Name.Split('`')[0] + name;
+        }
+
+        return type.IsGenericType ? $"{name}Of{string.Join("And", type.GetGenericArguments().Select(FullName))}" : name;
     }
 
     private static Type? Primitive(Type type)

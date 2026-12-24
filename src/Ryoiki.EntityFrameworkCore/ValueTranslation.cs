@@ -17,19 +17,25 @@ internal sealed class ValueTranslation : IQueryExpressionInterceptor
     public Expression QueryCompilationStarting(Expression queryExpression, QueryExpressionEventData eventData) =>
         new Visitor().Visit(queryExpression);
 
+    /// <summary>What a value object or an ID is stored as, or null if the type is neither.</summary>
+    public static Type? Primitive(Type type) => type.GetInterfaces().Where(contract => contract.IsGenericType)
+        .Select(contract => contract.GetGenericTypeDefinition() switch
+        {
+            var definition when definition == typeof(IValue<,>) => contract.GetGenericArguments()[1],
+            var definition when definition == typeof(IId<>) => typeof(Guid),
+            _ => null,
+        }).FirstOrDefault(primitive => primitive is not null);
+
     private sealed class Visitor : ExpressionVisitor
     {
         [return: NotNullIfNotNull(nameof(node))]
         public override Expression? Visit(Expression? node) => base.Visit(node);
 
         protected override Expression VisitMember(MemberExpression node) =>
-            node.Expression is { } value && node.Member.Name == "Value" && IsWrapper(value.Type) && IsColumn(value)
+            node.Expression is { } value && node.Member.Name == "Value" && Primitive(value.Type) is not null && IsColumn(value)
                 ? Expression.Convert(Expression.Convert(Visit(value), typeof(object)), node.Type)
                 : base.VisitMember(node);
 
-        private static bool IsWrapper(Type type) => type.GetInterfaces().Any(contract =>
-            contract.IsGenericType && contract.GetGenericTypeDefinition() is var definition
-            && (definition == typeof(IValue<,>) || definition == typeof(IId<>)));
 
         /// <summary>
         /// Anything else, such as a value inside of a JSON column, is an object by the time the query is done with it. The last
