@@ -296,6 +296,15 @@ internal static class HandlerEmitter
 
         Policies(code, policies);
 
+        // After the policies, because the answer says something about the aggregate.
+        foreach (var argument in model.Arguments.Where(argument => argument.Load?.Version is not null))
+        {
+            var load = argument.Load!;
+            ReturnIfFailed(
+                code, $"global::Ryoiki.FeatureRuntime.CheckVersion({Store(load.Aggregate, load.IdType)}, loaded_{argument.Name}, {load.Version}, {(load.IsOptional ? "true" : "false")})",
+                $"outdated_{argument.Name}", fail);
+        }
+
         var holdsJobs = model.Outcome == Outcome.Decisions && model.Arguments.Any(argument => argument.Kind == ArgumentKind.JobScheduler);
         if (holdsJobs)
         {
@@ -370,6 +379,16 @@ internal static class HandlerEmitter
         foreach (var argument in model.Arguments.Where(argument => argument.Load is not null))
         {
             var store = Store(argument.Load!.Aggregate, argument.Load.IdType);
+            if (argument.Load.IsOptional)
+            {
+                using (code.Block($"if (loaded_{argument.Name} is not null)"))
+                {
+                    ReturnIfFailed(code, $"{store}.Guard(loaded_{argument.Name})", $"stale_{argument.Name}", fail);
+                }
+
+                continue;
+            }
+
             if (!argument.Load.IsList)
             {
                 ReturnIfFailed(code, $"{store}.Guard(loaded_{argument.Name}!)", $"stale_{argument.Name}", fail);
@@ -396,7 +415,7 @@ internal static class HandlerEmitter
         }
 
         code.Line($"var found_{argument.Name} = await {store}.{(load.ById ? "Load" : "Find")}<{load.State}>({by}, cancellationToken);");
-        ReturnIfFailed(code, $"found_{argument.Name}", $"missing_{argument.Name}", fail);
+        ReturnIfFailed(code, $"found_{argument.Name}", $"missing_{argument.Name}", fail, load.IsOptional ? "global::Ryoiki.Error.NotFound" : null);
         code.Line($"found_{argument.Name}.TryGetValue(out {load.State}? loaded_{argument.Name});").Line();
     }
 
@@ -419,9 +438,10 @@ internal static class HandlerEmitter
         }
     }
 
-    private static void ReturnIfFailed(CodeWriter code, string result, string error, System.Func<string, string> fail)
+    /// <param name="except">An error that is no reason to stop.</param>
+    private static void ReturnIfFailed(CodeWriter code, string result, string error, System.Func<string, string> fail, string? except = null)
     {
-        using (code.Block($"if ({result}.TryGetValue(out global::Ryoiki.Error? {error}))"))
+        using (code.Block($"if ({result}.TryGetValue(out global::Ryoiki.Error? {error}){(except is null ? "" : $" && {error} is not {except}")})"))
         {
             code.Line($"return {fail(error)};");
         }
@@ -431,7 +451,7 @@ internal static class HandlerEmitter
     {
         ArgumentKind.Message => "message",
         ArgumentKind.Token => "cancellationToken",
-        ArgumentKind.Loaded => $"loaded_{argument.Name}{(argument.Load!.IsList ? "" : "!")}",
+        ArgumentKind.Loaded => $"loaded_{argument.Name}{(argument.Load!.IsList || argument.Load.IsOptional ? "" : "!")}",
         ArgumentKind.JobScheduler => JobScheduler(module),
         ArgumentKind.UnitOfWork => UnitOfWork(module),
         _ => Resolve(argument.Type),

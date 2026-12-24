@@ -83,11 +83,7 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
     /// </remarks>
     public Result Guard(TAggregate aggregate)
     {
-        if (!_versions.TryGetValue(aggregate, out var version))
-        {
-            throw new InvalidOperationException(
-                $"{typeof(TAggregate).Name} {aggregate.Id} was not loaded in this unit of work, so nothing is known to guard.");
-        }
+        var version = LoadedVersion(aggregate);
 
         // The original version, because what this decision itself saves has already raised the current one. A row that is
         // gone or new was discarded after a conflict.
@@ -99,6 +95,13 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
         Version(entry).IsModified = true;
         return Result.Ok;
     }
+
+    public bool IsAt(TAggregate aggregate, long version) => LoadedVersion(aggregate) == version;
+
+    private long LoadedVersion(TAggregate aggregate) => _versions.TryGetValue(aggregate, out var version)
+        ? version
+        : throw new InvalidOperationException(
+            $"{typeof(TAggregate).Name} {aggregate.Id} was not loaded in this unit of work, so its version is not known.");
 
     protected Task<TRow?> FindRow(TId id, CancellationToken cancellationToken) =>
         AtOnce(token => Rows.SingleOrDefaultAsync(TMapper.HasId(id), token), cancellationToken);

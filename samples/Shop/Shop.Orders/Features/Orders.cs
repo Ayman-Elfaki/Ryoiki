@@ -20,6 +20,21 @@ public static partial class OpenOrder
     static Response Respond(Order.Draft order) => new(order.Id);
 }
 
+/// <summary>
+/// The caller picks the ID, so asking again after an answer got lost does not open a second order. The draft may be null, because
+/// it may not exist yet.
+/// </summary>
+[Feature(Verb.Put, "/orders/{id}")]
+public static partial class SaveDraft
+{
+    public sealed partial record Command(OrderId Id, Address? ShipTo);
+
+    static Decision<Order.Draft> Handle(Command command, [Load] Order.Draft? order, ICurrentUser user, TimeProvider clock) =>
+        order is null ? Order.Open(command.Id, user.Id<CustomerId>(), command.ShipTo, clock.GetUtcNow())
+        : order.Customer == user.Id<CustomerId>() ? order.SendTo(command.ShipTo)
+        : new Error.NotFound("order");
+}
+
 /// <summary>Adds a product at its current price, which it asks the catalog for through its contract.</summary>
 [Feature(Verb.Post, "/orders/{id}/products")]
 public static partial class AddProduct
@@ -91,7 +106,6 @@ public static partial class PlaceOrder
 
     static Response Respond(Order.Placed order) => new(order.Id, order.PlacedAt);
 }
-
 
 /// <summary>Loads one order and creates another. The decision's ID says which of them is saved.</summary>
 [Feature(Verb.Post, "/orders/{id}/repeat"), Require<OwnsOrder>]

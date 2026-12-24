@@ -33,7 +33,8 @@ public static partial class BrowseProducts
 
     public sealed record Response(IReadOnlyList<Item> Products);
 
-    public sealed record Item(ProductId Id, Sku Sku, ProductName Name, Category Category, Money Price, int Stock, bool IsLow);
+    public sealed record Item(
+        ProductId Id, Sku Sku, ProductName Name, Category Category, Money Price, int Stock, bool IsLow, long Version);
 
     [EndpointSummary("Products on sale")]
     static async Task<Response> Handle(
@@ -63,7 +64,7 @@ public static partial class BrowseProducts
             : reads.Products.Where(row => row.State != nameof(Product.Discontinued));
 
         return new Response(await products.OrderBy(row => row.Sku)
-            .Select(row => new Item(row.Id, row.Sku, row.Name, row.Category!.Value, row.Price!, row.Stock ?? 0, (row.Stock ?? 0) < low.Below))
+            .Select(row => new Item(row.Id, row.Sku, row.Name, row.Category!.Value, row.Price!, row.Stock ?? 0, (row.Stock ?? 0) < low.Below, row.Version))
             .ToListAsync(cancellationToken));
     }
 }
@@ -94,12 +95,14 @@ public static partial class ImportProduct
         ProductId.New(), command.Sku, command.Name, command.Category, command.Price, command.Stock);
 }
 
+/// <summary>Whoever sends the version that they looked at does not overwrite what someone else changed since.</summary>
 [Feature(Verb.Put, "/products/{id}/price"), Require<Staff>]
 public static partial class ChangePrice
 {
-    public sealed partial record Command(ProductId Id, Money Price);
+    public sealed partial record Command(ProductId Id, Money Price, long? Version);
 
-    static Decision<Product.Listed> Handle(Command command, [Load] Product.Listed product) => product.ChangePrice(command.Price);
+    static Decision<Product.Listed> Handle(Command command, [Load(Version = nameof(Command.Version))] Product.Listed product) =>
+        product.ChangePrice(command.Price);
 }
 
 [Feature(Verb.Patch, "/products/{id}"), Require<Staff>]

@@ -268,7 +268,9 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
 
     private HandlerModel? Background(HandlerModel? model) => model?.Outcome is Outcome.Value or Outcome.ResultOfValue
         ? Fail(type, "runs in the background, so Handle must return Result, a Decision, Decisions, or nothing")
-        : model;
+        : model?.Arguments.FirstOrDefault(argument => argument.Load?.Version is not null) is { } versioned
+            ? Fail(type, $"runs in the background, so if '{versioned.Name}' had another version it would be tried again and again. Compare what matters in Handle")
+            : model;
 
     private IMethodSymbol? HandleMethod() =>
         type.GetMembers("Handle").OfType<IMethodSymbol>().Where(method => method.IsStatic).ToList() is [var single] ? single : null;
@@ -389,6 +391,25 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
 
         var max = attribute.Named<int>("Max");
         var properties = _message?.PublicProperties().ToList() ?? [];
+        var isOptional = !isList && parameter.NullableAnnotation == NullableAnnotation.Annotated;
+        if (attribute.Named<string>("Version") is { } seen)
+        {
+            if (isList)
+            {
+                return FailLoad(parameter, "loads a list, whose items have a version each, so Version does not apply");
+            }
+
+            if (properties.FirstOrDefault(property => property.Name == seen)?.Type.Unwrap() is not ({ SpecialType: SpecialType.System_Int64 }, var mayBeNull))
+            {
+                return FailLoad(parameter, $"needs a property {seen} of type long or long? on the message to compare the version with");
+            }
+
+            if (isOptional && !mayBeNull)
+            {
+                return FailLoad(parameter, $"may be null, but {seen} always holds a version, so nothing could ever be created. Make it a long?");
+            }
+        }
+
         if (attribute.AttributeClass!.TypeArguments.FirstOrDefault() is not INamedTypeSymbol specification)
         {
             if (isList)
@@ -444,7 +465,8 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         return Model(false, $"new {specification.FullName()}({string.Join(", ", values)})", null, []);
 
         LoadModel Model(bool byId, string? expression, string? builder, IEnumerable<ArgumentModel> arguments) => new(
-            aggregate.FullName(), id.FullName(), state.FullName(), isList, max, byId, expression, builder?.Escaped(), arguments.ToEquatable());
+            aggregate.FullName(), id.FullName(), state.FullName(), isList, isOptional, max, byId, expression, builder?.Escaped(),
+            arguments.ToEquatable(), attribute.Named<string>("Version") is { } version ? $"message.{version.Escaped()}" : null);
     }
 
     private List<PolicyModel>? Policies()
@@ -467,6 +489,12 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                     Fail(type, $"requires {policy.Name}, which would not see the list '{argument.Name}'. Put the rule in its specification, or load it in another feature");
                     return null;
                 }
+            }
+
+            if (_arguments.FirstOrDefault(argument => argument.Load is { IsOptional: true } load && contracts.Any(contract => IsAbout(contract, load))) is { } optional)
+            {
+                Fail(type, $"requires {policy.Name}, which could not be asked if there is no '{optional.Name}'. Put the rule in a specification, or decide it in Handle");
+                return null;
             }
 
             var models = contracts.SelectMany(contract => Policy(policy, contract)).ToList();

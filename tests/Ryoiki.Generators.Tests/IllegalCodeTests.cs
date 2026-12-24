@@ -160,6 +160,13 @@ public sealed class IllegalCodeTests
     [InlineData("RYK010", "[Module(\"shop\")]", "[Module(\"shop\"), Require<MayClose>]")]
     [InlineData("RYK010", "[Module(\"shop\")]", "[Module(\"shop\"), Require<Mixed>]", "public interface IClockFace;", "public interface IClockFace; public sealed class Mixed : IPolicy, IPolicy<CloseCart.Command> { public ValueTask<bool> Allows(ICurrentUser user, CancellationToken token) => new(true); public ValueTask<bool> Allows(ICurrentUser user, CloseCart.Command message, CancellationToken token) => new(true); }")]
     [InlineData("RYK012", "[Module(\"shop\")]", "[Module(\"shop\"), Public]")]
+    // A policy cannot decide about something that may not be there.
+    [InlineData("RYK010", "[Load<Holding>] Cart.Open cart, TimeProvider clock) => cart.Close(", "[Load<Holding>] Cart.Open? cart, TimeProvider clock) => cart!.Close(")]
+    [InlineData("RYK010", "[Load(Key = \"From\")]", "[Load(Key = \"From\", Version = \"Nothing\")]")]
+    [InlineData("RYK010", "[Load(Key = \"From\")]", "[Load(Key = \"From\", Version = \"Id\")]")]
+    [InlineData("RYK010", "Amount? Amount, IReadOnlyList<Note>? Notes)", "Amount? Amount, IReadOnlyList<Note>? Notes, long Version)", "Handle(Command command, [Load] Cart.Open cart) =>", "Handle(Command command, [Load(Version = \"Version\")] Cart.Open? cart) =>", "cart.Add(Item", "cart!.Add(Item")]
+    [InlineData("RYK010", "[Load<Limited>(Max = 10)]", "[Load<Limited>(Max = 10, Version = \"Version\")]")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Job(\"late\")] public static partial class Late { public sealed record Args(CartId Id, long Version); static Decision<Cart.Open> Handle(Args args, [Load(Version = \"Version\")] Cart.Open cart) => cart.Add(cart.Items[0]); }")]
     [InlineData("RYK010", "[Load(Key = \"From\")]", "[Load(Key = \"Nothing\")]")]
     [InlineData("RYK010", "[Load(Key = \"From\")]", "[Load]")]
     [InlineData("RYK010", "Respond(Cart.Open cart, Cart.Done other) => new(cart.Id, other.At)", "Respond(Cart.Open cart) => new(cart.Id, default)")]

@@ -43,6 +43,9 @@ Among others, it reports:
   `NaN` or infinity. The framework would fail to describe the whole API with it;
 - a property of a routed message that can be set but is not a parameter, because a request could not set it;
 - a `[Load]` by ID when the message has no property of that type, or several and no `Key`;
+- a `Version` in a `[Load]` that is not a `long` or `long?` of the message, is on a list or in a background handler, or is never null
+  although the aggregate may be;
+- a policy about a state that may be null, because there may be nothing to ask about;
 - a tuple that holds anything but decisions, or a `Respond` that does not take every new state;
 - a `Respond` that returns a task, a `Result` or a `Decision`, because that itself would be sent as the response;
 - a `[Load]` whose specification is about another state, cannot be filled, or loads a list without `Max`;

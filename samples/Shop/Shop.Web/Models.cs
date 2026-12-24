@@ -7,7 +7,8 @@ namespace Shop.Web;
 
 public sealed record ProductList(IReadOnlyList<ProductItem> Products);
 
-public sealed record ProductItem(ProductId Id, Sku Sku, ProductName Name, Category Category, Money Price, int Stock, bool IsLow);
+public sealed record ProductItem(
+    ProductId Id, Sku Sku, ProductName Name, Category Category, Money Price, int Stock, bool IsLow, long Version);
 
 public sealed record Opened(OrderId Id);
 

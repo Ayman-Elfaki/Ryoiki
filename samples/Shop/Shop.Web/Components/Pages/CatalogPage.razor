@@ -125,6 +125,7 @@
     <Part Name="[Require<Staff>]" File="Shop.Catalog/Features/Products.cs">A policy about the caller. Restocking requires a second one, about the message: large amounts need a manager.</Part>
     <Part Name="[Value<T>]" File="Shop.Orders.Contracts/Orders.cs">The form checks its fields with <code>Sku.Parse</code> and the others, the same code that the shop uses.</Part>
     <Part Name="OnRowsConfigured" File="Shop.Catalog/CatalogModule.cs">SKUs have a unique index. A second product with the same one is a 409, not an exception.</Part>
+    <Part Name="[Load(Version = …)]" File="Shop.Catalog/Features/Products.cs">The price is sent with the version that the dialog was opened for. If the product changed since, for example because someone bought one, the answer is a 409.</Part>
     <Part Name="[Behavior]" File="Shop.Auditing/Auditing.cs">The audit log is a plugin. <code>[Audited]</code> on the module covers all of its features that change something, and the plugin brings its own endpoint.</Part>
     <Part Name="[Job(Every = …)]" File="Shop.Catalog/Background.cs">Every minute a job orders 25 more of whatever has fewer than 5 left.</Part>
     <Part Name="PriceChanged" File="Shop.Orders/Background.cs">A new price reaches open drafts through an event and a job. Placed orders keep theirs.</Part>
@@ -178,7 +179,7 @@
     private void Edit(ProductItem product) =>
         (_edited, _price, _units, _name, _category) = (product, product.Price.Value, 10, product.Name.Value, product.Category);
 
-    private Task ChangePrice() => Change(id => Shop.Put($"/products/{id}/price", new { Price = _price }), "Price changed.");
+    private Task ChangePrice() => Change(id => Shop.Put($"/products/{id}/price", new { Price = _price, _edited!.Version }), "Price changed.");
 
     private Task Restock() => Change(id => Shop.Post($"/products/{id}/restock", new { Units = _units }), "Restocked.");
 

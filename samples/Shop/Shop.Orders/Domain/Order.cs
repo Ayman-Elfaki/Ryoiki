@@ -38,6 +38,8 @@ public closed partial record Order(OrderId Id)
 
         public Decision<Draft> Remove(Sku sku) => this with { Lines = [.. Lines.Where(line => line.Sku != sku)] };
 
+        public Decision<Draft> SendTo(Address? address) => this with { ShipTo = address };
+
         /// <summary>Adds the lines of another draft, as new ones, because the old ones belong to the other.</summary>
         public Decision<Draft> Take(Draft other) => other.Lines.Aggregate(
             (Decision<Draft>)this,

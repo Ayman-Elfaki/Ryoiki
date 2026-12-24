@@ -75,10 +75,12 @@ internal enum ArgumentKind
 
 internal sealed record ArgumentModel(string Name, string Type, ArgumentKind Kind, LoadModel? Load = null);
 
+/// <param name="IsOptional">Whether <c>Handle</c> also runs if there is none.</param>
 /// <param name="Expression">The ID or the specification to load by, built from <c>message</c>; null when a method builds it.</param>
+/// <param name="Version">The version that the caller has seen, built from <c>message</c>; null when it does not say.</param>
 internal sealed record LoadModel(
-    string Aggregate, string IdType, string State, bool IsList, int Max, bool ById,
-    string? Expression, string? Builder, EquatableArray<ArgumentModel> BuilderArguments);
+    string Aggregate, string IdType, string State, bool IsList, bool IsOptional, int Max, bool ById,
+    string? Expression, string? Builder, EquatableArray<ArgumentModel> BuilderArguments, string? Version);
 
 internal enum Outcome
 {
