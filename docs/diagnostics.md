@@ -27,6 +27,7 @@ Among others, it reports:
 - a `Verb.Get` feature, or one with a `Query`, that returns a `Decision` or takes an `IJobScheduler`, because reads never commit;
 - a cron expression that could not be run, or that names a day none of its months has, such as `0 0 31 2 *`;
 - an `Every` or `After` that is not written as `[days.]hours:minutes[:seconds]`. .NET reads `24:00:00` as 24 days and `30` as 30 days, so write `1.00:00:00` for a day;
+- an `[On(At = ...)]` that does not name a public `DateTimeOffset` property of its state, or that sets `After` as well;
 - a handler that returns a state instead of a decision, because nothing would be saved;
 - an event handler that returns a list of decisions, because they could not commit together with the event. A tuple or `AllOrNothing` can;
 - a route placeholder without a matching message property;

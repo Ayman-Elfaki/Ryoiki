@@ -251,16 +251,16 @@ internal static class PersistenceEmitter
             }
         }
 
-        if (model.Handlers.Any(handler => handler.AfterTicks > 0))
+        if (model.Handlers.Any(handler => handler.IsTimeout))
         {
             code.Line();
-            using (code.Block($"public static global::System.Collections.Generic.IReadOnlyList<{Ef}.StateTimeout> Timeouts(string state) => state switch", "};"))
+            using (code.Block($"public static global::System.Collections.Generic.IReadOnlyList<{Ef}.StateTimeout> Timeouts({model.Type.FullName} aggregate) => aggregate switch", "};"))
             {
-                foreach (var state in model.Handlers.Where(handler => handler.AfterTicks > 0).GroupBy(handler => handler.State))
+                foreach (var state in model.Handlers.Where(handler => handler.IsTimeout).GroupBy(handler => handler.StateType))
                 {
                     var timeouts = state.Select(handler =>
-                        $"new {Ef}.StateTimeout({TimeoutJob(model, handler).Literal()}, global::System.TimeSpan.FromTicks({handler.AfterTicks}L))");
-                    code.Line($"{state.Key.Literal()} => [{string.Join(", ", timeouts)}],");
+                        $"new {Ef}.StateTimeout({TimeoutJob(model, handler).Literal()}, {(handler.At is null ? $"global::System.TimeSpan.FromTicks({handler.AfterTicks}L)" : $"null, state.{handler.At.Escaped()}")})");
+                    code.Line($"{state.Key}{(state.Any(handler => handler.At is not null) ? " state" : "")} => [{string.Join(", ", timeouts)}],");
                 }
 
                 code.Line("_ => [],");

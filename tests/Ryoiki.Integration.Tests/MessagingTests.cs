@@ -458,7 +458,7 @@ public sealed class MessagingTests(Postgres postgres)
         await shop.Services.RunDueWork(Token);
         Assert.True(await shop.Scalar<long>(finished) >= 4);
 
-        await shop.Execute("UPDATE orders.jobs SET dead_at = due_at WHERE name LIKE 'Fulfilment%'");
+        await shop.Execute("UPDATE orders.jobs SET dead_at = due_at WHERE name = 'Fulfilment.AwaitingPayment.GiveUp'");
         shop.Clock.Advance(TimeSpan.FromHours(2));
         await shop.Services.RunDueWork(Token);
         Assert.Equal(0L, await shop.Scalar<long>("SELECT (SELECT count(*) FROM orders.outbox) + (SELECT count(*) FROM orders.inbox) + (SELECT count(*) FROM orders.jobs WHERE name = 'send-receipt')"));

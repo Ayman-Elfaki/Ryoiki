@@ -16,6 +16,8 @@ internal sealed class ShippingRow : global::Ryoiki.EntityFrameworkCore.IWorkflow
     public long Version { get; set; }
 
     public long StateVersion { get; set; }
+
+    public global::System.DateTimeOffset? Until { get; set; }
 }
 
 internal static class ShippingRowQueries
@@ -43,7 +45,8 @@ internal sealed class ShippingRowMapper : global::Ryoiki.EntityFrameworkCore.IRo
         "Waiting" => new global::Shop.Shipping.Waiting(
             row.Id),
         "Packed" => new global::Shop.Shipping.Packed(
-            row.Id),
+            row.Id,
+            row.Until),
         "Over" => new global::Shop.Shipping.Over(
             row.Id),
         _ => throw new global::Ryoiki.CorruptStateException("Shipping", $"'{row.State}' is not a known state."),
@@ -55,19 +58,23 @@ internal sealed class ShippingRowMapper : global::Ryoiki.EntityFrameworkCore.IRo
         {
             case global::Shop.Shipping.Waiting state:
                 row.State = "Waiting";
+                row.Until = null;
                 break;
             case global::Shop.Shipping.Packed state:
                 row.State = "Packed";
+                row.Until = state.Until;
                 break;
             case global::Shop.Shipping.Over state:
                 row.State = "Over";
+                row.Until = null;
                 break;
         }
     }
 
-    public static global::System.Collections.Generic.IReadOnlyList<global::Ryoiki.EntityFrameworkCore.StateTimeout> Timeouts(string state) => state switch
+    public static global::System.Collections.Generic.IReadOnlyList<global::Ryoiki.EntityFrameworkCore.StateTimeout> Timeouts(global::Shop.Shipping aggregate) => aggregate switch
     {
-        "Waiting" => [new global::Ryoiki.EntityFrameworkCore.StateTimeout("Shipping.Waiting.GiveUp", global::System.TimeSpan.FromTicks(864000000000L))],
+        global::Shop.Shipping.Waiting => [new global::Ryoiki.EntityFrameworkCore.StateTimeout("Shipping.Waiting.GiveUp", global::System.TimeSpan.FromTicks(864000000000L))],
+        global::Shop.Shipping.Packed state => [new global::Ryoiki.EntityFrameworkCore.StateTimeout("Shipping.Packed.Lose", null, state.Until)],
         _ => [],
     };
 

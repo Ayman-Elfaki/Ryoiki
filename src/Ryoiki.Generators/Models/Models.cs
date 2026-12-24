@@ -56,8 +56,14 @@ internal sealed record EntityModel(string Name, string Type, string IdType, Equa
 internal sealed record StateModel(string Name, string Type, EquatableArray<PropertyModel> Properties, EquatableArray<string> Later);
 
 /// <param name="State">The state that handles it; null for a static method, which starts the workflow.</param>
+/// <param name="At">The property of the state that holds the deadline.</param>
 internal sealed record WorkflowHandler(
-    string Method, string? State, string? StateType, string? Event, string EventName, int EventVersion, string? Key, long AfterTicks);
+    string Method, string? State, string? StateType, string? Event, string EventName, int EventVersion, string? Key, long AfterTicks,
+    string? At = null)
+{
+    /// <summary>Whether time triggers it, not an event.</summary>
+    public bool IsTimeout => Event is null;
+}
 
 internal sealed record AggregateModel(
     TypeDeclaration Type, string IdType, EquatableArray<StateModel> States, bool IsWorkflow, bool IsStamped,

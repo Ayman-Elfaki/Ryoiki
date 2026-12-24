@@ -51,6 +51,10 @@ public sealed partial record OrderCancelled(OrderId OrderId, string Reason);
 [Event("orders.order-replaced")]
 public sealed partial record OrderReplaced(OrderId OrderId, OrderId By);
 
+/// <summary>A placed order has waited a while for its payment, and will not wait much longer.</summary>
+[Event("orders.payment-due-soon")]
+public sealed partial record PaymentDueSoon(OrderId OrderId);
+
 /// <summary>Nobody paid for a placed order in time.</summary>
 [Event("orders.payment-overdue")]
 public sealed partial record PaymentOverdue(OrderId OrderId);

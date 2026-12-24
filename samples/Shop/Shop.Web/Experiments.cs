@@ -221,6 +221,20 @@ public static class Experiments
                 .FirstOrDefault(delivered => delivered.Payload.Contains(order.ToString()!)) is { } found ? $"version {found.Version} {found.Outcome}" : "waiting");
         }),
 
+        new("Two days later", "Nobody has paid yet. The workflow sends a reminder and goes on waiting.", "[On(At = …)]", run =>
+            run.WithProduct(30, async (sku, _) =>
+            {
+                var order = await run.Placed(LabRun.Line(sku, 10));
+                await run.Eventually("The workflow", "AwaitingPayment", async () => (await run.Order(order)).Fulfilment ?? "not started");
+                await run.Expect("Move the clock 49 hours", 200, null, run.Shop.Post("/demo/clock", new { Hours = 49 }));
+                await run.Eventually("The reminder", "sent", async () => (await run.Prepare(run.Shop.Get("/demo/events"))).Read<IReadOnlyList<DeliveredEvent>>()
+                    .Any(delivered => delivered.Name == "orders.payment-due-soon" && delivered.Payload.Contains(order.ToString()!)) ? "sent" : "waiting");
+                run.Compare("The workflow", "AwaitingPayment", (await run.Order(order)).Fulfilment ?? "not started");
+            }))
+        {
+            MovesClock = true,
+        },
+
         new("Three days later", "Nobody pays. The workflow gives up, the order is cancelled and its units are for sale again.", "[On(After = …)]", run =>
             run.WithProduct(30, async (sku, _) =>
             {

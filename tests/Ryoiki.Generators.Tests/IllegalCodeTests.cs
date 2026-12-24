@@ -154,6 +154,11 @@ public sealed class IllegalCodeTests
     [InlineData("RYK010", "static Decision<Cart.Open> Handle() =>", "static Decision<Cart.Open> Manage() =>")]
     [InlineData("RYK010", "record Shipped(CartId CartId)", "record Shipped(CartId CartId, CartId Other)")]
     [InlineData("RYK010", "After = \"1.00:00:00\"", "After = \"soon\"")]
+    [InlineData("RYK010", "At = nameof(Until)", "At = \"Never\"")]
+    [InlineData("RYK010", "At = nameof(Until)", "At = nameof(Id)")]
+    [InlineData("RYK010", "At = nameof(Until)", "At = nameof(Until), After = \"1.00:00:00\"")]
+    [InlineData("RYK010", "At = nameof(Until))] public Decision<Over> Lose()", "At = nameof(Until))] public Decision<Over> Lose(Signed signed)")]
+    [InlineData("RYK010", "[On] public static Decision<Waiting> Begin(", "[On(At = \"Id\")] public static Decision<Waiting> Begin(")]
     // A TimeSpan reads both as days.
     [InlineData("RYK010", "After = \"1.00:00:00\"", "After = \"24:00:00\"")]
     [InlineData("RYK010", "After = \"1.00:00:00\"", "After = \"30\"")]

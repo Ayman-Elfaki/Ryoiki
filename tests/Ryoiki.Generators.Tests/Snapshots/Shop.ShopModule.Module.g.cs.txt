@@ -37,6 +37,7 @@ partial class ShopModule
         services.AddSingleton(new global::Ryoiki.EventSubscription("shop.shipped", 2, "shop.Shipping", static (provider, envelope, cancellationToken) => global::Shop.Shipping.Runtime.OnShipped(provider, envelope, "shop.Shipping", cancellationToken)));
         services.AddSingleton(new global::Ryoiki.EventSubscription("shop.signed", 1, "shop.Shipping", static (provider, envelope, cancellationToken) => global::Shop.Shipping.Runtime.OnSigned(provider, envelope, "shop.Shipping", cancellationToken)));
         services.AddSingleton(new global::Ryoiki.JobDefinition("shop", "Shipping.Waiting.GiveUp", null, null, global::Shop.Shipping.Runtime.WaitingGiveUp));
+        services.AddSingleton(new global::Ryoiki.JobDefinition("shop", "Shipping.Packed.Lose", null, null, global::Shop.Shipping.Runtime.PackedLose));
         OnConfigureServices(services);
     }
 

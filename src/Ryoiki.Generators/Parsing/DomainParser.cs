@@ -209,11 +209,22 @@ internal static class WorkflowParser
             return Fail($"must return a Decision about {workflow.Name}");
         }
 
-        if (on.Named<string>("After") is { } after)
+        var (after, at) = (on.Named<string>("After"), on.Named<string>("At"));
+        if (after is not null && at is not null)
         {
-            return isStart ? Fail("cannot use After, because there is no state to wait in")
-                : !method.Parameters.IsEmpty ? Fail("must not have parameters when it uses After")
-                : Duration.TryParse(after, out var delay)
+            return Fail("sets both After and At");
+        }
+
+        if ((after ?? at) is not null)
+        {
+            var timer = after is not null ? "After" : "At";
+            return isStart ? Fail($"cannot use {timer}, because there is no state to wait in")
+                : !method.Parameters.IsEmpty ? Fail($"must not have parameters when it uses {timer}")
+                : at is not null
+                    ? type.PublicProperties().Any(property => property.Name == at && IsTime(property.Type))
+                        ? new WorkflowHandler(method.Name, type.Name, type.FullName(), null, "", 0, null, 0, at)
+                        : Fail($"runs at '{at}', which is not a public DateTimeOffset property of {type.Name}")
+                : Duration.TryParse(after!, out var delay)
                     ? new WorkflowHandler(method.Name, type.Name, type.FullName(), null, "", 0, null, delay.Ticks)
                     : Fail($"has an invalid duration '{after}'. {Duration.Format}");
         }
@@ -234,6 +245,10 @@ internal static class WorkflowParser
             : Fail(keys.Count == 0
                 ? $"handles {@event.Name}, which has no {(key is null ? "" : key + " ")}property of type {id.Name} to find the workflow by"
                 : $"handles {@event.Name}, which has several {id.Name} properties; choose one with Key");
+
+        static bool IsTime(ITypeSymbol type) =>
+            (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, TypeArguments: [var value] } ? value : type)
+            is { Name: "DateTimeOffset", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } };
 
         WorkflowHandler? Fail(string problem)
         {

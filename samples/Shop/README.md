@@ -102,6 +102,7 @@ The database is new at every start.
 | Work that may run twice | `ReserveStock` in the [catalog](Shop.Catalog/Background.cs) | [CatalogTests](../../tests/Ryoiki.Integration.Tests/CatalogTests.cs) |
 | `[Workflow]` | `Fulfilment` in [Background](Shop.Orders/Background.cs) | An order, payment workflow |
 | `[On(After = …)]` | `GiveUp` in `Fulfilment` | Lab, "Three days later" |
+| `[On(At = …)]` | `Remind` in `Fulfilment` | Lab, "Two days later" |
 | `[On(Key = …)]` | `Replace` in `Fulfilment` | An order, Change order |
 | Retries and dead work | [Demo endpoints](Shop.Host/Demo/DemoEndpoints.cs) | Lab, "Paid too little", then Operations |
 
