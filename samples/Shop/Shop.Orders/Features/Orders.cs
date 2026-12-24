@@ -192,17 +192,15 @@ public static partial class ListOrders
     static async Task<Response> Handle(Query query, ICurrentUser user, OrdersDb.Reads reads, CancellationToken cancellationToken)
     {
         var customer = user.Id<CustomerId>();
-        var orders = await reads.Orders.Where(row => row.Customer == customer).OrderByDescending(row => row.Id).Take(50)
-            .Select(row => new
-            {
+        return new Response(await reads.Orders.Where(row => row.Customer == customer).OrderByDescending(row => row.Id).Take(50)
+            .Select(row => new Item(
                 row.Id,
                 row.State,
+                row.Lines.Count,
+                row.Lines.Sum(line => line.Quantity.Value * line.Price.Value),
                 row.Reason,
-                Lines = row.Lines.Select(line => new { line.Quantity, line.Price }).ToList(),
-                Fulfilment = reads.Fulfilments.Where(fulfilment => fulfilment.Id == row.Id).Select(fulfilment => fulfilment.State).FirstOrDefault(),
-            }).ToListAsync(cancellationToken);
-        return new Response([.. orders.Select(order => new Item(
-            order.Id, order.State, order.Lines.Count, order.Lines.Sum(line => line.Quantity.Value * line.Price.Value), order.Reason, order.Fulfilment))]);
+                reads.Fulfilments.Where(fulfilment => fulfilment.Id == row.Id).Select(fulfilment => fulfilment.State).FirstOrDefault()))
+            .ToListAsync(cancellationToken));
     }
 }
 

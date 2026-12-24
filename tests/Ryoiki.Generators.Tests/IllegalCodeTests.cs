@@ -265,7 +265,7 @@ public sealed class IllegalCodeTests
     [InlineData("RYK013", "[Value<int>(Min = 1)]", "[Value<byte>(Max = -1)]")]
     [InlineData("RYK013", "[Value<int>(Min = 1)]", "[Value<Note>]")]
     [InlineData("RYK011", "cart => cart.Limit > Least", "cart => cart.GetHashCode() > Least")]
-    [InlineData("RYK011", "item => item.Name == Name", "item => item.Name.Value == Name.Value")]
+    [InlineData("RYK011", "item => item.Name == Name", "item => item.Name.Value.Trim() == Name.Value")]
     [InlineData("RYK011", "item => item.Name == Name", "item => string.IsNullOrEmpty(item.Name.ToString())")]
     // What is looked for may come from the candidate, but not what it is looked for in, and SQL compares only one way.
     [InlineData("RYK011", "item => item.Name == Name", "item => new[] { item.Name }.Contains(Name)")]

@@ -46,9 +46,12 @@ public static class ModuleRegistration
         services.TryAddSingleton(new WorkerOptions());
         services.TryAddSingleton<IEventTransport, InProcessTransport>();
         services.AddDbContext<TDb>((provider, options) =>
+        {
             (provider.GetService<DatabaseConfiguration>() ?? throw new InvalidOperationException(
                 "No database is configured. Call UseDatabase(...) inside AddRyoiki(...)."))
-            .Configure(provider, options, module));
+                .Configure(provider, options, module);
+            options.AddInterceptors(ValueTranslation.Instance);
+        });
 
         services.AddKeyedScoped<IUnitOfWork>(module, (provider, _) => provider.GetRequiredService<TDb>());
         services.AddKeyedScoped<IJobScheduler, JobScheduler<TDb>>(module);
