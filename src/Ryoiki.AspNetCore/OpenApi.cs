@@ -220,7 +220,7 @@ internal static class FeatureDescriptions
         endpoint.WithMetadata(options?.Stream is { } stream ? new ProducesResponseTypeMetadata(status, stream.Item, [stream.ContentType])
             : response is null ? new ProducesResponseTypeMetadata(status, typeof(void))
             : new ProducesResponseTypeMetadata(status, response, ["application/json"]));
-        if (options?.ETag is not null && verb == "GET")
+        if (options?.ETag is not null && verb is "GET" or "QUERY")
         {
             endpoint.WithMetadata(new ProducesResponseTypeMetadata(StatusCodes.Status304NotModified, typeof(void)));
         }
@@ -338,7 +338,7 @@ internal static class FeatureDescriptions
                     return;
                 }
 
-                if (verb == "GET")
+                if (verb is "GET" or "QUERY")
                 {
                     Header(HeaderNames.IfNoneMatch, false, "The ETag of what the caller has. If it is still the same, the answer is 304.");
                 }

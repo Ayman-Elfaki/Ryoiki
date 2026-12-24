@@ -19,7 +19,7 @@ internal static class EntityTags
         http.Response.Headers.ETag = tag.ToString();
 
         // For a read it does not matter that a proxy has marked the tag as weak, for example because it compresses.
-        return HttpMethods.IsGet(http.Request.Method)
+        return (HttpMethods.IsGet(http.Request.Method) || HttpMethods.IsQuery(http.Request.Method))
             && EntityTagHeaderValue.TryParseList(http.Request.Headers.IfNoneMatch, out var known)
             && known.Any(other => other.Equals(EntityTagHeaderValue.Any) || other.Compare(tag, useStrongComparison: false));
     }

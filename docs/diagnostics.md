@@ -24,7 +24,7 @@ into an error, they enforce what C# alone cannot. Generated code is exempt. Edit
 
 Among others, it reports:
 
-- a `Verb.Get` feature, or one with a `Query`, that returns a `Decision` or takes an `IJobScheduler`, because reads never commit;
+- a `Verb.Get` or `Verb.Query` feature, or one with a `Query`, that returns a `Decision` or takes an `IJobScheduler`, because reads never commit;
 - a cron expression that could not be run, or that names a day none of its months has, such as `0 0 31 2 *`;
 - an `Every`, `After`, `UniqueFor`, `ExpiresAfter` or `KeepEnded` that is not written as `[days.]hours:minutes[:seconds]`. .NET reads `24:00:00` as 24 days and `30` as 30 days, so write `1.00:00:00` for a day;
 - an `[On(At = ...)]` that does not name a public `DateTimeOffset` property of its state, or that sets `After` as well;
@@ -36,6 +36,7 @@ Among others, it reports:
 - a `Unique` or `UniqueFor` without a `Key`, a `TimeZone` without a `Cron`, or an `ExpiresAfter` on a job with neither `Args` nor a schedule;
 - an `IfMissing` or `IfLate` on a method that starts a workflow or is a timeout, for an event that also starts the workflow, or that says something else than another state does about the same event;
 - an `[On]` of an event handler, not of a method of a workflow, that sets anything, such as `After` or `Key`;
+- a `[Form]` or a file in a `Verb.Query` feature, because no browser sends one with that method;
 - a `KeepEnded` on a workflow that never ends;
 - a handler of a workflow with `KeepEnded` whose event does not say what happens `IfMissing`, because it can arrive after the workflow was deleted;
 - a handler that returns a state instead of a decision, because nothing would be saved;

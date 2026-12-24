@@ -146,7 +146,7 @@ What is different although it looks the same:
 | Wolverine | Its tests | Ryoiki | Tests, or why not |
 |---|---|---|---|
 | [Endpoints][w-http-endpoints], [routing][w-http-routing], [JSON][w-http-json] | `posting_json`, `end_to_end` | `[Feature(Verb.Post, "/orders")]`. A prefix is a route group of the host. Only `System.Text.Json` | `HttpTests`, `ResponseShapeTests` |
-| The HTTP method `QUERY` | `query_verb_support` | None | A `Post` feature whose message is called `Query` reads its body and never commits (`DataTests`), but nothing in between knows that it can be repeated or cached |
+| The HTTP method `QUERY` | `query_verb_support` | `[Feature(Verb.Query, "/orders/search")]`. It reads the body and never commits | `QueryMethodTests` |
 | Unions as responses | `union_responses` | An `Error` is every other outcome, with its status | `HttpTests`. For one status with several shapes, list them with `[JsonDerivedType]` |
 | [Query strings][w-http-querystring], [`[AsParameters]`][w-http-as-parameters] | `strict_query_string_binding` | The message, always strict | `DataTests` |
 | [Validation][w-http-validation], [problem details][w-http-problemdetails] | `problem_details_usage_in_http_middleware` | `Error`, `IErrorMapper` | `HttpTests`, `DataTests` |
@@ -203,7 +203,7 @@ Ryoiki leaves these to others on purpose:
 | [Native AOT][w-aot], [serverless][w-serverless] | EF Core builds its queries at run time, and the workers need a host that stays |
 | [gRPC][w-grpc], [SignalR][w-messaging-transports-signalr], [AI][w-ai], [F#][w-tutorials-fsharp], [Bobcat][w-testing-with-bobcat] | Outside of what Ryoiki is for. Each of them can call the `Handler` of a feature |
 
-These would fit, but do not exist yet: the HTTP method `QUERY`, and an event that reaches every host.
+This would fit, but does not exist yet: an event that reaches every host.
 
 [w-ai]: https://github.com/JasperFx/wolverine/blob/V7.4.3/docs/guide/ai.md
 [w-analyzers]: https://github.com/JasperFx/wolverine/blob/V7.4.3/docs/guide/analyzers/index.md

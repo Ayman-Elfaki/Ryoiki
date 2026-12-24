@@ -342,6 +342,26 @@ public static partial class EditProfile
 
 `{ "note": null }` removes the note and leaves the name alone. `{ "name": null }` is a 400, because a `Change<ProfileName>` does not allow null.
 
+### A query that does not fit into the URL
+
+A `Get` feature reads what it is asked for from the URL. If that is too long for it, or must not end up in the logs of a proxy, use the HTTP
+method `QUERY`:
+
+```csharp
+[Feature(Verb.Query, "/orders/search"), Require<Staff>]
+public static partial class SearchOrders
+{
+    public sealed record Query(IReadOnlyList<ProductId> Products, OrderState? State);
+}
+```
+
+It reads its message from the body like a `Post`, and never commits, like a `Get`. So a client may repeat it, and [ETags](#etags) answer it with a
+304.
+
+- `QUERY` is new. Try out whether every proxy in front of the host lets it through. A page of another site needs a CORS policy that names it.
+- No browser sends a form with it, so `[Form]` and files do not go with it.
+- `[OutputCache]` does nothing here, because ASP.NET Core only keeps the answers to `GET` and `HEAD`.
+
 ### More than 200 and 204
 
 `Created<T>` and `Accepted<T>` answer with 201 and 202, and say in the `Location` header where to look. The body is only their value:

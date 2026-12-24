@@ -45,7 +45,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
 
         // Reads never commit, so whatever they decide or queue would be lost.
         var reads = Reads(type, attribute);
-        var kind = verb == "GET" ? "Verb.Get feature" : "feature with a Query";
+        var kind = verb switch { "GET" => "Verb.Get feature", "QUERY" => "Verb.Query feature", _ => "feature with a Query" };
         if (reads && model.Outcome is Outcome.Decision or Outcome.Decisions)
         {
             return Fail(type, $"is a {kind} but returns a Decision; reads never write");
@@ -135,7 +135,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 }}");
             }
 
-            if (verb is "POST" or "PUT" or "PATCH" && wire.Select(Unwritable).FirstOrDefault(found => found is not null) is { } unwritable)
+            if (verb is "POST" or "PUT" or "PATCH" or "QUERY" && wire.Select(Unwritable).FirstOrDefault(found => found is not null) is { } unwritable)
             {
                 return Fail(message, $"has a default for {unwritable.Name} that JSON cannot write, so OpenAPI could not describe the message. Make it nullable with a default of null, and decide in Handle");
             }
@@ -293,7 +293,8 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         var hasFiles = wire.Any(property => property.Kind is WireKind.File or WireKind.Files);
         var same = wire.Where(property => property.Key is not null).GroupBy(property => (property.Source, property.Key!.ToLowerInvariant())).FirstOrDefault(group => group.Count() > 1);
         var problem = problems.FirstOrDefault()
-            ?? (raw.Count > 1 ? $"has {raw.Count} [RawBody] properties, but a request has only one body"
+            ?? (verb == "QUERY" && (isForm || hasFiles) ? "is a form, but no browser sends one with QUERY, and it is not protected like one. Take JSON or a [RawBody], or use Verb.Post"
+                : raw.Count > 1 ? $"has {raw.Count} [RawBody] properties, but a request has only one body"
                 : raw.Count > 0 && (isForm || hasFiles) ? "reads its body as a form and also as it is. Keep one"
                 : same is not null ? $"reads both {string.Join(" and ", same.Select(property => property.Name))} from '{same.First().Key}'"
                 : null);
@@ -400,12 +401,13 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         2 => "PUT",
         3 => "PATCH",
         4 => "DELETE",
+        5 => "QUERY",
         _ => null,
     };
 
     /// <summary>Whether a feature only reads. Every other one commits.</summary>
     public static bool Reads(INamedTypeSymbol feature, AttributeData attribute) =>
-        attribute.ConstructorArguments is [{ Value: 0 }, _] || Message(feature)?.Name == "Query";
+        attribute.ConstructorArguments is [{ Value: 0 or 5 }, _] || Message(feature)?.Name == "Query";
 
     private static INamedTypeSymbol? Message(INamedTypeSymbol feature) =>
         feature.GetTypeMembers().FirstOrDefault(nested => nested.Name is "Command" or "Query");

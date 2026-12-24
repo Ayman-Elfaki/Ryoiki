@@ -65,7 +65,7 @@ public static class FeatureEndpoints
         where TMessage : notnull
         where TResponse : notnull
     {
-        var body = verb is "POST" or "PUT" or "PATCH" ? options?.Body ?? BodyKind.Json : BodyKind.None;
+        var body = verb is "POST" or "PUT" or "PATCH" or "QUERY" ? options?.Body ?? BodyKind.Json : BodyKind.None;
         object[] attributes = [.. declarations.SelectMany(Attributes).Select(Complete)];
         var caching = attributes.OfType<ResponseCacheAttribute>().LastOrDefault() is { } attribute
             ? new ResponseCaching(attribute, endpoints.ServiceProvider, $"{module}.{feature}")

@@ -18,6 +18,12 @@ public enum Verb
     Put,
     Patch,
     Delete,
+
+    /// <summary>
+    /// Reads like <see cref="Get"/>, but sends what it asks for in the body. For searches that are too long for an address, or contain what
+    /// should not be in one. Defined by RFC 10008, so make sure that what is between the caller and the host knows it.
+    /// </summary>
+    Query,
 }
 
 /// <summary>

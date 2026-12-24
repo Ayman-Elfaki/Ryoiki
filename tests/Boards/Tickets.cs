@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.EntityFrameworkCore;
 using Ryoiki;
 
@@ -141,4 +142,37 @@ public static partial class SwapTicket
     static Decision<Ticket.Open> Handle(Command command, [Load(Version = nameof(Command.Version))] Ticket.Open ticket) => ticket.Rename(command.Title);
 
     static Response Respond(Ticket.Open ticket) => new(ticket.Title);
+}
+
+/// <summary>Asks for too much to put it into an address. Kept answers would have to know the body.</summary>
+[Feature(Verb.Query, "/tickets/{state}/search"), Public, OutputCache(Duration = 60)]
+public static partial class FindTickets
+{
+    public sealed record Titles(IReadOnlyList<string> AnyOf);
+
+    public sealed record Query(string State, Titles Titles, [Header("X-Limit")] int Limit = 10);
+
+    public sealed record Response(IReadOnlyList<string> Found, [property: ETag] string Version);
+
+    static async Task<Result<Response>> Handle(Query query, BoardsDb.Reads reads, CancellationToken cancellationToken)
+    {
+        if (query.State != "open")
+        {
+            return new Error.NotFound("state");
+        }
+
+        var titles = query.Titles.AnyOf;
+        var found = await reads.Tickets.Where(row => titles.Contains(row.Title)).OrderBy(row => row.Title).Take(query.Limit)
+            .Select(row => new { row.Title, row.Version }).ToListAsync(cancellationToken);
+        return new Response([.. found.Select(row => row.Title)], string.Join('-', found.Select(row => $"{row.Title}.{row.Version}")));
+    }
+}
+
+/// <summary>Reads what it is sent as it is, and has the name of a message that could also write.</summary>
+[Feature(Verb.Query, "/lengths"), Public]
+public static partial class Measure
+{
+    public sealed record Command([RawBody] string Text);
+
+    static int Handle(Command command) => command.Text.Length;
 }
