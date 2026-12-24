@@ -49,7 +49,8 @@ Among others, it reports:
 A record is the safe choice. Among others, the rule reports:
 
 - a class or record with several public constructors, unless it has one without parameters or one is marked with `[JsonConstructor]`;
-- a constructor parameter without a property of the same name;
+- a constructor parameter without a public property of the same name and type;
+- a `List` or another collection that can change, in a property without `init`. It would come back without what was added to it;
 - a public field, and a property that only another constructor can set;
 - a type without anything to set, such as `BigInteger` or a struct that hides its value;
 - `ImmutableStack`, which would come back in reverse order.

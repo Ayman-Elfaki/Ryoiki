@@ -316,7 +316,7 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
             }
 
             var (propertyType, _) = property.Type.Unwrap();
-            if (IsMutableCollection(propertyType))
+            if (JsonShape.IsMutable(propertyType))
             {
                 report(place, $"{type.Name}.{property.Name} is a mutable {propertyType.Name}. Use EntityList, NonEmpty or an immutable collection");
             }
@@ -342,7 +342,7 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
 
         foreach (var argument in named.TypeArguments)
         {
-            if (IsMutableCollection(argument))
+            if (JsonShape.IsMutable(argument))
             {
                 report(place, $"{type.Name} holds a mutable {argument.Name}. Use an immutable collection");
             }
@@ -352,12 +352,6 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
             }
         }
     }
-
-    private static bool IsMutableCollection(ITypeSymbol type) =>
-        type is IArrayTypeSymbol
-        || (type.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic"
-            && !type.Name.StartsWith("IReadOnly", StringComparison.Ordinal) && type.Name is not ("IEnumerable" or "KeyValuePair"))
-        || type.ContainingNamespace?.ToDisplayString() is "System.Collections.Concurrent" or "System.Collections.ObjectModel";
 
     private static bool PassesId(INamedTypeSymbol state) => state.DeclaringSyntaxReferences
         .Select(reference => reference.GetSyntax()).OfType<RecordDeclarationSyntax>()

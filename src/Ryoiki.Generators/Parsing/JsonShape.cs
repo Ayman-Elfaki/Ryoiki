@@ -96,16 +96,16 @@ internal static class JsonShape
         }
 
         var parameters = chosen?.Parameters.Select(parameter => parameter.Name).ToList() ?? [];
-        var names = members.Where(member => member is IPropertySymbol or IFieldSymbol).Select(member => member.Name).ToList();
-        if (parameters.FirstOrDefault(parameter => !names.Contains(parameter, StringComparer.OrdinalIgnoreCase)) is { } unnamed)
+        if (chosen?.Parameters.FirstOrDefault(parameter => !members.Any(member => IsSource(member, parameter))) is { } unmatched)
         {
-            return $"has a constructor with the parameter '{unnamed}', but no property of that name for JSON to fill it from";
+            return $"has a constructor with the parameter '{unmatched.Name}', but no public property of that name and type for JSON to fill it from";
         }
 
-        // Without parameters nothing runs the code that would have set them. With a single constructor it runs again.
+        // Without parameters nothing runs the code that would have set them. With a single constructor it runs again, but
+        // that does not add what was added to a list later.
         var fixedLater = properties.FirstOrDefault(property => !IsSettable(property) && property.HasStorage()
             && !parameters.Contains(property.Name, StringComparer.OrdinalIgnoreCase)
-            && (property.SetMethod is not null || constructors.Count > 1 || (type.IsValueType && marked is null)));
+            && (property.SetMethod is not null || constructors.Count > 1 || (IsMutable(property.Type) && property.Type is not IArrayTypeSymbol) || (type.IsValueType && marked is null)));
         if (fixedLater is not null)
         {
             return $"has {fixedLater.Name}, which JSON writes but could not set again. Make it init, or a parameter of the constructor";
@@ -120,6 +120,19 @@ internal static class JsonShape
                 ? "has nothing that JSON could set, so it would come back empty. Use a record of its parts"
                 : null;
     }
+
+    /// <summary>The serializer ignores the case of the name, but not the least difference between the types.</summary>
+    private static bool IsSource(ISymbol member, IParameterSymbol parameter) =>
+        string.Equals(member.Name, parameter.Name, StringComparison.OrdinalIgnoreCase)
+        && (member.DeclaredAccessibility == Accessibility.Public || Json(member, "JsonIncludeAttribute") is not null)
+        && SymbolEqualityComparer.Default.Equals((member as IPropertySymbol)?.Type ?? (member as IFieldSymbol)?.Type, parameter.Type);
+
+    /// <summary>Whether items can be added or replaced after it was created.</summary>
+    public static bool IsMutable(ITypeSymbol type) =>
+        type is IArrayTypeSymbol
+        || (type.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic"
+            && !type.Name.StartsWith("IReadOnly", StringComparison.Ordinal) && type.Name is not ("IEnumerable" or "KeyValuePair"))
+        || type.ContainingNamespace?.ToDisplayString() is "System.Collections.Concurrent" or "System.Collections.ObjectModel";
 
     private static bool IsSettable(IPropertySymbol property) => property.SetMethod is { } set
         && (set.DeclaredAccessibility == Accessibility.Public || Json(property, "JsonIncludeAttribute") is not null);
