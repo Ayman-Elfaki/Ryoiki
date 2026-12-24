@@ -12,18 +12,97 @@ internal static class JsonShape
     private static readonly string[] Formats = ["JsonConverterAttribute", "JsonDerivedTypeAttribute", "JsonPolymorphicAttribute"];
 
     /// <summary>The end of a sentence that starts with the property's name, or null when the type is fine.</summary>
-    public static string? Problem(ITypeSymbol type) => Problem(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+    public static string? Problem(ITypeSymbol type) => Problem(type, false, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
 
-    private static string? Problem(ITypeSymbol type, HashSet<ITypeSymbol> visited)
+    /// <summary>The same for what a request brings. An object is fine there, because nothing knew more than the JSON it gets.</summary>
+    public static string? Unread(ITypeSymbol type) => Problem(type, true, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+
+    /// <summary>What JSON would leave out of a response. It is only written, so it need not be possible to create it again.</summary>
+    public static string? Unwritten(ITypeSymbol type) => Unwritten(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+
+    private static string? Unwritten(ITypeSymbol type, HashSet<ITypeSymbol> visited)
     {
         type = type.Unwrap().Type;
         if (type is IArrayTypeSymbol array)
         {
-            return Problem(array.ElementType, visited);
+            return array.Rank > 1 ? Dimensions : Unwritten(array.ElementType, visited);
         }
 
-        if (!visited.Add(type) || type is not INamedTypeSymbol named || type.TypeKind is TypeKind.Error or TypeKind.Enum
-            || type.Has("IdAttribute") || type.Has("ValueAttribute`1") || DomainParser.IsPrimitive(type))
+        if (IsPlain(type) || type is not INamedTypeSymbol named || !visited.Add(type))
+        {
+            return null;
+        }
+
+        // An object is written as whatever it is.
+        var isKnown = type.SpecialType == SpecialType.System_Object || IsBuiltIn(named) || IsSequence(named) || IsCollection(named);
+        if (!isKnown)
+        {
+            if (Formats.Any(name => Json(type, name) is not null))
+            {
+                return null;
+            }
+
+            if (named.IsTupleType)
+            {
+                return "holds a tuple, whose values are lost in JSON. Use a record";
+            }
+
+            if (named.AllInterfaces.Prepend(named).Any(contract => contract.Name is "IResult" or "IActionResult"
+                && contract.ContainingNamespace.ToDisplayString().StartsWith("Microsoft.AspNetCore.", StringComparison.Ordinal)))
+            {
+                return $"holds an {type.Name}, which would be written as JSON instead of being run. Return the data itself, or a Result with an Error";
+            }
+
+            if (type.TypeKind == TypeKind.Delegate || Parents(named).Any(parent => parent.Name == "Stream" && parent.ContainingNamespace.ToDisplayString() == "System.IO"))
+            {
+                return $"holds a {type.Name}, which cannot be written as JSON. Map an endpoint of your own for it";
+            }
+
+            if (type.IsAbstract)
+            {
+                return $"holds a {type.Name}, which could be any type deriving from it. JSON would leave out what such a type adds. Use a sealed record, or list the types with [JsonDerivedType]";
+            }
+
+            if (type.Name == "BigInteger" && type.ContainingNamespace.ToDisplayString() == "System.Numerics")
+            {
+                return "holds a BigInteger, whose value JSON leaves out. Use a string";
+            }
+
+            if (Twins(named) is { } twins)
+            {
+                return $"holds a {type.Name}, which {twins}";
+            }
+
+            if (Exposed(named) is { } exposed)
+            {
+                return $"holds a {type.Name}, which keeps {exposed.Name} in a public field. JSON leaves fields out, so use a property";
+            }
+        }
+
+        return named.TypeArguments
+            .Concat(isKnown ? [] : Properties(named).Where(property => Json(property, "JsonConverterAttribute") is null).Select(property => property.Type))
+            .Select(part => Unwritten(part, visited)).FirstOrDefault(problem => problem is not null);
+    }
+
+    private const string Dimensions = "holds an array of several dimensions, which JSON does not support. Use a list of lists";
+
+    private static bool IsPlain(ITypeSymbol type) => type.TypeKind is TypeKind.Error or TypeKind.Enum or TypeKind.TypeParameter
+        || type.Has("IdAttribute") || type.Has("ValueAttribute`1") || DomainParser.IsPrimitive(type);
+
+    private static string? Problem(ITypeSymbol type, bool allowObject, HashSet<ITypeSymbol> visited)
+    {
+        type = type.Unwrap().Type;
+        if (type is IArrayTypeSymbol array)
+        {
+            return array.Rank > 1 ? Dimensions : Problem(array.ElementType, allowObject, visited);
+        }
+
+        if (allowObject && type.SpecialType == SpecialType.System_Object)
+        {
+            return null;
+        }
+
+        if (IsPlain(type) || type is not INamedTypeSymbol named || !visited.Add(type))
         {
             return null;
         }
@@ -64,7 +143,7 @@ internal static class JsonShape
 
         return named.TypeArguments
             .Concat(isKnown || IsSequence(named) ? [] : Properties(named).Where(property => Json(property, "JsonConverterAttribute") is null).Select(property => property.Type))
-            .Select(part => Problem(part, visited)).FirstOrDefault(problem => problem is not null);
+            .Select(part => Problem(part, allowObject, visited)).FirstOrDefault(problem => problem is not null);
     }
 
     /// <summary>
@@ -89,8 +168,12 @@ internal static class JsonShape
 
         var members = Parents(type).SelectMany(parent => parent.GetMembers()).Where(member => !member.IsStatic).ToList();
         var properties = Properties(type).ToList();
-        if (members.OfType<IFieldSymbol>().FirstOrDefault(field => field is { DeclaredAccessibility: Accessibility.Public, IsConst: false }
-            && Json(field, "JsonIncludeAttribute") is null && !IsIgnored(field)) is { } exposed)
+        if (Twins(type) is { } twins)
+        {
+            return twins;
+        }
+
+        if (Exposed(type) is { } exposed)
         {
             return $"keeps {exposed.Name} in a public field, which JSON leaves out. Use a type that keeps it in a property";
         }
@@ -120,6 +203,18 @@ internal static class JsonShape
                 ? "has nothing that JSON could set, so it would come back empty. Use a record of its parts"
                 : null;
     }
+
+    /// <summary>The serializer gives up on a type with two properties whose names differ only in case.</summary>
+    private static string? Twins(INamedTypeSymbol type) => Properties(type)
+        .Where(property => Json(property, "JsonPropertyNameAttribute") is null).Select(property => property.Name).Distinct()
+        .GroupBy(name => name, StringComparer.OrdinalIgnoreCase).FirstOrDefault(same => same.Count() > 1) is { } twins
+            ? $"has {string.Join(" and ", twins)}, which differ only in case. JSON cannot tell them apart, so choose another name"
+            : null;
+
+    /// <summary>A public field, which the serializer skips.</summary>
+    private static IFieldSymbol? Exposed(INamedTypeSymbol type) => Parents(type).SelectMany(parent => parent.GetMembers()).OfType<IFieldSymbol>()
+        .FirstOrDefault(field => field is { DeclaredAccessibility: Accessibility.Public, IsConst: false, IsStatic: false }
+            && Json(field, "JsonIncludeAttribute") is null && !IsIgnored(field));
 
     /// <summary>The serializer ignores the case of the name, but not the least difference between the types.</summary>
     private static bool IsSource(ISymbol member, IParameterSymbol parameter) =>

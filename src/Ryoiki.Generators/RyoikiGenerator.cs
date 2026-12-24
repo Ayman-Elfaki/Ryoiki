@@ -7,6 +7,7 @@ using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Text;
+using Ryoiki.Generators.Analyzers;
 using Ryoiki.Generators.Emitting;
 using Ryoiki.Generators.Models;
 using Ryoiki.Generators.Parsing;
@@ -122,7 +123,7 @@ public sealed class RyoikiGenerator : IIncrementalGenerator
         }).WithTrackingName(ModelStep);
     }
 
-    private static ServiceModel? Service(INamedTypeSymbol type, AttributeData attribute) => type.IsStatic
+    private static ServiceModel? Service(INamedTypeSymbol type, AttributeData attribute) => type.IsStatic || type.IsAbstract
         ? null
         : new ServiceModel(
             type.FullName(),
@@ -135,11 +136,14 @@ public sealed class RyoikiGenerator : IIncrementalGenerator
         Func<INamedTypeSymbol, AttributeData, Compilation, T?> parse) where T : class, IEquatable<T>
     {
         var parts = attribute.Split('`');
-        var name = $"Ryoiki.{parts[0]}Attribute{(parts.Length > 1 ? "`" + parts[1] : "")}";
+        var metadataName = $"{parts[0]}Attribute{(parts.Length > 1 ? "`" + parts[1] : "")}";
+        var isUsed = ApplicationAnalyzer.Used.Contains(metadataName);
         return context.SyntaxProvider.ForAttributeWithMetadataName(
-                name,
+                $"Ryoiki.{metadataName}",
                 static (node, _) => node is TypeDeclarationSyntax,
-                (syntax, _) => parse((INamedTypeSymbol)syntax.TargetSymbol, syntax.Attributes[0], syntax.SemanticModel.Compilation))
+                (syntax, _) => syntax.TargetSymbol is INamedTypeSymbol type && type.Unnameable(isUsed) is null
+                    ? parse(type, syntax.Attributes[0], syntax.SemanticModel.Compilation)
+                    : null)
             .Where(static model => model is not null)
             .Select(static (model, _) => model!)
             .WithTrackingName(ModelStep);
@@ -162,5 +166,5 @@ public sealed class RyoikiGenerator : IIncrementalGenerator
         });
 
     private static void Add(SourceProductionContext output, string hint, string source) =>
-        output.AddSource(hint.Replace('<', '{').Replace('>', '}'), SourceText.From(source, Encoding.UTF8));
+        output.AddSource(hint.Replace("@", ""), SourceText.From(source, Encoding.UTF8));
 }

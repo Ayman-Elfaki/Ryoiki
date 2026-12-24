@@ -143,8 +143,59 @@ internal static class Symbols
             }
         }
 
-        return type is not INamedTypeSymbol { IsGenericType: true } generic || generic.TypeArguments.All(IsPublic);
+        return type switch
+        {
+            IArrayTypeSymbol array => array.ElementType.IsPublic(),
+            INamedTypeSymbol { IsGenericType: true } generic => generic.TypeArguments.All(IsPublic),
+            _ => true,
+        };
     }
+
+    /// <summary>Whether generated code in other files of the same assembly can name the type.</summary>
+    public static bool IsReachable(this ITypeSymbol type)
+    {
+        for (var current = type; current is not null; current = current.ContainingType)
+        {
+            if (current.DeclaredAccessibility is Accessibility.Private or Accessibility.Protected or Accessibility.ProtectedAndInternal
+                || current is INamedTypeSymbol { IsFileLocal: true })
+            {
+                return false;
+            }
+        }
+
+        return type switch
+        {
+            IArrayTypeSymbol array => array.ElementType.IsReachable(),
+            INamedTypeSymbol { IsGenericType: true } generic => generic.TypeArguments.All(IsReachable),
+            _ => true,
+        };
+    }
+
+    /// <summary>Why nothing can be generated for a type of this name or in this place, as the end of a sentence that starts with its name.</summary>
+    /// <param name="isUsed">Whether generated code outside of the type uses it.</param>
+    public static string? Unnameable(this INamedTypeSymbol type, bool isUsed)
+    {
+        for (var current = type; current is not null; current = current.ContainingType)
+        {
+            var place = SymbolEqualityComparer.Default.Equals(current, type) ? "is" : $"is nested in {current.Name}, which is";
+            if (current.Arity > 0)
+            {
+                return $"{place} generic. Generated code would not know what to use for {current.TypeParameters[0].Name}";
+            }
+
+            if (current.Name.IsKeyword())
+            {
+                return $"{place} named like a keyword of C#, which generated code cannot use. Choose another name";
+            }
+        }
+
+        return isUsed && !type.IsReachable() ? "is private or nested in a private type, so generated code cannot use it. Make it internal" : null;
+    }
+
+    public static bool IsKeyword(this string name) => SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None;
+
+    /// <summary>The name of a member as C#, where <c>event</c> has to be written <c>@event</c>.</summary>
+    public static string Escaped(this string name) => name.IsKeyword() ? "@" + name : name;
 
     /// <summary>Names a type in source, even one that this generator has yet to produce, such as <c>OrdersDb.Reads</c>.</summary>
     public static string SourceName(this IParameterSymbol parameter, Compilation compilation)

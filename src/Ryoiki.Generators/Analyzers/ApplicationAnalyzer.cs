@@ -19,6 +19,12 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
     private static readonly string[] ModuleContent =
         ["AggregateAttribute", "WorkflowAttribute", "FeatureAttribute", "JobAttribute", "OnAttribute"];
 
+    /// <summary>What gets code of its own, but is not used by the rest of the generated code.</summary>
+    private static readonly string[] Extended = ["IdAttribute", "ValueAttribute`1", "EventAttribute", "EntityAttribute", "SpecificationAttribute"];
+
+    /// <summary>What the module's generated code calls or creates, so it must be able to name it.</summary>
+    internal static readonly ImmutableHashSet<string> Used = [.. ModuleContent, "ModuleAttribute", "ServiceAttribute"];
+
     /// <summary>The tables of the queues, which ModuleDbContext configures.</summary>
     private static readonly string[] ModuleTables = ["table outbox", "table jobs", "table inbox"];
 
@@ -40,6 +46,25 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
     private static void Analyze(SymbolAnalysisContext context, Found found)
     {
         var type = (INamedTypeSymbol)context.Symbol;
+
+        // A static service is only a label for a part of the domain.
+        var isUsed = Used.Any(type.Has) && !(type.IsStatic && type.Has("ServiceAttribute"));
+        if ((isUsed || Extended.Any(type.Has)) && type.Unnameable(isUsed) is { } unnameable)
+        {
+            Report(type, $"{type.Name} {unnameable}");
+            return;
+        }
+
+        if (type is { IsAbstract: true, IsStatic: false } && type.Has("ServiceAttribute"))
+        {
+            Report(type, $"{type.Name} is abstract, so it cannot be created as a service. Put [Service] on the classes deriving from it");
+        }
+
+        if (type.BaseType?.IsAggregate() == true && type.Name.IsKeyword())
+        {
+            Report(type, $"The state {type.Name} is named like a keyword of C#, which generated code cannot use. Choose another name");
+        }
+
         if (type.Has("ModuleAttribute"))
         {
             found.Modules.Add(type);

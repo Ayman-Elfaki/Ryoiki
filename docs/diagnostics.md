@@ -30,6 +30,14 @@ Among others, it reports:
 - a handler that returns a state instead of a decision, because nothing would be saved;
 - an event handler that returns a list of decisions, because they could not commit together with the event. A tuple can;
 - a route placeholder without a matching message property;
+- a response of a feature with a route that JSON would not write as it is: a closed or abstract type without `[JsonDerivedType]`,
+  a tuple, a public field, `IResult`, a `Stream` or a `BigInteger`. An open record that others derive from is not found, and
+  JSON leaves out what they add, so seal your responses;
+- a response that may be null, such as `string?`. Return a `Result` with `Error.NotFound`, or a record that holds it;
+- a property of a routed message that JSON could not create, such as a closed type or a tuple;
+- a message or response with two properties whose names differ only in case, such as `UserID` and `UserId`;
+- a feature, handler, job, aggregate, policy or `[Service]` that is generic, private or named like a keyword, or whose message or
+  response is private, because generated code could not name it;
 - a default in the message of a `Post`, `Put` or `Patch` feature that JSON cannot write: `default` of a date or another struct,
   `NaN` or infinity. The framework would fail to describe the whole API with it;
 - a property of a routed message that can be set but is not a parameter, because a request could not set it;
@@ -60,6 +68,12 @@ A record is the safe choice. Among others, the rule reports:
 
 `init` properties are fine in events, job arguments and other JSON. They are not in states and entities, which are created from
 their parameters alone. Of a class from another assembly only the public part is known, so some losses are not found there.
+
+## RYK008: column names
+
+A column is named like its property, in snake_case. So `UserID` and `UserId` would both be `user_id`, and `ID` would be the
+column of the `Id`. The names `State`, `Version` and `StateVersion` are taken in a state, `ParentId` and `Position` in an entity.
+A property cannot be named like a keyword either, such as `@class`.
 
 ## RYK008: table names
 

@@ -134,9 +134,10 @@ internal enum WireKind
 
 /// <summary>How to read one request property.</summary>
 /// <param name="Default">What it is when the request leaves it out, as C#; null when that is null or an error.</param>
+/// <param name="Problem">Why the serializer, which reads this as a whole, could not. The end of a sentence that starts with the name.</param>
 internal sealed record WireModel(
     string Name, string Type, bool Nullable, bool IsStruct, WireKind Kind, string Primitive, EquatableArray<WireModel> Children,
-    string? Default = null);
+    string? Default = null, string? Problem = null);
 
 internal sealed record ServiceModel(string Type, string Lifetime, EquatableArray<string> Interfaces);
 

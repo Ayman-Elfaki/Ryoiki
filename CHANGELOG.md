@@ -53,6 +53,13 @@ Nothing has been published yet. Until 1.0, any version may break.
   - several enum names at once, such as `"Calm, Tense"`, are only accepted for `[Flags]`.
 - A message of a feature with a route cannot have a property that can be set but is not a parameter (RYK010). A request could
   not set it, and nobody was told.
+- More that failed at run time, or in generated code, is reported where it is written:
+  - a response that JSON would send without some of its data, such as a closed record, a tuple or an `IResult` (RYK010). The client
+    got a 200 and never knew;
+  - a response that may be null (RYK010);
+  - a property of a routed message that JSON cannot create, such as a closed record (RYK010). It was a 500;
+  - two columns of the same name, such as `UserID` and `UserId`, and properties named like a keyword (RYK008);
+  - generic and private features, handlers, jobs, aggregates, policies and services, and an abstract `[Service]` (RYK010).
 - Text with a null character is refused, because PostgreSQL cannot store it.
 - A 409 from `[Load]` no longer names the state of the aggregate. The log does.
 - `IAggregateStore` has new methods `Save` and `Guard`, and `IModulePump` a new method `GetStatus`. Own implementations need them.
@@ -70,6 +77,8 @@ Nothing has been published yet. Until 1.0, any version may break.
 
 ### Fixed
 
+- A route constraint with escaped braces, such as `{code:regex(^\d{{3}}$)}`, was refused as malformed.
+- Names like `@event` broke generated code in a `[Load]` and in the methods and keys of a workflow.
 - Two decisions about the same aggregate in one list were both saved, and the second silently undid the first. Only the first
   is saved now.
 - A feature that called another one while it worked on the same aggregate silently undid that change. That is a conflict now.

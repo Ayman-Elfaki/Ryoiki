@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -16,7 +17,7 @@ namespace Ryoiki.Generators.Parsing;
 /// </summary>
 internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilation, Action<ISymbol, string>? report)
 {
-    private static readonly Regex Placeholder = new(@"\{\*{0,2}(\w+)[^{}]*\}");
+    private static readonly Regex Placeholder = new(@"\{(\*{0,2})(\w+)((?:[^{}]|\{\{|\}\})*)\}");
 
     private readonly List<ArgumentModel> _arguments = [];
     private ITypeSymbol? _message;
@@ -63,6 +64,11 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             }
 
             wire.AddRange(message.PrimaryParameters().Select(parameter => WireParser.Property(parameter)));
+            if (route is not null && (wire.Select(Unreadable).FirstOrDefault(found => found is not null) ?? Twins(wire)) is { } unreadable)
+            {
+                return Fail(message, $"cannot be read from a request: {unreadable}");
+            }
+
             if (verb is "GET" or "DELETE" && wire.FirstOrDefault(IsNested) is { } nested)
             {
                 return Fail(message, $"cannot read {nested.Name} from a route or query string");
@@ -114,6 +120,10 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             Outcome.Value => returned,
             _ => null,
         };
+        if (response is not null && Unanswerable(response, isSent: route is not null) is { } unanswerable)
+        {
+            return Fail(type, unanswerable);
+        }
 
         return model with
         {
@@ -129,6 +139,19 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 behaviors.ToEquatable(),
                 wire.ToEquatable()),
         };
+    }
+
+    /// <summary>Why a response could not be returned, or would lose data on its way to a client.</summary>
+    private static string? Unanswerable(ITypeSymbol response, bool isSent)
+    {
+        if (response.Unwrap().Nullable)
+        {
+            return $"returns {response.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)}, but a response cannot be null. Return a Result and Error.NotFound, or a record that holds it";
+        }
+
+        return !response.IsReachable() ? $"returns {response.Name}, which is private, so generated code cannot use it. Make it internal"
+            : isSent && JsonShape.Unwritten(response) is { } problem ? $"returns a response that {problem}"
+            : null;
     }
 
     public static string? Verb(int value) => value switch
@@ -254,6 +277,16 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(type, "needs exactly one static Handle method");
         }
 
+        if (method.IsGenericMethod)
+        {
+            return Fail(method, $"has a generic Handle, but generated code would not know what to use for {method.TypeParameters[0].Name}");
+        }
+
+        if (_message?.IsReachable() == false)
+        {
+            return Fail(_message, $"takes {_message.Name}, which is private, so generated code cannot use it. Make it internal");
+        }
+
         foreach (var parameter in method.Parameters)
         {
             if (Argument(parameter, allowLoad: true) is not { } argument)
@@ -358,7 +391,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             var ids = properties.Where(property =>
                 SymbolEqualityComparer.Default.Equals(property.Type, id) && (key is null || property.Name == key)).ToList();
             return ids is [var single]
-                ? Model(byId: true, $"message.{single.Name}", null, [])
+                ? Model(byId: true, $"message.{single.Name.Escaped()}", null, [])
                 : FailLoad(parameter, ids.Count == 0
                     ? $"needs {(key is null ? "a" : $"the {key}")} property of type {id.Name} on the message to load by"
                     : $"could be loaded by any of {ids.Count} {id.Name} properties; choose one with Key");
@@ -396,13 +429,13 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 return FailLoad(parameter, $"cannot fill {specification.Name}.{needed.Name} from the message; add a static method that returns {specification.Name}");
             }
 
-            values.Add($"message.{match.Name}");
+            values.Add($"message.{match.Name.Escaped()}");
         }
 
         return Model(false, $"new {specification.FullName()}({string.Join(", ", values)})", null, []);
 
         LoadModel Model(bool byId, string? expression, string? builder, IEnumerable<ArgumentModel> arguments) => new(
-            aggregate.FullName(), id.FullName(), state.FullName(), isList, max, byId, expression, builder, arguments.ToEquatable());
+            aggregate.FullName(), id.FullName(), state.FullName(), isList, max, byId, expression, builder?.Escaped(), arguments.ToEquatable());
     }
 
     private List<PolicyModel>? Policies()
@@ -411,6 +444,12 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         foreach (var attribute in type.GetAttributes().Where(attribute => attribute.AttributeClass.IsRyoiki("RequireAttribute`1")))
         {
             var policy = attribute.AttributeClass!.TypeArguments[0];
+            if (!policy.IsReachable())
+            {
+                Fail(type, $"requires {policy.Name}, which is private, so generated code cannot use it. Make it internal");
+                return null;
+            }
+
             var contracts = policy.AllInterfaces.Where(IsAboutThis).ToList();
             foreach (var argument in _arguments.Where(argument => argument.Load is { IsList: true }))
             {
@@ -476,18 +515,43 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return $"has a malformed route '{route}'";
         }
 
-        var missing = Placeholder.Matches(route).Cast<Match>().Select(match => match.Groups[1].Value)
+        var missing = Placeholder.Matches(route).Cast<Match>().Select(match => match.Groups[2].Value)
             .FirstOrDefault(name => !wire.Any(property => string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase)));
         return missing is null ? null : $"has {{{missing}}} in its route, but its message has no such property";
     }
 
-    /// <summary>What routing sees of a route: placeholder names and case make no difference, constraints do.</summary>
-    public static string RouteShape(string route) =>
-        Regex.Replace(route, @"\{(\*{0,2})\w+", "{$1").TrimEnd('/').ToLowerInvariant();
+    /// <summary>
+    /// What routing sees of a route: placeholder names and case make no difference, constraints do. The argument of one, such
+    /// as a regular expression, keeps its case.
+    /// </summary>
+    public static string RouteShape(string route)
+    {
+        var shape = new StringBuilder();
+        var end = 0;
+        foreach (Match match in Placeholder.Matches(route))
+        {
+            var constraints = match.Groups[3].Value;
+            shape.Append(route.Substring(end, match.Index - end).ToLowerInvariant()).Append('{').Append(match.Groups[1].Value)
+                .Append(constraints.Contains('(') ? constraints : constraints.ToLowerInvariant()).Append('}');
+            end = match.Index + match.Length;
+        }
+
+        return shape.Append(route.Substring(end).ToLowerInvariant()).ToString().TrimEnd('/');
+    }
 
     private static bool IsNested(WireModel wire) =>
         wire.Kind is WireKind.Object or WireKind.Json
         || (wire.Kind is WireKind.List or WireKind.Collection or WireKind.NonEmpty && wire.Children.Any(IsNested));
+
+    /// <summary>The first property that the serializer could not create, or that has the name of another one. JSON ignores the case.</summary>
+    private static string? Unreadable(WireModel wire) =>
+        wire.Problem is { } problem ? $"{wire.Name} {problem}"
+        : wire.Children.Select(Unreadable).FirstOrDefault(found => found is not null) ?? Twins(wire.Children);
+
+    private static string? Twins(IEnumerable<WireModel> properties) =>
+        properties.GroupBy(property => property.Name, StringComparer.OrdinalIgnoreCase).FirstOrDefault(same => same.Count() > 1) is { } twins
+            ? $"{string.Join(" and ", twins.Select(twin => twin.Name))} differ only in case, which a request does not. Choose another name"
+            : null;
 
     /// <summary>A property whose default is an empty struct, NaN or infinite. The framework fails on it, and with it the whole document.</summary>
     private static WireModel? Unwritable(WireModel wire) =>
@@ -554,6 +618,12 @@ internal static class WireParser
 
     private static WireModel Property(string name, ITypeSymbol declared, int depth)
     {
+        var model = Read(name, declared, depth);
+        return model.Kind == WireKind.Json ? model with { Problem = JsonShape.Unread(declared) } : model;
+    }
+
+    private static WireModel Read(string name, ITypeSymbol declared, int depth)
+    {
         var (type, nullable) = declared.Unwrap();
         var model = new WireModel(name, type.FullName(), nullable, type.IsValueType, WireKind.Json, "", default);
 
@@ -580,7 +650,7 @@ internal static class WireParser
         if (List(type) is var (kind, item))
         {
             // The readers refuse null items, so a list that wants them is left to the serializer. So is one whose items are.
-            var child = Property("", item, depth + 1);
+            var child = Property(name, item, depth + 1);
             return child.Kind == WireKind.Json || (child.Nullable && (kind == WireKind.Collection || child.IsStruct))
                 ? model
                 : model with { Kind = kind, Children = new[] { child }.ToEquatable() };
