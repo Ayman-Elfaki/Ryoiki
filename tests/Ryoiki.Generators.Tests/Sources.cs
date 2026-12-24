@@ -130,6 +130,12 @@ internal static class Sources
             static IEnumerable<Decision<Cart.Open>> Handle([Load<Limited>(Max = 10)] IReadOnlyList<Cart.Open> carts) => [];
         }
 
+        [Job("nudge", Key = nameof(Args.Cart), Unique = true, UniqueFor = "01:00:00", ExpiresAfter = "1.00:00:00")] public static partial class Nudge
+        {
+            public sealed record Args(CartId Cart, string Text);
+            static void Handle(Args args) { }
+        }
+
         [Workflow, OnError("conflict", Reaction.Retry)]
         public closed partial record Shipping(CartId Id)
         {

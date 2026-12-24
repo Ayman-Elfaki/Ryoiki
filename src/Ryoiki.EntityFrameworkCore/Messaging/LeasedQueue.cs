@@ -208,7 +208,7 @@ public abstract class LeasedQueue<TDb, TRow>(
 
     protected virtual Task Prepare(TDb db, CancellationToken cancellationToken) => Task.CompletedTask;
 
-    /// <summary>Called when a row is done or dead for good.</summary>
+    /// <summary>Called when a row is done or dead for good, unless it was not even meant to run.</summary>
     protected virtual Task Ended(TDb db, TRow row) => Task.CompletedTask;
 
     public async Task<int> RunOnce(CancellationToken cancellationToken)
@@ -578,6 +578,10 @@ public abstract class LeasedQueue<TDb, TRow>(
         {
             logger.LogError("{Queue} {Id} was dead-lettered: {Reason}", typeof(TRow).Name, row.Id, failure);
         }
+        else if (delivery is Delivery.Done { IsExpected: true })
+        {
+            logger.LogInformation("{Queue} {Id} ({Name}) was not needed: {Reason}", typeof(TRow).Name, row.Id, row.Name, failure);
+        }
         else if (delivery is Delivery.Done { Skipped: not null })
         {
             logger.LogWarning("{Queue} {Id} was skipped: {Reason}", typeof(TRow).Name, row.Id, failure);
@@ -585,7 +589,7 @@ public abstract class LeasedQueue<TDb, TRow>(
 
         var raised = delivery is Delivery.Dead ? GaveUp(db, row, delivery.Cause ?? new Failure(Failure.Unknown, failure!)) : null;
         var settled = raised is null ? await Write() : await WriteWith(raised);
-        if (settled && delivery is not Delivery.Retry)
+        if (settled && delivery is not (Delivery.Retry or Delivery.Done { IsExpected: true }))
         {
             await Ended(db, row);
         }

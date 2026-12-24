@@ -166,9 +166,17 @@ internal static class ModuleEmitter
                 Subscription(code, handler.EventName, handler.EventVersion, $"{module}.{handler.Type.LocalName}", $"{type}.Deliver", $"EventType = typeof({handler.Message})", Inbox(database), OnError(handler.OnError), GaveUp());
                 break;
             default:
-                Job(code, module, handler.JobName, handler.Cron, handler.EveryTicks, $"{type}.Run", handler.Queue, handler.Message is null ? null : $"ArgsType = typeof({handler.Message})", OnError(handler.OnError), GaveUp());
+                Job(code, module, handler.JobName, handler.Cron, handler.EveryTicks, $"{type}.Run", handler.Queue, handler.Message is null ? null : $"ArgsType = typeof({handler.Message})", TimeZone(), Key(), Unique(), ExpiresAfter(), OnError(handler.OnError), GaveUp());
                 break;
         }
+
+        string? TimeZone() => handler.TimeZone is null ? null : $"TimeZone = {handler.TimeZone.Literal()}";
+
+        string? Key() => handler.Key is null ? null : $"Key = static args => global::Ryoiki.JobKey.Of((({handler.Message})args).{handler.Key.Property})";
+
+        string? Unique() => handler.Key?.IsUnique == true ? "Unique = true" : null;
+
+        string? ExpiresAfter() => handler.ExpiresAfterTicks == 0 ? null : $"ExpiresAfter = global::System.TimeSpan.FromTicks({handler.ExpiresAfterTicks}L)";
 
         string? GaveUp() => handler.GaveUp is null ? null : $"GaveUp = {type}.OnGaveUp";
     }

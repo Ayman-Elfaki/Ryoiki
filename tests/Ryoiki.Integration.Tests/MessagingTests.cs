@@ -452,16 +452,16 @@ public sealed class MessagingTests(Postgres postgres)
         await shop.For(_customer).OpenAndPlace();
         await shop.Services.RunDueWork(Token);
         const string finished = "SELECT (SELECT count(*) FROM orders.outbox) + (SELECT count(*) FROM orders.inbox) + (SELECT count(*) FROM orders.jobs WHERE done_at IS NOT NULL)";
-        Assert.Equal(4L, await shop.Scalar<long>(finished));
+        Assert.Equal(5L, await shop.Scalar<long>(finished));
 
         shop.Clock.Advance(TimeSpan.FromHours(23));
         await shop.Services.RunDueWork(Token);
-        Assert.True(await shop.Scalar<long>(finished) >= 4);
+        Assert.True(await shop.Scalar<long>(finished) >= 5);
 
         await shop.Execute("UPDATE orders.jobs SET dead_at = due_at WHERE name = 'Fulfilment.AwaitingPayment.GiveUp'");
         shop.Clock.Advance(TimeSpan.FromHours(2));
         await shop.Services.RunDueWork(Token);
-        Assert.Equal(0L, await shop.Scalar<long>("SELECT (SELECT count(*) FROM orders.outbox) + (SELECT count(*) FROM orders.inbox) + (SELECT count(*) FROM orders.jobs WHERE name = 'send-receipt')"));
+        Assert.Equal(0L, await shop.Scalar<long>("SELECT (SELECT count(*) FROM orders.outbox) + (SELECT count(*) FROM orders.inbox) + (SELECT count(*) FROM orders.jobs WHERE name IN ('send-receipt', 'remind-of-draft'))"));
         Assert.Equal(1L, await shop.Scalar<long>("SELECT count(*) FROM orders.jobs WHERE dead_at IS NOT NULL"));
     }
 

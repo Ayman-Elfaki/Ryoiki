@@ -253,6 +253,33 @@ public sealed class CoreTests
         Assert.Equal(byQuantity, JsonSerializer.Deserialize<ImmutableDictionary<Quantity, int>>(JsonSerializer.Serialize(byQuantity))!);
     }
 
+    /// <summary>A job is found again by its key, so it must not depend on where that was written.</summary>
+    [Fact]
+    public void The_key_of_a_job_is_the_same_everywhere()
+    {
+        var id = OrderId.New();
+        Assert.Equal(id.Value.ToString("D"), JobKey.Of(id));
+        Assert.Equal("A-1", JobKey.Of(Value(Sku.Parse("a-1"))));
+        Assert.Equal("Monday", JobKey.Of(DayOfWeek.Monday));
+
+        var negative = new System.Globalization.CultureInfo("") { NumberFormat = { NegativeSign = "~" } };
+        var before = System.Globalization.CultureInfo.CurrentCulture;
+        System.Globalization.CultureInfo.CurrentCulture = negative;
+        try
+        {
+            Assert.Equal("-5", JobKey.Of(-5L));
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = before;
+        }
+
+        // Its column holds 200 characters, and PostgreSQL no null character.
+        var texts = new[] { new string('a', 200), new string('a', 201), new string('a', 202), "\0" };
+        Assert.Equal(4, texts.Select(JobKey.Of).Distinct().Count());
+        Assert.All(texts.Select(JobKey.Of), key => Assert.True(key.Length <= 200 && !key.Contains('\0')));
+    }
+
     private static Decision<Order.Draft> Draft() => Order.Open(OrderId.New(), CustomerId.New(), null, Now);
 
     private static OrderLine Line(string sku) =>

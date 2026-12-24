@@ -33,9 +33,9 @@ In the last column, a name in code is a test class of this repository. **Planned
 | Message names and versions | `CoreTests` | `[Event("name", Version = 2)]`; the name does not follow the type | `CoreTests`, `MessagingTests` |
 | Unknown messages | `UnknownStoredMessageTypesCompliance` | Retried, because a newer host may know them, then kept as dead | `MessagingTests` |
 | Scheduled messages | `ScheduledJobCompliance` | Jobs with a due time | `MessagingTests` |
-| Cancel and reschedule | `ScheduledMessageCancellationCompliance` | None | **Planned** |
-| Expiration | `discarding_expired_envelopes` | None | **Planned**, for jobs |
-| Recurring messages | `RecurringMessageCompliance` | `[Job(Cron = …)]`, `[Job(Every = …)]` | `MessagingTests`, `CronTests`. Time zones, pause and trigger: **planned** |
+| Cancel and reschedule | `ScheduledMessageCancellationCompliance` | `[Job(Key = …)]` with `Cancel` and `Reschedule`, in the transaction of the decision | `SchedulingTests` |
+| Expiration | `discarding_expired_envelopes` | `[Job(ExpiresAfter = …)]`. Not for events, which must not get lost | `SchedulingTests` |
+| Recurring messages | `RecurringMessageCompliance` | `[Job(Cron = …, TimeZone = …)]`, `[Job(Every = …)]`, `ISchedules` to pause, resume and trigger | `MessagingTests`, `CronTests`, `ScheduleTests` |
 | Order within a group | `DurablePartitionedSlotExpansionCompliance` | One lane per queue | `MessagingTests`. In parallel, but in order per key: **planned** |
 | Headers, correlation, user name | `correlation_id_from_request_through_to_message_context` | The trace | `MessagingTests`. Values of your own: **planned** |
 | Transports, listeners, subscriptions, routing, sending failures, claim checks, encryption, interop, global partitioning, broadcast | `TransportCompliance` | None | Brokers are not covered. Everything runs in one process on one database |
@@ -52,7 +52,7 @@ In the last column, a name in code is a test class of this repository. **Planned
 | Failures while the store is away | `InboxOutageMessageStore` | Workers try again; a host still stops | `DurabilityTests` |
 | Chaos | `DurabilityChaosRig` | Connections are cut while two hosts work | `DurabilityTests` |
 | Duplicates of one message | `efcore_eager_idempotency_rides_the_handler_transaction` | The inbox | `MessagingTests`, `DurabilityTests` |
-| Duplicates of one intention | `DeduplicationStoreCompliance` | None | **Planned**, for jobs and requests |
+| Duplicates of one intention | `DeduplicationStoreCompliance` | `[Job(Unique = true)]`, `[Job(UniqueFor = …)]` | `SchedulingTests`. For requests: **planned** |
 | Dead letters: list, replay, discard, groups | `DeadLetterAdminCompliance`, `DeadLetterFailureGroupCompliance` | `IDeadWork` and `MapRyoikiOperations`: list, group, retry, correct, discard. `KeepDead` | `DeadWorkTests`, `OperationsTests` |
 | `Fault<T>` when a message is given up | `DurableFaultPublishingCompliance` | `GaveUp` returns an event, saved together with the end of the work | `FailureTests`, `DurabilityTests` |
 | Leaders, nodes, agents | `LeadershipElectionCompliance`, `NodePersistenceCompliance` | None | Leases need no leader |

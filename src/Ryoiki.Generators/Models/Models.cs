@@ -121,7 +121,13 @@ internal sealed record HandlerModel(
     Outcome Outcome, bool IsAsync, EquatableArray<DecidedModel> Decided,
     FeatureModel? Feature = null, string EventName = "", int EventVersion = 0,
     string JobName = "", string? Cron = null, long EveryTicks = 0, string? Queue = null, bool ArgsArePublic = false,
-    EquatableArray<FailureRuleModel> OnError = default, string? GaveUp = null);
+    EquatableArray<FailureRuleModel> OnError = default, string? GaveUp = null,
+    string? TimeZone = null, JobKeyModel? Key = null, long ExpiresAfterTicks = 0);
+
+/// <summary>What a job is about.</summary>
+/// <param name="Property">The property of its arguments, as it is written in C#.</param>
+/// <param name="UniqueForTicks">How long no other job with the same key runs after it. 0 if that does not matter.</param>
+internal sealed record JobKeyModel(string Property, string Type, bool IsUnique, long UniqueForTicks);
 
 /// <param name="IsPublic">Whether other assemblies can see it.</param>
 /// <param name="AllowsAnyone">Whether it is marked with <c>[Public]</c>.</param>

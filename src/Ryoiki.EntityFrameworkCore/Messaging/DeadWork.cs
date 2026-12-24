@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -53,7 +54,7 @@ internal abstract class DeadWork<TDb, TRow>(IServiceScopeFactory scopes, TimePro
             return invalid;
         }
 
-        var count = await Revive(Find(db, filter), null, cancellationToken);
+        var count = await Revive(Find(db, filter), null, null, cancellationToken);
         logger.LogInformation("{Count} dead rows of {Queue} in {Module} are tried again.", count, typeof(TRow).Name, Module);
         return count;
     });
@@ -77,7 +78,7 @@ internal abstract class DeadWork<TDb, TRow>(IServiceScopeFactory scopes, TimePro
             return invalid;
         }
 
-        if (await Revive(dead, (string)changed.Value, cancellationToken) == 0)
+        if (await Revive(dead, row.Name, (string)changed.Value, cancellationToken) == 0)
         {
             return NotFound();
         }
@@ -106,17 +107,18 @@ internal abstract class DeadWork<TDb, TRow>(IServiceScopeFactory scopes, TimePro
     /// <summary>What the payload is read as. Null if there is none, or if nobody here knows.</summary>
     protected abstract Type? PayloadType(TRow row);
 
+    /// <param name="name">Whose payload it is, if there is a new one.</param>
     /// <param name="payload">The new one, or null to keep the old one.</param>
-    protected abstract Task<int> Update(IQueryable<TRow> rows, DateTimeOffset now, string? payload, CancellationToken cancellationToken);
+    protected abstract Task<int> Update(IQueryable<TRow> rows, DateTimeOffset now, string? name, string? payload, CancellationToken cancellationToken);
 
     protected static string? TraceId(TRow row) => row.TraceParent?.Split('-') is [_, var trace, ..] ? trace : null;
 
     /// <summary>
     /// Without attempts it is new to everyone, also to the handlers that remember to have given it up. See <see cref="IInbox.Find"/>.
     /// </summary>
-    private async Task<int> Revive(IQueryable<TRow> dead, string? payload, CancellationToken cancellationToken)
+    private async Task<int> Revive(IQueryable<TRow> dead, string? name, string? payload, CancellationToken cancellationToken)
     {
-        var count = await Update(dead, clock.GetUtcNow(), payload, cancellationToken);
+        var count = await Update(dead, clock.GetUtcNow(), name, payload, cancellationToken);
         if (count > 0)
         {
             WorkSignal.For(typeof(TDb)).Set();
@@ -195,7 +197,7 @@ internal sealed class DeadEvents<TDb>(
     protected override Type? PayloadType(OutboxRow row) => subscriptions
         .FirstOrDefault(subscription => subscription.EventName == row.Name && subscription.EventVersion == row.EventVersion)?.EventType;
 
-    protected override Task<int> Update(IQueryable<OutboxRow> rows, DateTimeOffset now, string? payload, CancellationToken cancellationToken) =>
+    protected override Task<int> Update(IQueryable<OutboxRow> rows, DateTimeOffset now, string? name, string? payload, CancellationToken cancellationToken) =>
         rows.ExecuteUpdateAsync(
             set => set
                 .SetProperty(row => row.Payload, row => payload ?? row.Payload)
@@ -219,16 +221,26 @@ internal sealed class DeadJobs<TDb>(
         row.DeadAt!.Value, TraceId(row));
 
     protected override Type? PayloadType(JobRow row) =>
-        definitions.FirstOrDefault(job => job.Module == Module && job.Name == row.Name)?.ArgsType;
+        Definition(row.Name)?.ArgsType;
 
-    protected override Task<int> Update(IQueryable<JobRow> rows, DateTimeOffset now, string? payload, CancellationToken cancellationToken) =>
-        rows.ExecuteUpdateAsync(
+    /// <remarks>Whoever tries it again wants it to run, however late it is.</remarks>
+    protected override Task<int> Update(IQueryable<JobRow> rows, DateTimeOffset now, string? name, string? payload, CancellationToken cancellationToken)
+    {
+        // Other arguments can be about something else.
+        var key = payload is not null && Definition(name) is { Key: { } keyOf, ArgsType: { } type }
+            ? keyOf(JsonSerializer.Deserialize(payload, type, StoredJson.Options)!) : null;
+        return rows.ExecuteUpdateAsync(
             set => set
                 .SetProperty(row => row.Args, row => payload ?? row.Args)
+                .SetProperty(row => row.Key, row => payload == null ? row.Key : key)
+                .SetProperty(row => row.ExpiresAt, (DateTimeOffset?)null)
                 .SetProperty(row => row.DeadAt, (DateTimeOffset?)null)
                 .SetProperty(row => row.Attempts, 0)
                 .SetProperty(row => row.DueAt, now)
                 .SetProperty(row => row.Failure, (string?)null)
                 .SetProperty(row => row.FailureKind, (string?)null),
             cancellationToken);
+    }
+
+    private JobDefinition? Definition(string? name) => definitions.FirstOrDefault(job => job.Module == Module && job.Name == name);
 }

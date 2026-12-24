@@ -21,7 +21,8 @@ public static class OperationsEndpoints
     };
 
     /// <summary>
-    /// Shows the queues of all modules, and lets events and jobs that were given up be seen, tried again, corrected and discarded.
+    /// Shows the queues of all modules, lets events and jobs that were given up be seen, tried again, corrected and discarded, and lets
+    /// recurring jobs be paused, resumed and run at once.
     /// The answers have the data of events and jobs in them, whatever that is, so <typeparamref name="TPolicy"/> has to be strict.
     /// </summary>
     /// <typeparam name="TPolicy">Who may use them. Everyone else gets a 403.</typeparam>
@@ -30,7 +31,8 @@ public static class OperationsEndpoints
     /// <remarks>
     /// <c>{module}/events/dead</c> and <c>{module}/jobs/dead</c> list dead work, <c>…/groups</c> counts it, <c>…/retry</c> and
     /// <c>…/discard</c> take a <see cref="DeadFilter"/>, and <c>…/{id}/retry</c> takes an optional <c>payload</c>. <c>queues</c>
-    /// counts the work of every queue. They are not in the OpenAPI document.
+    /// counts the work of every queue. <c>{module}/schedules</c> lists the recurring jobs, and <c>…/{job}/pause</c>, <c>…/resume</c> and
+    /// <c>…/trigger</c> change them. They are not in the OpenAPI document.
     /// </remarks>
     public static RouteGroupBuilder MapRyoikiOperations<TPolicy>(this IEndpointRouteBuilder endpoints, string prefix)
         where TPolicy : class, IPolicy
@@ -52,7 +54,20 @@ public static class OperationsEndpoints
                     : Task.FromResult(new Result<T>(new Error.NotFound("module"))));
         }
 
+        const string schedules = "{module}/schedules";
+        MapSchedules("GET", schedules, async (http, all) => new Result<IReadOnlyList<Schedule>>(await all.List(http.RequestAborted)));
+        MapSchedules("POST", $"{schedules}/{{job}}/pause", ChangeJob((all, job, token) => all.Pause(job, token)));
+        MapSchedules("POST", $"{schedules}/{{job}}/resume", ChangeJob((all, job, token) => all.Resume(job, token)));
+        MapSchedules("POST", $"{schedules}/{{job}}/trigger", ChangeJob((all, job, token) => all.Trigger(job, token)));
         return group;
+
+        void MapSchedules<T>(string verb, string route, Func<HttpContext, ISchedules, Task<Result<T>>> run) where T : notnull => Map(verb, route, http =>
+            http.RequestServices.GetServices<ISchedules>().FirstOrDefault(all => all.Module == (string?)http.GetRouteValue("module")) is { } found
+                ? run(http, found)
+                : Task.FromResult(new Result<T>(new Error.NotFound("module"))));
+
+        static Func<HttpContext, ISchedules, Task<Result<Success>>> ChangeJob(Func<ISchedules, string, CancellationToken, Task<Result>> change) =>
+            async (http, all) => (await change(all, (string)http.GetRouteValue("job")!, http.RequestAborted)).AsResult();
 
         // The policy is not a filter of the group, because it has to be asked however these are mapped.
         void Map<T>(string verb, string route, Func<HttpContext, Task<Result<T>>> run) where T : notnull => group.MapMethods(route, [verb], async http =>

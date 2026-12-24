@@ -466,6 +466,31 @@ public sealed class CatalogTests(Postgres postgres)
             .EnumerateArray().Single(queue => queue.GetProperty("module").GetString() == module && queue.GetProperty("name").GetString() == name);
     }
 
+    [Fact]
+    public async Task The_reminder_of_a_draft_moves_with_it_until_the_order_is_placed()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var client = shop.For(_customer);
+        await Listed(shop.For(Guid.NewGuid(), "staff"), "A-1", stock: 1);
+        var order = await client.Open();
+        Assert.Equal((1.0, ""), await Reminder());
+
+        shop.Clock.Advance(TimeSpan.FromHours(6));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await Add(client, order, "A-1", 2)).StatusCode);
+        Assert.Equal((1.0, ""), await Reminder());
+        (await Add(client, order, "A-1", 1)).EnsureSuccessStatusCode();
+        Assert.Equal((1.25, ""), await Reminder());
+
+        (await client.Place(order)).EnsureSuccessStatusCode();
+        Assert.Equal((1.25, "cancelled"), await Reminder());
+
+        async Task<(double Days, string Skipped)> Reminder()
+        {
+            var due = await shop.Scalar<DateTime>("SELECT due_at FROM orders.jobs WHERE name = 'remind-of-draft'");
+            return ((due - ShopApp.Start).TotalDays, await shop.Scalar<string>("SELECT coalesce(failure_kind, '') FROM orders.jobs WHERE name = 'remind-of-draft'"));
+        }
+    }
+
     private static Task<HttpResponseMessage> List(HttpClient client, string sku, decimal price = 10, int stock = 10) =>
         client.PostAsJsonAsync("/products", new { sku, name = "Beans", category = "Coffee", price, stock }, Token);
 

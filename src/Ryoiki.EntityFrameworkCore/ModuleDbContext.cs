@@ -18,6 +18,9 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
     /// <summary>Much longer than any execution strategy keeps trying.</summary>
     private static readonly TimeSpan CommitExpiry = TimeSpan.FromHours(1);
 
+    /// <summary>What the next commit does to jobs that are already waiting, in this order.</summary>
+    private readonly List<JobChange> _changes = [];
+
     private int _queued;
 
     /// <summary>The module's name, also its database schema.</summary>
@@ -62,8 +65,17 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
     private async Task Save(CancellationToken cancellationToken)
     {
         // Inside a transaction of the caller nothing is committed yet, and only the caller can try again.
-        if (!Database.CreateExecutionStrategy().RetriesOnFailure || Database.CurrentTransaction is not null
-            || Database.GetEnlistedTransaction() is not null || Transaction.Current is not null || !ChangeTracker.HasChanges())
+        var strategy = Database.CreateExecutionStrategy();
+        if (Database.CurrentTransaction is not null || Database.GetEnlistedTransaction() is not null || Transaction.Current is not null)
+        {
+            var added = Added();
+            await SaveChangesAsync(cancellationToken);
+            await ChangeJobs(added);
+            _changes.Clear();
+            return;
+        }
+
+        if (_changes.Count == 0 && (!strategy.RetriesOnFailure || !ChangeTracker.HasChanges()))
         {
             await SaveChangesAsync(cancellationToken);
             return;
@@ -71,7 +83,7 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
 
         // Something that nobody else can have saved. An inbox row would not do: another worker may handle the same event.
         var queued = ChangeTracker.Entries<QueueRow>().FirstOrDefault(entry => entry.State == EntityState.Added)?.Entity;
-        var marker = queued is not null ? null : new WorkKey
+        var marker = queued is not null || !strategy.RetriesOnFailure ? null : new WorkKey
         {
             Scope = CommitScope,
             Key = $"{Guid.NewGuid():N}",
@@ -82,18 +94,36 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
             Set<WorkKey>().Add(marker);
         }
 
-        try
+        if (_changes.Count > 0)
         {
-            await SaveChangesAsync(cancellationToken);
-        }
-        catch (DbUpdateException)
-        {
-            if (!await IsSaved())
-            {
-                throw;
-            }
-
+            // Accepted at the end, because a second try has to save everything again.
+            var added = Added();
+            await strategy.ExecuteInTransactionAsync(
+                async token =>
+                {
+                    await SaveChangesAsync(acceptAllChangesOnSuccess: false, token);
+                    await ChangeJobs(added);
+                },
+                _ => IsSaved(),
+                cancellationToken);
             ChangeTracker.AcceptAllChanges();
+            _changes.Clear();
+        }
+        else
+        {
+            try
+            {
+                await SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException)
+            {
+                if (!await IsSaved())
+                {
+                    throw;
+                }
+
+                ChangeTracker.AcceptAllChanges();
+            }
         }
 
         if (marker is not null)
@@ -107,11 +137,28 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
             JobRow => Set<JobRow>().AnyAsync(row => row.Id == queued.Id, cancellationToken),
             _ => Set<WorkKey>().AnyAsync(row => row.Scope == marker!.Scope && row.Key == marker.Key, cancellationToken),
         };
+
+        Guid[] Added() => _changes.Count == 0 ? [] : [.. AddedJobs().Select(entry => entry.Entity.Id)];
+
+        // After the rest, so that a conflict changes nothing even if the caller goes on with its transaction. What this unit of work
+        // queues itself is already as it should be.
+        async Task ChangeJobs(Guid[] added)
+        {
+            // Always in the same order, so that two commits do not wait for each other. Those about the same jobs stay as they came.
+            foreach (var change in _changes.OrderBy(change => change.Job, StringComparer.Ordinal).ThenBy(change => change.Key, StringComparer.Ordinal))
+            {
+                var waiting = Set<JobRow>().Where(row => row.Name == change.Job && row.Key == change.Key && !added.Contains(row.Id)).Waiting(change.At);
+                await (change.Due is { } due
+                    ? waiting.Move(due, change.ExpiresAt, cancellationToken)
+                    : waiting.Skip(change.At, WaitingJobs.Cancelled, "Cancelled.", cancellationToken));
+            }
+        }
     }
 
     public void Discard()
     {
         Children.Clear();
+        _changes.Clear();
 
         // At any other time children wait, because they may still move. Now they go with their parent, or the next load would
         // find them as they were.
@@ -128,6 +175,7 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
     public void Reset()
     {
         Children.Clear();
+        _changes.Clear();
         ChangeTracker.Clear();
     }
 
@@ -143,7 +191,8 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
         DueAt = at,
     });
 
-    internal void Schedule(string job, object? args, DateTimeOffset due, DateTimeOffset at) => Set<JobRow>().Add(new JobRow
+    internal void Schedule(
+        string job, object? args, DateTimeOffset due, DateTimeOffset at, string? key = null, DateTimeOffset? expires = null) => Set<JobRow>().Add(new JobRow
     {
         Id = NextId(at),
         Name = job,
@@ -151,7 +200,31 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
         TraceParent = Telemetry.TraceParent,
         CreatedAt = at,
         DueAt = due,
+        Key = key,
+        ExpiresAt = expires,
     });
+
+    internal void Cancel(string job, string key, DateTimeOffset at)
+    {
+        foreach (var entry in AddedJobs().Where(entry => entry.Entity.Name == job && entry.Entity.Key == key).ToList())
+        {
+            entry.State = EntityState.Detached;
+        }
+
+        _changes.Add(new(job, key, at));
+    }
+
+    internal void Reschedule(string job, string key, DateTimeOffset due, DateTimeOffset? expires, DateTimeOffset at)
+    {
+        foreach (var row in AddedJobs().Select(entry => entry.Entity).Where(row => row.Name == job && row.Key == key))
+        {
+            (row.DueAt, row.ExpiresAt) = (due, expires);
+        }
+
+        _changes.Add(new(job, key, at, due, expires));
+    }
+
+    private IEnumerable<EntityEntry<JobRow>> AddedJobs() => ChangeTracker.Entries<JobRow>().Where(entry => entry.State == EntityState.Added);
 
     /// <summary>
     /// A version 7 GUID that also sorts in the order of this unit of work. Everything one decision raises has the same
@@ -286,4 +359,8 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
         char.IsUpper(c) && i > 0 && (!char.IsUpper(name[i - 1]) || (i + 1 < name.Length && char.IsLower(name[i + 1])))
             ? "_" + char.ToLowerInvariant(c)
             : char.ToLowerInvariant(c).ToString()));
+
+    /// <param name="At">When this was decided.</param>
+    /// <param name="Due">Null to cancel them.</param>
+    private sealed record JobChange(string Job, string Key, DateTimeOffset At, DateTimeOffset? Due = null, DateTimeOffset? ExpiresAt = null);
 }

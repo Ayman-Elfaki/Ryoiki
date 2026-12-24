@@ -47,6 +47,11 @@ public sealed record DeadWorkGroup(string Module, string Path, DeadGroup Group)
     public string Key => $"{Path} {Group.Name} {Group.Kind}";
 }
 
+public sealed record ModuleSchedule(string Module, Schedule Schedule)
+{
+    public string Path => $"/ops/{Module}/schedules/{Uri.EscapeDataString(Schedule.Job)}";
+}
+
 public sealed record DeliveredEvent(DateTimeOffset At, string Name, int Version, string Payload, string Outcome, string? Reason);
 
 public sealed record OldEvent(OrderId Order);

@@ -14,6 +14,8 @@ Nothing has been published yet. Until 1.0, any version may break.
 - What failed is tried again up to 20 % later than `WorkerOptions.RetryDelay` says. Set `Jitter = 0` for the exact time.
 - `EventEnvelope` has `Attempt` and `IsLast`, and an `IEventTransport` that runs handlers itself calls
   `EventSubscription.Handle` instead of `Deliver`. One that wraps another transport has to pass on `GiveUp` as well.
+- `IJobScheduler` has the new methods `Cancel` and `Reschedule`, and `Enqueue` takes a `key` and an `expires`. This only concerns your
+  own implementations.
 - More code that used to compile and then failed is rejected:
   - a feature with a `Query`, or a `Verb.Get` one, that returns a `Decision` or takes an `IJobScheduler` (RYK010);
   - a cron expression that cannot be run, and two features with the same verb and route (RYK010);
@@ -115,6 +117,11 @@ Nothing has been published yet. Until 1.0, any version may break.
 - `[RetryOnConflict]` runs a feature again when someone else was faster.
 - `IDeadWork` lists, groups, retries, corrects and discards events and jobs that were given up, and
   `app.MapRyoikiOperations<TPolicy>("/ops")` does so over HTTP. `WorkerOptions.KeepDead` deletes them after a while.
+- `[Job(Key = nameof(Args.Order))]` generates `Cancel` and `Reschedule` for jobs that still wait. They take part in the commit of the
+  handler that calls them.
+- `[Job]` has `Unique` and `UniqueFor`, so that jobs with one key do not repeat the same work, `ExpiresAfter` for work that is
+  pointless when it is late, and a `TimeZone` for `Cron`.
+- `ISchedules` lists, pauses, resumes and triggers recurring jobs, and so does `MapRyoikiOperations`.
 - The metrics `ryoiki.queue.waiting` and `ryoiki.queue.dead`.
 
 ### Fixed

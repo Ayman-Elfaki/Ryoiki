@@ -245,6 +245,44 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(type, "is recurring, so nothing could supply its Args");
         }
 
+        var timeZone = attribute.Named<string>("TimeZone");
+        if (timeZone is not null && (cron is null || string.IsNullOrWhiteSpace(timeZone)))
+        {
+            return Fail(type, cron is null ? "has a TimeZone without a Cron that it is for" : "has a TimeZone without a name");
+        }
+
+        if (!Lasts("UniqueFor", out var uniqueFor) || !Lasts("ExpiresAfter", out var expiresAfter))
+        {
+            return null;
+        }
+
+        if (expiresAfter > TimeSpan.Zero && _message is null && (cron ?? every) is null)
+        {
+            return Fail(type, "has an ExpiresAfter, but neither Args nor a schedule, so nothing says when its time is");
+        }
+
+        JobKeyModel? key = null;
+        if (attribute.Named<string>("Key") is { } name)
+        {
+            if (_message?.PublicProperties().FirstOrDefault(property => property.Name == name) is not { } property)
+            {
+                return Fail(type, _message is null
+                    ? "has a Key but no Args that it could be in"
+                    : $"has the Key '{name}', but its Args have no such property. Use nameof(Args.…)");
+            }
+
+            if (!IsKey(property.Type))
+            {
+                return Fail(type, $"cannot use '{name}' as its Key. It must be an ID, a string, a Guid, a whole number, an enum or a [Value] of one of these, and never null, so that the same key is always written the same way");
+            }
+
+            key = new(property.Name.Escaped(), property.Type.FullName(), attribute.Named<bool>("Unique"), uniqueFor.Ticks);
+        }
+        else if (attribute.Named<bool>("Unique") || uniqueFor > TimeSpan.Zero)
+        {
+            return Fail(type, $"sets {(uniqueFor > TimeSpan.Zero ? "UniqueFor" : "Unique")} without a Key that says which jobs are the same");
+        }
+
         return Background(Handle()) is { } model
             ? model with
             {
@@ -254,9 +292,34 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 EveryTicks = interval.Ticks,
                 Queue = queue,
                 ArgsArePublic = _message?.IsPublic() ?? false,
+                TimeZone = timeZone,
+                Key = key,
+                ExpiresAfterTicks = expiresAfter.Ticks,
             }
             : null;
+
+        bool Lasts(string property, out TimeSpan duration)
+        {
+            duration = TimeSpan.Zero;
+            var text = attribute.Named<string>(property);
+            if (text is null || Duration.TryParse(text, out duration))
+            {
+                return true;
+            }
+
+            Fail(type, $"has an invalid {property} '{text}'. {Duration.Format}");
+            return false;
+        }
     }
+
+    /// <summary>Whether equal values are always written the same way, which is not so for decimals or times.</summary>
+    private static bool IsKey(ITypeSymbol type) => type.NullableAnnotation != NullableAnnotation.Annotated && type switch
+    {
+        { TypeKind: TypeKind.Enum } => true,
+        { SpecialType: SpecialType.System_String or (>= SpecialType.System_SByte and <= SpecialType.System_UInt64) } => true,
+        _ => type.Has("IdAttribute") || type.FullName() == "global::System.Guid"
+            || (type.Attribute("ValueAttribute`1") is { AttributeClass.TypeArguments: [var primitive] } && IsKey(primitive)),
+    };
 
     /// <summary>The behaviors that a type's own attributes stand for.</summary>
     public static IEnumerable<string>? Behaviors(INamedTypeSymbol type, Action<ISymbol, string>? report)

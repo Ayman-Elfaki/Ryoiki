@@ -31,6 +31,27 @@ public static partial class ExpireDrafts
 }
 
 /// <summary>
+/// Waits until nothing has been added to a new draft for a day. Adding a product moves it, and placing the order cancels it. After another day
+/// the customer has probably decided, so if nobody worked for that long there is no point in it any more.
+/// </summary>
+[Job("remind-of-draft", Key = nameof(Args.Order), ExpiresAfter = "1.00:00:00")]
+public static partial class RemindOfDraft
+{
+    public static readonly TimeSpan Patience = TimeSpan.FromDays(1);
+
+    public sealed record Args(OrderId Order);
+
+    static void Handle(Args args, [Load] Order? order, ILoggerFactory loggers)
+    {
+        // It may be gone in another way, such as into another draft.
+        if (order is Order.Draft { Customer: var customer })
+        {
+            loggers.CreateLogger("Shop.Receipts").LogInformation("Reminded {Customer} of the draft {Order}.", customer, args.Order);
+        }
+    }
+}
+
+/// <summary>
 /// Any number of drafts may hold the product, and an event handler commits all or nothing. So it leaves them to a job.
 /// </summary>
 [On]

@@ -148,10 +148,27 @@ internal static class HandlerEmitter
                 code.Line("/// <summary>Queues this job in the current unit of work. It runs once the change is committed and the time has come.</summary>");
                 using (code.Block($"{(model.ArgsArePublic ? "public" : "internal")} static void Enqueue(global::Ryoiki.IJobScheduler scheduler, {model.Message} args, global::System.DateTimeOffset due)"))
                 {
-                    code.Line($"scheduler.Enqueue({model.JobName.Literal()}, args, due);");
+                    code.Line($"scheduler.Enqueue({model.JobName.Literal()}, args, due{(model.Key is null ? "" : $", {Key($"args.{model.Key.Property}")}")}{Expires()});");
                 }
 
                 code.Line();
+                if (model.Key is not null)
+                {
+                    code.Line("/// <summary>Skips the jobs with this key that have not started, or that wait for another attempt, once the change is committed. What already runs goes on.</summary>");
+                    using (code.Block($"{(model.ArgsArePublic ? "public" : "internal")} static void Cancel(global::Ryoiki.IJobScheduler scheduler, {model.Key.Type} key)"))
+                    {
+                        code.Line($"scheduler.Cancel({model.JobName.Literal()}, {Key("key")});");
+                    }
+
+                    code.Line();
+                    code.Line("/// <summary>Moves the jobs that <c>Cancel</c> would skip to another time. Does nothing if there are none.</summary>");
+                    using (code.Block($"{(model.ArgsArePublic ? "public" : "internal")} static void Reschedule(global::Ryoiki.IJobScheduler scheduler, {model.Key.Type} key, global::System.DateTimeOffset due)"))
+                    {
+                        code.Line($"scheduler.Reschedule({model.JobName.Literal()}, {Key("key")}, due{Expires()});");
+                    }
+
+                    code.Line();
+                }
             }
 
             using (code.Block($"internal static async {TaskOf}<{Delivery}> Run(global::System.IServiceProvider services, string? args, {Token})"))
@@ -161,16 +178,37 @@ internal static class HandlerEmitter
                     ReadArguments();
                 }
 
-                Body(code, model, module, commits: true, error => $"{Delivery}.From({error})", []);
-                code.Line(module.Database is null
-                    ? $"return new {Delivery}.Done();"
-                    : $"return {Delivery}.From(await {UnitOfWork(module)}.Commit(cancellationToken));");
+                if (model.Key is { UniqueForTicks: > 0 } key && module.Database is not null)
+                {
+                    code.Line($"return await global::Ryoiki.EntityFrameworkCore.JobRuns.Once({Resolve(module.Database.FullName)}, {model.JobName.Literal()}, {Key($"message.{key.Property}")}, global::System.TimeSpan.FromTicks({key.UniqueForTicks}L), {Resolve("global::System.TimeProvider")}, () => Execute(services, message, cancellationToken), cancellationToken);");
+                }
+                else
+                {
+                    Body(code, model, module, commits: true, error => $"{Delivery}.From({error})", []);
+                    code.Line(module.Database is null
+                        ? $"return new {Delivery}.Done();"
+                        : $"return {Delivery}.From(await {UnitOfWork(module)}.Commit(cancellationToken));");
+                }
+            }
+
+            if (model.Key?.UniqueForTicks > 0 && module.Database is not null)
+            {
+                code.Line();
+                using (code.Block($"private static async {TaskOf}<{Delivery}> Execute(global::System.IServiceProvider services, {model.Message} message, {Token})"))
+                {
+                    Body(code, model, module, commits: true, error => $"{Delivery}.From({error})", []);
+                    code.Line($"return new {Delivery}.Done();");
+                }
             }
 
             GaveUp(code, model, "string? args", ReadArguments);
         }
 
         return code.ToString();
+
+        static string Key(string value) => $"global::Ryoiki.JobKey.Of({value})";
+
+        string Expires() => model.ExpiresAfterTicks == 0 ? "" : $", expires: due + global::System.TimeSpan.FromTicks({model.ExpiresAfterTicks}L)";
 
         void ReadArguments()
         {

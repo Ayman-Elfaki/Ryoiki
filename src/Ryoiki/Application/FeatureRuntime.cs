@@ -249,17 +249,24 @@ public static class FeatureRuntime
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class QueuedJobs : IJobScheduler
 {
-    private readonly List<(string Job, object? Args, DateTimeOffset Due)> _jobs = [];
+    /// <summary>In order, because a job can be queued after others with the same key were cancelled.</summary>
+    private readonly List<Action<IJobScheduler>> _calls = [];
 
-    public void Enqueue(string job, object? args, DateTimeOffset due) => _jobs.Add((job, args, due));
+    public void Enqueue(string job, object? args, DateTimeOffset due, string? key = null, DateTimeOffset? expires = null) =>
+        _calls.Add(scheduler => scheduler.Enqueue(job, args, due, key, expires));
+
+    public void Cancel(string job, string key) => _calls.Add(scheduler => scheduler.Cancel(job, key));
+
+    public void Reschedule(string job, string key, DateTimeOffset due, DateTimeOffset? expires = null) =>
+        _calls.Add(scheduler => scheduler.Reschedule(job, key, due, expires));
 
     public void MoveTo(IJobScheduler scheduler)
     {
-        foreach (var (job, args, due) in _jobs)
+        foreach (var call in _calls)
         {
-            scheduler.Enqueue(job, args, due);
+            call(scheduler);
         }
 
-        _jobs.Clear();
+        _calls.Clear();
     }
 }

@@ -57,7 +57,7 @@ Register your own after `AddRyoiki(...)` to replace a default.
 | `ICurrentUser` | The `sub` or name identifier claim of the request | Use another identity |
 | `IErrorMapper` | Problem details, as listed in [Concepts](concepts.md) | Change responses |
 | `IEventTransport` | Runs handlers in this process | Send events through a broker |
-| `IJobScheduler`, keyed by module | The module's `jobs` table | Use another scheduler |
+| `IJobScheduler`, keyed by module | The module's `jobs` table | Use another scheduler. What has a `Unique`, `UniqueFor` or `ExpiresAfter` relies on the table |
 | `IAggregateStore<TAggregate, TId>` | EF Core rows | Store one aggregate differently |
 | `TimeProvider` | The system clock | Test |
 

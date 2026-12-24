@@ -84,9 +84,45 @@
     }
 }
 
+@if (_schedules is { Count: > 0 })
+{
+    <h2>Schedules</h2>
+    <div class="scroll">
+        <table class="grid">
+            <thead><tr><th>Module</th><th>Job</th><th>Runs</th><th>Last</th><th>Next</th><th><span class="hidden">Actions</span></th></tr></thead>
+            <tbody>
+                @foreach (var recurring in _schedules)
+                {
+                    var schedule = recurring.Schedule;
+                    <tr @key="recurring.Path">
+                        <td>@recurring.Module</td>
+                        <td>@schedule.Job</td>
+                        <td>@(schedule.Cron is null ? $"every {schedule.Every}" : $"{schedule.Cron} {schedule.TimeZone ?? "UTC"}")</td>
+                        <td>@schedule.LastDone?.ToString("MM-dd HH:mm:ss")</td>
+                        <td>@if (schedule.PausedAt is null) { @schedule.Next?.ToString("MM-dd HH:mm:ss") } else { <BbBadge Variant="BadgeVariant.SoftWarning">Paused</BbBadge> }</td>
+                        <td>
+                            <div class="actions">
+                                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Disabled="IsBusy" AriaLabel="@($"Run {schedule.Job} now")" OnClick="@(() => Change(recurring, "trigger", $"{schedule.Job} runs now."))">Run now</BbButton>
+                                @if (schedule.PausedAt is null)
+                                {
+                                    <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Disabled="IsBusy" AriaLabel="@($"Pause {schedule.Job}")" OnClick="@(() => Change(recurring, "pause", $"{schedule.Job} is paused."))">Pause</BbButton>
+                                }
+                                else
+                                {
+                                    <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Disabled="IsBusy" AriaLabel="@($"Resume {schedule.Job}")" OnClick="@(() => Change(recurring, "resume", $"{schedule.Job} goes on."))">Resume</BbButton>
+                                }
+                            </div>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
 @if (_refused is { } refused)
 {
-    <h2>Dead work</h2>
+    <h2>Schedules and dead work</h2>
     <Refusal Problem="refused" Hint="It shows the data of all customers, so only staff may see it. Switch to Sam at the top." />
 }
 else if (_groups is { Count: > 0 })
@@ -166,7 +202,7 @@ else if (_groups is { Count: > 0 })
 }
 
 <Behind>
-    <Part Name="MapRyoikiOperations" File="Shop.Host/Program.cs">Lists dead work by cause, tries it again, corrects its data and discards it. A policy decides who may do that.</Part>
+    <Part Name="MapRyoikiOperations" File="Shop.Host/Program.cs">Lists dead work by cause, tries it again, corrects its data and discards it. Pauses recurring jobs and runs them at once. A policy decides who may do that.</Part>
     <Part Name="Outbox and jobs" File="Shop.Host/Demo/DemoEndpoints.cs">Events and jobs are rows, saved in the same commit as the decision that caused them. Work that keeps failing is given up and stays as dead. The latest of each queue is only shown in development.</Part>
     <Part Name="IEventTransport" File="Shop.Host/Demo/DemoServices.cs">Replaced by one that also writes down each delivery. One for a message broker would take the same place.</Part>
     <Part Name="TimeProvider" File="Shop.Host/Demo/DemoServices.cs">Ryoiki asks it for the time everywhere, so a clock that can be moved is enough to test three days.</Part>
@@ -180,6 +216,7 @@ else if (_groups is { Count: > 0 })
     private IReadOnlyList<WorkQueue>? _queues;
     private IReadOnlyList<DeliveredEvent>? _events;
     private string? _selected;
+    private IReadOnlyList<ModuleSchedule>? _schedules;
     private IReadOnlyList<DeadWorkGroup>? _groups;
     private IReadOnlyList<DeadItem> _dead = [];
     private Problem? _refused;
@@ -200,7 +237,7 @@ else if (_groups is { Count: > 0 })
         Problem = clock.Problem;
         if (!clock.Ok)
         {
-            (_clock, _queues, _events, _groups, _refused) = (null, null, null, null, null);
+            (_clock, _queues, _events, _schedules, _groups, _refused) = (null, null, null, null, null, null);
             return;
         }
 
@@ -208,7 +245,30 @@ else if (_groups is { Count: > 0 })
         _health = (await Shop.Get("/health")).Body;
         _queues = await Shop.Get("/demo/queues") is { Ok: true } queues ? queues.Read<IReadOnlyList<WorkQueue>>() : _queues;
         _events = await Shop.Get("/demo/events") is { Ok: true } events ? events.Read<IReadOnlyList<DeliveredEvent>>() : _events;
-        await LoadDead();
+        if (await LoadSchedules())
+        {
+            await LoadDead();
+        }
+    }
+
+    /// <summary>False if this user may not see them. The same goes for dead work then.</summary>
+    private async Task<bool> LoadSchedules()
+    {
+        List<ModuleSchedule> all = [];
+        foreach (var module in _queues?.Select(queue => queue.Module).Distinct() ?? [])
+        {
+            var schedules = await Shop.Get($"/ops/{module}/schedules");
+            if (!schedules.Ok)
+            {
+                (_refused, _schedules, _groups, _dead) = (schedules.Problem, null, null, []);
+                return false;
+            }
+
+            all.AddRange(schedules.Read<IReadOnlyList<Schedule>>().Select(schedule => new ModuleSchedule(module, schedule)));
+        }
+
+        (_refused, _schedules) = (null, all);
+        return true;
     }
 
     private async Task LoadDead()
@@ -233,6 +293,8 @@ else if (_groups is { Count: > 0 })
             ? dead.Read<Page<DeadItem>>().Items
             : [];
     }
+
+    private Task Change(ModuleSchedule recurring, string what, string done) => Do(() => Shop.Post($"{recurring.Path}/{what}", null), done);
 
     private Task Advance(int hours, string done) => Do(() => Shop.Post("/demo/clock", new { Hours = hours }), done);
 

@@ -15,8 +15,12 @@ public static partial class OpenOrder
 
     public sealed record Response(OrderId Id);
 
-    static Decision<Order.Draft> Handle(Command command, ICurrentUser user, TimeProvider clock) =>
-        Order.Open(OrderId.New(), user.Id<CustomerId>(), command.ShipTo, clock.GetUtcNow());
+    static Decision<Order.Draft> Handle(Command command, ICurrentUser user, IJobScheduler jobs, TimeProvider clock)
+    {
+        var (id, now) = (OrderId.New(), clock.GetUtcNow());
+        RemindOfDraft.Enqueue(jobs, new RemindOfDraft.Args(id), now + RemindOfDraft.Patience);
+        return Order.Open(id, user.Id<CustomerId>(), command.ShipTo, now);
+    }
 
     static Response Respond(Order.Draft order) => new(order.Id);
 }
@@ -36,7 +40,10 @@ public static partial class SaveDraft
         : new Error.NotFound("order");
 }
 
-/// <summary>Adds a product at its current price, which it asks the catalog for through its contract.</summary>
+/// <summary>
+/// Adds a product at its current price, which it asks the catalog for through its contract. If it is refused, the reminder stays where it
+/// is, because it is moved in the same commit.
+/// </summary>
 [Feature(Verb.Post, "/orders/{id}/products")]
 public static partial class AddProduct
 {
@@ -45,13 +52,17 @@ public static partial class AddProduct
     static DraftOwnedBy Mine(Command command, ICurrentUser user) => new(command.Id, user.Id<CustomerId>());
 
     static async Task<Decision<Order.Draft>> Handle(
-        Command command, [Load<DraftOwnedBy>] Order.Draft order, ICatalogLookup catalog, CancellationToken cancellationToken) =>
-        await catalog.Find(command.Sku, cancellationToken) switch
+        Command command, [Load<DraftOwnedBy>] Order.Draft order, ICatalogLookup catalog, IJobScheduler jobs, TimeProvider clock,
+        CancellationToken cancellationToken)
+    {
+        RemindOfDraft.Reschedule(jobs, order.Id, clock.GetUtcNow() + RemindOfDraft.Patience);
+        return await catalog.Find(command.Sku, cancellationToken) switch
         {
             null => new Error.NotFound("product"),
             var item when item.Stock < command.Quantity.Value => OrderErrors.OutOfStock,
             var item => order.Add(OrderLine.Create(OrderLineId.New(), item.Sku, command.Quantity, item.Price)),
         };
+    }
 }
 
 /// <summary>Adds lines in one go, at prices agreed elsewhere; the specification makes other people's orders look like they do not exist.</summary>
@@ -102,8 +113,11 @@ public static partial class PlaceOrder
 
     public sealed record Response(OrderId Id, DateTimeOffset PlacedAt);
 
-    static Decision<Order.Placed> Handle(Command command, [Load] Order.Draft order, TimeProvider clock) =>
-        order.Place(clock.GetUtcNow());
+    static Decision<Order.Placed> Handle(Command command, [Load] Order.Draft order, IJobScheduler jobs, TimeProvider clock)
+    {
+        RemindOfDraft.Cancel(jobs, order.Id);
+        return order.Place(clock.GetUtcNow());
+    }
 
     static Response Respond(Order.Placed order) => new(order.Id, order.PlacedAt);
 }

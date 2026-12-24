@@ -48,8 +48,8 @@ internal sealed class QueuePause(Breaker? breaker, TimeProvider clock)
             var now = clock.GetUtcNow();
             var pause = delivery.Pause;
 
-            // What still ran when the pause began says nothing about the time after it.
-            if (breaker is not null && _until <= now)
+            // What still ran when the pause began says nothing about the time after it, and neither does what was not meant to run.
+            if (breaker is not null && _until <= now && delivery is not Delivery.Done { IsExpected: true })
             {
                 _ended.Enqueue((now, delivery is not Delivery.Done));
                 while (_ended.Peek().At < now - breaker.Window)

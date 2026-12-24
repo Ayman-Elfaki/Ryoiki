@@ -96,9 +96,11 @@ The database is new at every start.
 | A new version of an event | `OrderPlacedV1` in the [contracts](Shop.Orders.Contracts/Orders.cs) | Lab, "An event from last year" |
 | A handler that decides about an aggregate | `CancelUnpaidOrder` in [Background](Shop.Orders/Background.cs) | Lab, "Three days later" |
 | `[Job]` queued by a handler | `RepriceDrafts` in [Background](Shop.Orders/Background.cs) | Lab, "Drafts follow the price" |
+| `[Job(Key = …)]`, `Cancel`, `Reschedule`, `ExpiresAfter` | `RemindOfDraft` in [Background](Shop.Orders/Background.cs), moved and cancelled by the [features](Shop.Orders/Features/Orders.cs) | Operations, jobs of orders, after placing an order |
 | `[Job(Queue = …)]`, `workers.Queue(…)` | `RepriceDrafts` in [Background](Shop.Orders/Background.cs), [Program](Shop.Host/Program.cs) | Lab, "Drafts follow the price" |
 | `[Job(Cron = …)]` | `ExpireDrafts` in [Background](Shop.Orders/Background.cs) | Operations, +31 days |
 | `[Job(Every = …)]` | `ReorderStock` in the [catalog](Shop.Catalog/Background.cs) | Decaf beans, one minute after the start |
+| `ISchedules` | [Program](Shop.Host/Program.cs), `MapRyoikiOperations` | Operations as Sam, pause and run now |
 | A list of decisions | `ExpireDrafts`, `ReorderStock` | The same |
 | Work that may run twice | `ReserveStock` in the [catalog](Shop.Catalog/Background.cs) | [CatalogTests](../../tests/Ryoiki.Integration.Tests/CatalogTests.cs) |
 | `[Workflow]` | `Fulfilment` in [Background](Shop.Orders/Background.cs) | An order, payment workflow |

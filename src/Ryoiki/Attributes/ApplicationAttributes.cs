@@ -118,8 +118,14 @@ public sealed class JobAttribute(string name) : Attribute
 {
     public string Name { get; } = name;
 
-    /// <summary>A five-field cron expression, in UTC.</summary>
+    /// <summary>A five-field cron expression, in UTC unless there is a <see cref="TimeZone"/>.</summary>
     public string? Cron { get; set; }
+
+    /// <summary>
+    /// The time zone of <see cref="Cron"/>, such as "Europe/Berlin". What falls into the hour that the clocks skip runs right after it,
+    /// and a fixed time in the hour that comes twice runs once.
+    /// </summary>
+    public string? TimeZone { get; set; }
 
     /// <summary>A fixed interval, such as "00:05:00", or "1.00:00:00" for a day.</summary>
     public string? Every { get; set; }
@@ -129,6 +135,29 @@ public sealed class JobAttribute(string name) : Attribute
     /// so that nothing else waits for it.
     /// </summary>
     public string? Queue { get; set; }
+
+    /// <summary>
+    /// The property of <c>Args</c> that says what the job is about, such as the ID of an order. Generates <c>Cancel</c> and
+    /// <c>Reschedule</c>, which find the waiting jobs by it.
+    /// </summary>
+    public string? Key { get; set; }
+
+    /// <summary>
+    /// Of the jobs with the same <see cref="Key"/> only the one that was queued last runs. The others are skipped, also those that would
+    /// have been tried again. What already runs goes on.
+    /// </summary>
+    public bool Unique { get; set; }
+
+    /// <summary>
+    /// After a job has succeeded, skips others with the same <see cref="Key"/> for this long, such as "01:00:00". One that fails does not
+    /// count.
+    /// </summary>
+    public string? UniqueFor { get; set; }
+
+    /// <summary>
+    /// How long after its time the job may still start, such as "00:10:00". After that it is skipped, or given up if it has failed before.
+    /// </summary>
+    public string? ExpiresAfter { get; set; }
 }
 
 /// <summary>

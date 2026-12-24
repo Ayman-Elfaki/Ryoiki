@@ -1,3 +1,7 @@
+using System.ComponentModel;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -31,6 +35,9 @@ public closed record Delivery
     {
         /// <summary>Why it was not handled but does not matter. See <see cref="Reaction.Skip"/>. Null if it was handled.</summary>
         public string? Skipped { get; init; }
+
+        /// <summary>Whether it was skipped because the job asks for that, for example with <see cref="JobAttribute.Unique"/>, and nothing failed.</summary>
+        public bool IsExpected { get; init; }
     }
 
     /// <summary>Could not be handled yet. Tried again later, until attempts run out.</summary>
@@ -182,6 +189,21 @@ public sealed record JobDefinition(
     /// <summary>The type of its arguments. Null if it has none.</summary>
     public Type? ArgsType { get; init; }
 
+    /// <summary>Whether it runs by itself, by <see cref="Cron"/> or <see cref="Every"/>.</summary>
+    public bool IsRecurring => Cron is not null || Every is not null;
+
+    /// <summary>The time zone of <see cref="Cron"/>. Null for UTC.</summary>
+    public string? TimeZone { get; init; }
+
+    /// <summary>Finds the <see cref="JobAttribute.Key"/> in the arguments. Null if the job has none.</summary>
+    public Func<object, string>? Key { get; init; }
+
+    /// <summary>See <see cref="JobAttribute.Unique"/>.</summary>
+    public bool Unique { get; init; }
+
+    /// <summary>See <see cref="JobAttribute.ExpiresAfter"/>. For a recurring job, because the others are queued with the time.</summary>
+    public TimeSpan? ExpiresAfter { get; init; }
+
     /// <summary>What <c>[OnError]</c> says on the job.</summary>
     public IReadOnlyList<FailureRule> OnError { get; init; } = [];
 
@@ -189,8 +211,36 @@ public sealed record JobDefinition(
     public Func<string?, Failure, IEvent?>? GaveUp { get; init; }
 }
 
-/// <summary>Queues background work in the current unit of work, so it is scheduled only if the commit succeeds.</summary>
+/// <summary>
+/// Queues background work in the current unit of work, so it is scheduled only if the commit succeeds. The same goes for changing what
+/// is already waiting. The generated methods of a job are easier to use.
+/// </summary>
 public interface IJobScheduler
 {
-    void Enqueue(string job, object? args, DateTimeOffset due);
+    /// <param name="key">What the job is about. See <see cref="JobAttribute.Key"/>.</param>
+    /// <param name="expires">When it is too late to start it.</param>
+    void Enqueue(string job, object? args, DateTimeOffset due, string? key = null, DateTimeOffset? expires = null);
+
+    /// <summary>Skips the jobs with this key that have not started, or that wait for another attempt. What already runs goes on.</summary>
+    void Cancel(string job, string key);
+
+    /// <summary>
+    /// Moves the jobs that <see cref="Cancel"/> would skip to another time. They have all their attempts then. Does nothing if there are none.
+    /// </summary>
+    /// <inheritdoc cref="Enqueue" path="/param[@name='expires']"/>
+    void Reschedule(string job, string key, DateTimeOffset due, DateTimeOffset? expires = null);
+}
+
+/// <summary>Writes down what a job is about. Used by generated code.</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public static class JobKey
+{
+    private const int MaxLength = 200;
+
+    /// <summary>The same text for the same value everywhere. A long one is replaced by its hash, so that it fits into its column.</summary>
+    public static string Of(object value)
+    {
+        var key = value is IFormattable formattable ? formattable.ToString(null, CultureInfo.InvariantCulture) : $"{value}";
+        return key.Length <= MaxLength && !key.Contains('\0') ? key : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+    }
 }

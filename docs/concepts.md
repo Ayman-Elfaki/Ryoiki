@@ -404,12 +404,17 @@ The class name of a handler is its identity. Renaming it while events are in fli
 
 ## Jobs
 
-`Cron` (five fields, UTC) and `Every` make a job recurring. Each occurrence is queued once across all hosts. The next
+`Cron` (five fields, in UTC unless there is a `TimeZone`) and `Every` make a job recurring. Each occurrence is queued once across all hosts. The next
 occurrence is always queued ahead, so if every host is down that one runs late; later ones are skipped. They are also skipped
 while a run is unfinished, so runs of a recurring job do not overlap, and one that fails is tried again before the schedule
 goes on. A job without either is queued through its generated `Enqueue` method and runs only if the surrounding change commits.
 
 Of the runs of a recurring job that were given up, only the last is kept as dead, until a later run succeeds.
+
+`[Job("...", Cron = "0 6 * * *", TimeZone = "Europe/Berlin")]` runs at six in Berlin all year. A time in the hour that the clocks
+skip in spring runs right after it, and a fixed time in the hour that comes twice in autumn runs once. A host whose workers are on does not
+start if it does not know the time zone. A container may need the package `tzdata`, and on Windows a name such as `Europe/Berlin`
+needs `InvariantGlobalization` to be off.
 
 Like events, jobs run **at least once**: a worker that dies between a job's commit and reporting it leaves the job to be run
 again. Make jobs idempotent. The usual pattern of loading what still needs work does that by itself.
@@ -421,9 +426,71 @@ A job is queued under its name, and a workflow's timeout under the names of the 
 whose name no host knows is retried, because another host may already have a newer version, and is then kept as dead. So
 after renaming or removing one, what was queued before ends up as dead, including the next occurrence of a recurring job.
 
+### Change your mind
+
+With a `Key`, a job can be found again while it waits:
+
+```csharp
+[Job("remind-to-pay", Key = nameof(Args.Invoice))]
+public static partial class RemindToPay
+{
+    public sealed record Args(InvoiceId Invoice, string Text);
+    // ...
+}
+
+RemindToPay.Enqueue(jobs, new(invoice.Id, "Please pay."), due);
+RemindToPay.Reschedule(jobs, invoice.Id, later);
+RemindToPay.Cancel(jobs, invoice.Id);
+```
+
+- All three apply in the same transaction as the decision of the handler. If it is refused or fails to commit, they do nothing.
+- `Cancel` and `Reschedule` are about every job of this name and key that has not started, or that waits for another attempt. What
+  already runs goes on, and what is dead stays dead. If there is none, they do nothing.
+- A cancelled job is kept as done, with the reason in `failure`. One that is moved has all its attempts again.
+- The key is an ID, a string, a `Guid`, a whole number, an enum or a `[Value]` of one of these. For several properties, make one that puts them
+  together: `public string Both => $"{Invoice}/{Customer}";`. Jobs that were queued before their class had a `Key` have none.
+
+### Run it once, or not too late
+
+| | |
+|---|---|
+| `Unique = true` | Of the jobs with one key only the one queued last runs. The others are skipped, also those that would have been tried again |
+| `UniqueFor = "01:00:00"` | After one has succeeded, others with its key are skipped for that long |
+| `ExpiresAfter = "00:10:00"` | A job that has not started that long after its time is skipped |
+
+`Unique` is for work that looks at the latest state anyway, such as writing an index after each change. If a new one always arrives
+before the last is due, none ever runs. A job that queues itself again counts too: the next one replaces every other that waits.
+
+`UniqueFor` is for work that several sides ask for. Success is recorded in the same commit as what the job decides, so of two that run
+at the same moment only one saves its decision. One that fails does not count. As ever, a call to another system is not part of that commit and can happen
+twice.
+
+`ExpiresAfter` also works for recurring jobs, and `Reschedule` starts the time anew. A job that has already failed and is still waiting when its time is over is
+dead instead of skipped, and raises its `GaveUp` event. A job that never started raises none.
+
+### Pause a schedule
+
+`ISchedules`, one for each module, lists its recurring jobs and stops them for a while, on all hosts and also after a restart:
+
+```csharp
+var schedules = all.Single(schedules => schedules.Module == "billing"); // IEnumerable<ISchedules> all
+
+await schedules.List();                 // when each one runs next, and when it last succeeded
+await schedules.Pause("send-invoices");
+await schedules.Resume("send-invoices");
+await schedules.Trigger("send-invoices"); // now, and again at its usual time
+```
+
+While a job is paused its runs are skipped, and they are not made up for later. `Trigger` works then as well. It is refused while a
+run is due or unfinished, because runs of a recurring job do not overlap. If two people trigger it at the same moment, one run may do for both. [`MapRyoikiOperations`](#dead-work) does the same over HTTP.
+
+### How long a job may take
+
 A job must finish within its lease (`WorkerOptions.LeaseDuration`, one minute by default, starting when the job does). Then its
 `CancellationToken` is cancelled and it is tried again later, maybe by another worker. The same goes for an event, whose
 handlers share one lease. A handler that used it up goes last the next time, so that the others get their turn.
+
+### Queues
 
 The jobs of a module run one after another on a host. For work that takes long, or that depends on something slow, name a queue:
 
@@ -534,6 +601,7 @@ await jobs.Discard(new() { Until = lastMonth });                   // deletes it
 - Corrected data is checked more strictly than what is stored: values follow their rules, and nothing may be missing, unknown or
   there twice, and a time needs its offset. It is refused if nothing in this process knows how to read it.
 - What is given up again raises its `GaveUp` event again.
+- A job that is tried again no longer expires.
 - Discarding tells nobody. A workflow whose timeout is discarded waits for it forever.
 
 The same over HTTP, for a tool or a page of your own:
@@ -550,6 +618,8 @@ app.MapRyoikiOperations<OperationsTeam>("/ops");
 | `POST /ops/billing/jobs/dead/retry` | Takes a filter, such as `{ "kind": "bank.closed" }`, and answers with a `count` |
 | `POST /ops/billing/jobs/dead/discard` | The same |
 | `POST /ops/billing/jobs/dead/{id}/retry` | Takes nothing, or `{ "payload": { … } }` with all of the corrected data |
+| `GET /ops/billing/schedules` | The recurring jobs. See [Pause a schedule](#pause-a-schedule) |
+| `POST /ops/billing/schedules/{job}/pause` | Also `resume` and `trigger`. Answers 204, or 409 if it cannot be triggered now |
 
 With `events` instead of `jobs` they are about events. The [policy](#features) is not optional, because the answers contain
 whatever is in the data. The result is a `RouteGroupBuilder`, so you can add `RequireAuthorization` or a rate limit. They are not in

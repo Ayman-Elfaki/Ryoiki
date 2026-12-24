@@ -101,6 +101,34 @@ public sealed class OperationsTests(Postgres postgres)
         Assert.Equal(1, await Count(client, "retry", new { ids = new[] { last } }));
     }
 
+    [Fact]
+    public async Task Recurring_jobs_are_listed_paused_resumed_and_run_at_once()
+    {
+        await using var shop = await Broken(0);
+        var client = shop.For(Guid.NewGuid(), "staff");
+        const string schedules = "/ops/orders/schedules";
+        var next = new DateTimeOffset(2027, 1, 2, 3, 0, 0, TimeSpan.Zero);
+
+        var job = Assert.Single((await Read(client, schedules)).EnumerateArray());
+        Assert.Equal(("expire-drafts", "0 3 * * *", next), (job.GetProperty("job").GetString(), job.GetProperty("cron").GetString(), job.GetProperty("next").GetDateTimeOffset()));
+        Assert.Equal(0, (await Read(client, "/ops/billing/schedules")).GetArrayLength());
+
+        Assert.Equal(HttpStatusCode.NoContent, await Post("expire-drafts/pause"));
+        Assert.Equal(JsonValueKind.Null, (await Read(client, schedules))[0].GetProperty("next").ValueKind);
+        Assert.Equal(HttpStatusCode.NoContent, await Post("expire-drafts/trigger"));
+        Assert.Equal(HttpStatusCode.Conflict, await Post("expire-drafts/trigger"));
+        await shop.Services.RunDueWork(Token);
+        Assert.Equal(ShopApp.Start, (await Read(client, schedules))[0].GetProperty("lastDone").GetDateTimeOffset());
+        Assert.Equal(HttpStatusCode.NoContent, await Post("expire-drafts/resume"));
+        Assert.Equal(next, (await Read(client, schedules))[0].GetProperty("next").GetDateTimeOffset());
+
+        Assert.Equal(HttpStatusCode.NotFound, await Post("send-receipt/pause"));
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/ops/nothing/schedules", Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await shop.For(Guid.NewGuid()).PostAsync($"{schedules}/expire-drafts/pause", null, Token)).StatusCode);
+
+        async Task<HttpStatusCode> Post(string what) => (await client.PostAsync($"{schedules}/{what}", null, Token)).StatusCode;
+    }
+
     /// <summary>Whatever is unclear about a request must not mean more than was meant.</summary>
     [Theory]
     [InlineData("discard", "{}")]

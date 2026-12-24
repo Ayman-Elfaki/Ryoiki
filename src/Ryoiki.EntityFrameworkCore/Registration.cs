@@ -61,6 +61,7 @@ public static class ModuleRegistration
 
         services.AddSingleton<IDeadWork, DeadEvents<TDb>>();
         services.AddSingleton<IDeadWork, DeadJobs<TDb>>();
+        services.AddSingleton<ISchedules>(provider => ActivatorUtilities.CreateInstance<Schedules<TDb>>(provider, module));
 
         AddPump<TDb, OutboxDispatcher<TDb>>(services);
         AddPump<TDb, JobRunner<TDb>>(services);
@@ -72,6 +73,7 @@ public static class ModuleRegistration
                 provider.GetRequiredKeyedService<JobRunner<TDb>>(queue), provider.GetRequiredService<WorkerOptions>()));
         }
 
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, TimeZones>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, QueueNames>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, QueueGauges>());
     }
