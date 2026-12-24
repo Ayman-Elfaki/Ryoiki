@@ -144,6 +144,14 @@ public static partial class SendReminder
         loggers.CreateLogger("Shop.Receipts").LogInformation("Reminder for {Order} sent.", due.OrderId);
 }
 
+/// <summary>The catalog has given up, so someone has to talk to the customer.</summary>
+[On]
+public static partial class ReportFailedReservation
+{
+    static void Handle(ReservationFailed failed, ILoggerFactory loggers) =>
+        loggers.CreateLogger("Shop.Receipts").LogWarning("Order {Order} cannot be delivered as it is: {Reason}", failed.OrderId, failed.Reason);
+}
+
 /// <summary>A workflow only changes itself, so it says what happened and this handler cancels the order.</summary>
 [On]
 public static partial class CancelUnpaidOrder

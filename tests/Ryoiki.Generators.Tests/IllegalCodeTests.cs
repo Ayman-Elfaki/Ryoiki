@@ -286,12 +286,37 @@ public sealed class IllegalCodeTests
     [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Job(\"tick\", Queue = \" \")] public static partial class Tick { static void Handle() { } }")]
     [InlineData("RYK010", "static IEnumerable<Violation> Validate(Command command)", "static IEnumerable<string> Validate(Command command)", "[new Violation(\"notes\", \"Too many.\")]", "[]")]
     [InlineData("RYK011", "Expression<Func<Cart.Open, bool>> Criteria() => cart => cart.Limit > Least", "Expression<Func<string, bool>> Criteria() => text => text.Length > Least", "[Load<Limited>(Max = 10)] IReadOnlyList<Cart.Open> carts", "")]
+    // What to do about a failure has to be clear before anything fails.
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Job(\"tick\"), OnError<TimeoutException>(Reaction.Pause)] public static partial class Tick { static void Handle() { } }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Job(\"tick\"), OnError<TimeoutException>(Reaction.Pause, For = \"soon\")] public static partial class Tick { static void Handle() { } }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Job(\"tick\"), OnError<TimeoutException>(Reaction.Skip, For = \"00:01:00\")] public static partial class Tick { static void Handle() { } }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Job(\"tick\"), OnError<TimeoutException>(Reaction.Skip), OnError<TimeoutException>(Reaction.GiveUp)] public static partial class Tick { static void Handle() { } }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Job(\"tick\"), OnError(\"a\", Reaction.Skip), OnError(\"a\", Reaction.GiveUp)] public static partial class Tick { static void Handle() { } }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Job(\"tick\"), OnError(\" \", Reaction.Skip)] public static partial class Tick { static void Handle() { } }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Job(\"tick\"), OnError<TimeoutException>((Reaction)7)] public static partial class Tick { static void Handle() { } }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Job(\"tick\"), OnError<Tick.Odd>(Reaction.Skip)] public static partial class Tick { sealed class Odd : Exception; static void Handle() { } }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Feature, OnError<TimeoutException>(Reaction.Skip)] public static partial class Tick { static void Handle() { } }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Service, OnError(\"a\", Reaction.Skip)] public static partial class Tick { public static int One => 1; }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Job(\"tick\")] public static partial class Tick { static void Handle() { } static string GaveUp(Failure failure) => \"\"; }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Job(\"tick\")] public static partial class Tick { static void Handle() { } static IEvent? GaveUp(int number) => null; }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Job(\"tick\")] public static partial class Tick { static void Handle() { } static IEvent? GaveUp(Failure failure, Failure other) => null; }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Job(\"tick\")] public static partial class Tick { static void Handle() { } static IEvent? GaveUp() => null; static IEvent? GaveUp(Failure failure) => null; }")]
+    [InlineData("RYK010", "OnError(\"conflict\", Reaction.Retry)", "OnError(\"conflict\", Reaction.Pause)")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Feature] public static partial class Tick { static int Handle() => 1; static IEvent? GaveUp(Failure failure) => null; }")]
+    [InlineData("RYK010", "public closed partial record Shipping(CartId Id)\n{", "public closed partial record Shipping(CartId Id)\n{\n    static IEvent? GaveUp(Failure failure) => null;")]
+    // Nothing would ever be tried again, or some of it twice.
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Job(\"tick\"), RetryOnConflict] public static partial class Tick { static void Handle() { } }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Feature, RetryOnConflict(0)] public static partial class Tick { static void Handle() { } }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Feature(Verb.Get, \"/x\"), Public, RetryOnConflict] public static partial class Tick { static void Handle() { } }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Feature, RetryOnConflict] public static partial class Tick { static IEnumerable<Decision<Cart.Open>> Handle() => []; }")]
     public Task Application(string id, params string[] changes) => Fails(id, Change(changes));
 
     [Theory]
     [InlineData("[Job(\"tick\", Every = \"01:00:00\")] public static partial class Tick { static void Handle() { } }")]
     [InlineData("[Job(\"tick\", Queue = \"slow\")] public static partial class Tick { static void Handle() { } }")]
     [InlineData("[Event(\"mine.done\")] public sealed partial record Done(int Number); [On] public static partial class Follow { static void Handle(Done done, IJobScheduler jobs) { } }")]
+    [InlineData("[Event(\"mine.done\")] public sealed partial record Done(int Number); [On] public static partial class Follow { static void Handle(Done done) { } static Done GaveUp(Done done, Failure failure) => done; }")]
+    [InlineData("[Feature, RetryOnConflict] public static partial class Count { static int Handle() => 1; }")]
     public Task Jobs_need_a_database(string code) =>
         Fails("RYK009", $"[Module(\"mine\")] public static partial class MyModule; {code}");
 

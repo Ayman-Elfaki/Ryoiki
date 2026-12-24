@@ -117,7 +117,7 @@
     <Part Name="Outbox and jobs" File="Shop.Host/Demo/DemoEndpoints.cs">Events and jobs are rows, saved in the same commit as the decision that caused them. Work that keeps failing is given up and stays as dead.</Part>
     <Part Name="IEventTransport" File="Shop.Host/Demo/DemoServices.cs">Replaced by one that also writes down each delivery. One for a message broker would take the same place.</Part>
     <Part Name="TimeProvider" File="Shop.Host/Demo/DemoServices.cs">Ryoiki asks it for the time everywhere, so a clock that can be moved is enough to test three days.</Part>
-    <Part Name="ConfigureWorkers" File="Shop.Host/Program.cs">Gives up after 4 attempts here instead of 8, and forgets finished work after 7 days.</Part>
+    <Part Name="ConfigureWorkers" File="Shop.Host/Program.cs">Gives up after 4 attempts here instead of 16, and forgets finished work after 7 days.</Part>
     <Part Name="AddRyoiki()" File="Shop.Host/Program.cs">The health check is degraded while there is dead work. Traces and <code>ryoiki.*</code> metrics are in the Aspire dashboard.</Part>
 </Behind>
 

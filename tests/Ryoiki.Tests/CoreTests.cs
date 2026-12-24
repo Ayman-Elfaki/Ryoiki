@@ -196,6 +196,13 @@ public sealed class CoreTests
             options => options.Queue("slow", queue => queue.Parallelism = 0),
             options => options.Queue("slow", queue => queue.LeaseDuration = TimeSpan.Zero),
             options => options.Queue("slow", queue => queue.MaxAttempts = 0),
+            options => options.Jitter = -0.1,
+            options => options.Jitter = 11,
+            options => options.Breaker = new(0, 1, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1)),
+            options => options.Breaker = new(1.1, 1, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1)),
+            options => options.Breaker = new(0.5, 0, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1)),
+            options => options.Breaker = new(0.5, 1, TimeSpan.Zero, TimeSpan.FromMinutes(1)),
+            options => options.Queue("slow", queue => queue.Breaker = new(0.5, 1, TimeSpan.FromMinutes(1), TimeSpan.Zero)),
         ];
 
         Assert.All(wrong, configure => Assert.Throws<ArgumentOutOfRangeException>(
@@ -208,7 +215,9 @@ public sealed class CoreTests
     {
         var options = new WorkerOptions();
         var waits = Enumerable.Range(1, options.MaxAttempts - 1).Select(options.RetryDelay);
-        Assert.InRange(waits.Aggregate(TimeSpan.Zero, (sum, wait) => sum + wait), TimeSpan.FromMinutes(40), TimeSpan.FromHours(1));
+        var shortest = waits.Aggregate(TimeSpan.Zero, (sum, wait) => sum + wait);
+        Assert.InRange(shortest, TimeSpan.FromMinutes(40), TimeSpan.FromHours(1));
+        Assert.InRange(shortest * (1 + options.Jitter), TimeSpan.FromMinutes(40), TimeSpan.FromHours(1));
     }
 
     [Fact]

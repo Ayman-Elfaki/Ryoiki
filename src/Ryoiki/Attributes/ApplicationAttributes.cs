@@ -132,6 +132,43 @@ public sealed class JobAttribute(string name) : Attribute
 }
 
 /// <summary>
+/// Says what to do when an event handler, a job or a workflow throws <typeparamref name="TException"/> or something derived from it.
+/// The rule for the most specific exception counts. Without one it is tried again.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
+public sealed class OnErrorAttribute<TException>(Reaction reaction) : Attribute where TException : Exception
+{
+    public Reaction Reaction { get; } = reaction;
+
+    /// <summary>How long the queue waits, such as "00:05:00". Only for <see cref="Reaction.Pause"/>, which needs it.</summary>
+    public string? For { get; set; }
+}
+
+/// <summary>The same for an error that it returns.</summary>
+/// <param name="code">The <see cref="Error.Code"/>.</param>
+[AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
+public sealed class OnErrorAttribute(string code, Reaction reaction) : Attribute
+{
+    public string Code { get; } = code;
+
+    public Reaction Reaction { get; } = reaction;
+
+    /// <inheritdoc cref="OnErrorAttribute{TException}.For"/>
+    public string? For { get; set; }
+}
+
+/// <summary>
+/// Runs a feature again, from loading on, when someone else changes in the meantime what its decision rests on. Its caller only gets the
+/// conflict if that happens every time. What <c>Handle</c> does outside the database is done again as well.
+/// </summary>
+/// <param name="times">How often, at most.</param>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class RetryOnConflictAttribute(int times = 3) : Attribute
+{
+    public int Times { get; } = times;
+}
+
+/// <summary>
 /// Turns your own attribute into a pipeline step: every feature (or module) carrying it is wrapped by
 /// <paramref name="behavior"/>, an open generic implementing <see cref="IBehavior{TMessage,TResponse}"/>.
 /// </summary>

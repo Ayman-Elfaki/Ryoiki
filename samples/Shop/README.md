@@ -82,6 +82,7 @@ The database is new at every start.
 | Several aggregates in one commit | `MergeOrders`, `ChangeOrder` in [Orders](Shop.Orders/Features/Orders.cs) | Lab, "Both or neither" |
 | Any number of aggregates in one commit | `ArrangeProducts` in [Products](Shop.Catalog/Features/Products.cs) | Catalog, ↑ |
 | Versions and conflicts | Every aggregate | Lab, "Lost race" |
+| `[RetryOnConflict]` | `ChangePrice` in [Products](Shop.Catalog/Features/Products.cs) | Lab, "Drafts follow the price" |
 | `[Aggregate(Stamped = true)]` | [`Product`](Shop.Catalog/Domain/Product.cs), read by `BrowseProducts` | Catalog, Changed |
 | `Reads` for queries | `ListOrders` in [Orders](Shop.Orders/Features/Orders.cs) | Orders |
 | `ToPage`, `Cursor` | `ListOrders`, and `BrowseProducts` in [Products](Shop.Catalog/Features/Products.cs) | Store, Next |
@@ -104,6 +105,7 @@ The database is new at every start.
 | `[On(After = …)]` | `GiveUp` in `Fulfilment` | Lab, "Three days later" |
 | `[On(At = …)]` | `Remind` in `Fulfilment` | Lab, "Two days later" |
 | `[On(Key = …)]` | `Replace` in `Fulfilment` | An order, Change order |
+| `[OnError]`, `GaveUp` | `ReserveStock` in the [catalog](Shop.Catalog/Background.cs), heard by `ReportFailedReservation` in [Background](Shop.Orders/Background.cs) | [CatalogTests](../../tests/Ryoiki.Integration.Tests/CatalogTests.cs) |
 | Retries and dead work | [Demo endpoints](Shop.Host/Demo/DemoEndpoints.cs) | Lab, "Paid too little", then Operations |
 
 ### Modules, host and extensions

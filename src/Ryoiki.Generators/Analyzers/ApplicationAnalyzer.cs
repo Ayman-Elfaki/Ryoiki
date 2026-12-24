@@ -26,7 +26,7 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
     internal static readonly ImmutableHashSet<string> Used = [.. ModuleContent, "ModuleAttribute", "ServiceAttribute"];
 
     /// <summary>The tables of the queues, which ModuleDbContext configures.</summary>
-    private static readonly string[] ModuleTables = ["table outbox", "table jobs", "table inbox"];
+    private static readonly string[] ModuleTables = ["table outbox", "table jobs", "table inbox", "table work_keys", "table work_locks", "table work_limits", "table work_schedules"];
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
         [Rules.ModuleBoundary, Rules.ModuleShape, Rules.StorageNames, Rules.Handler, Rules.HandlerNames, Rules.Access];
@@ -93,7 +93,7 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             : type.Has("OnAttribute") ? parser.Event()
             : type.Attribute("JobAttribute") is { } job ? parser.Job(job)
             : null;
-        if (handler is { Outcome: Outcome.Decision or Outcome.Decisions } or { Kind: HandlerKind.Job }
+        if (handler is { Outcome: Outcome.Decision or Outcome.Decisions } or { Kind: HandlerKind.Job } or { GaveUp: not null } or { Feature.Retries: > 0 }
             || handler?.Arguments.Any(argument =>
                 argument.Load is not null || argument.Kind is ArgumentKind.JobScheduler or ArgumentKind.UnitOfWork) == true)
         {
@@ -143,8 +143,26 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             }
         }
 
+        if ((type.Has("OnErrorAttribute") || type.Has("OnErrorAttribute`1"))
+            && !(type.Has("OnAttribute") || type.Has("JobAttribute") || type.Has("WorkflowAttribute")))
+        {
+            Report(type, $"{type.Name} has an [OnError], but that is for event handlers, jobs and workflows. {(type.Has("FeatureAttribute") ? "A feature answers its caller, who decides what to do" : "Nothing would ever ask it here")}");
+        }
+
+        if ((type.Has("FeatureAttribute") || type.Has("WorkflowAttribute")) && type.GetMembers("GaveUp").OfType<IMethodSymbol>()
+            .FirstOrDefault(method => method.Parameters.Any(parameter => parameter.Type.IsRyoiki("Failure"))) is { } unheard)
+        {
+            Report(unheard, $"{type.Name} has a GaveUp, but only event handlers and jobs can give up. {(type.Has("FeatureAttribute") ? "The caller of a feature gets its error" : "A workflow hears of others that did with an [On] method for their event")}");
+        }
+
+        if (type.Has("RetryOnConflictAttribute") && !type.Has("FeatureAttribute"))
+        {
+            Report(type, $"{type.Name} has a [RetryOnConflict], but that is for features. {(type.Has("OnAttribute") || type.Has("JobAttribute") ? "In the background everything that fails is tried again" : "Nothing would ever ask it here")}");
+        }
+
         if (type.Has("WorkflowAttribute"))
         {
+            HandlerParser.FailureRules(type, Report);
             found.Stored.Add(type);
             if (type.IdType() is { } id)
             {

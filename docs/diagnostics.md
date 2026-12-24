@@ -59,6 +59,11 @@ Among others, it reports:
 - a workflow event without exactly one property of the workflow's ID type;
 - a workflow with two handlers for the same event in one state, or two that start it, because only one could be called;
 - a workflow that finds itself by a different `Key` for the same event in different states, because the state is not known yet;
+- an `[OnError]` without a code, with two rules for the same thing, for a private exception, or on something else than an event handler, a job or a
+  workflow, because nothing would ask it. A feature answers its caller instead;
+- a `Reaction.Pause` that does not say for how long, or another reaction that does;
+- a `GaveUp` that is not static, takes anything but the message and a `Failure`, or returns something else than an event, or one that takes a `Failure` on a feature or workflow, which cannot give up;
+- a `[RetryOnConflict]` on a read, on a feature that returns a plain list of decisions, on anything but a feature, or that never retries;
 - two handlers, jobs, events or endpoints with the same name;
 - two features with the same verb and route. Different placeholder names or letter case do not make a route different.
 
@@ -89,8 +94,8 @@ the tables fails then.
 ## RYK008: table names
 
 The table of an aggregate or workflow is its name in the plural, and the table of its child entities is its name followed by
-the property's: `Cart.Items` is stored in `cart_items`, and so would be an aggregate named `CartItem`. `outbox`, `jobs` and
-`inbox` belong to the module itself, so an aggregate cannot be named `Job`.
+the property's: `Cart.Items` is stored in `cart_items`, and so would be an aggregate named `CartItem`. `outbox`, `jobs`,
+`inbox`, `work_keys`, `work_locks`, `work_limits` and `work_schedules` belong to the module itself, so an aggregate cannot be named `Job`.
 
 ## RYK011 in detail
 

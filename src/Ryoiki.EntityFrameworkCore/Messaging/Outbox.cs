@@ -16,13 +16,22 @@ public sealed class OutboxDispatcher<TDb>(
     where TDb : ModuleDbContext
 {
     protected override Task<Delivery> Run(OutboxRow row, CancellationToken cancellationToken) =>
-        transport.Publish(new EventEnvelope(row.Id, row.Name, row.EventVersion, row.Payload, row.CreatedAt), cancellationToken);
+        transport.Publish(Envelope(row), cancellationToken);
+
+    private protected override Task<Delivery> GiveUp(OutboxRow row, Delivery.Dead reason, CancellationToken cancellationToken) =>
+        transport.GiveUp(Envelope(row), reason, cancellationToken);
+
+    private EventEnvelope Envelope(OutboxRow row) => new(
+        row.Id, row.Name, row.EventVersion, row.Payload, row.CreatedAt, row.Attempts, IsLast: row.Attempts >= MaxAttempts);
 
     protected override async Task<int> DeleteDone(TDb db, DateTimeOffset before, int max, CancellationToken cancellationToken) =>
         Math.Max(
             await base.DeleteDone(db, before, max, cancellationToken),
             await db.Set<InboxRow>().Where(row => row.HandledAt < before)
                 .OrderBy(row => row.HandledAt).Take(max).ExecuteDeleteAsync(cancellationToken));
+
+    private protected override Task<int> DeleteExpired(TDb db, DateTimeOffset now, int max, CancellationToken cancellationToken) =>
+        db.Set<WorkKey>().Where(row => row.ExpiresAt < now).OrderBy(row => row.ExpiresAt).Take(max).ExecuteDeleteAsync(cancellationToken);
 
     private protected override async Task Clear(TDb db, CancellationToken cancellationToken)
     {
@@ -56,20 +65,51 @@ public sealed class InProcessTransport(
         // One failing handler does not hold back the others: they finish now and are skipped when the event is retried. One
         // that takes all the time goes last from then on.
         Delivery outcome = new Delivery.Done();
-        foreach (var subscription in _subscriptions[(envelope.Name, envelope.Version)].OrderBy(_slow.ContainsKey))
+        var isGivenUp = false;
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            outcome = await Deliver(subscription, envelope, cancellationToken) switch
+            foreach (var subscription in _subscriptions[(envelope.Name, envelope.Version)].OrderBy(_slow.ContainsKey))
             {
-                Delivery.Done => outcome,
-                Delivery.Retry retry => new Delivery.Retry($"{subscription.Handler}: {retry.Reason}"),
-                Delivery.Dead dead => outcome is Delivery.Retry
-                    ? outcome
-                    : new Delivery.Dead($"{subscription.Handler}: {dead.Reason}"),
-            };
+                cancellationToken.ThrowIfCancellationRequested();
+                var delivery = await Deliver(subscription, envelope, cancellationToken);
+                isGivenUp |= delivery is Delivery.Dead;
+                outcome = Combine(outcome, delivery, subscription.Handler);
+            }
+        }
+        catch (OperationCanceledException) when (isGivenUp && cancellationToken.IsCancellationRequested)
+        {
+            // This attempt has to count, or the next one would look like a new beginning to the handler that gave up.
+            return new Delivery.Retry("Was interrupted after a handler had given up.");
         }
 
         return outcome;
+    }
+
+    public async Task<Delivery> GiveUp(EventEnvelope envelope, Delivery.Dead reason, CancellationToken cancellationToken)
+    {
+        var subscriptions = _subscriptions[(envelope.Name, envelope.Version)].ToList();
+        Delivery outcome = subscriptions is [] ? reason : new Delivery.Done();
+        foreach (var subscription in subscriptions)
+        {
+            outcome = Combine(outcome, await subscription.GiveUp(scopes, envelope, reason), subscription.Handler);
+        }
+
+        return outcome;
+    }
+
+    /// <summary>The event is tried again as long as one handler needs it. After that it is dead if one gave it up.</summary>
+    private static Delivery Combine(Delivery all, Delivery one, string handler)
+    {
+        var outcome = (all, one) switch
+        {
+            (_, Delivery.Retry retry) => retry with { Reason = $"{handler}: {retry.Reason}" },
+            (Delivery.Retry, _) => all,
+            (_, Delivery.Dead dead) => dead with { Reason = $"{handler}: {dead.Reason}" },
+            (Delivery.Dead, _) => all,
+            (_, Delivery.Done { Skipped: { } reason } skipped) => skipped with { Skipped = $"{handler}: {reason}" },
+            _ => all,
+        };
+        return outcome with { Pause = one.Pause is null || all.Pause > one.Pause ? all.Pause : one.Pause };
     }
 
     private async Task<Delivery> Deliver(
@@ -77,13 +117,13 @@ public sealed class InProcessTransport(
     {
         try
         {
-            await using var scope = scopes.CreateAsyncScope();
-            return await subscription.Deliver(scope.ServiceProvider, envelope, cancellationToken);
+            return await subscription.Handle(scopes, envelope, cancellationToken);
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            logger.LogError(exception, "{Handler} failed on {Event} {Id}.", subscription.Handler, envelope.Name, envelope.Id);
-            return new Delivery.Retry($"{exception.GetType().Name}: {exception.Message}");
+            // Not the handler, but what remembers how it ended.
+            logger.LogError(exception, "The outcome of {Handler} for {Event} {Id} is lost.", subscription.Handler, envelope.Name, envelope.Id);
+            return FailureRuntime.React(exception, [], []);
         }
         finally
         {
@@ -108,9 +148,9 @@ public static class Inbox
         Func<Task<Delivery>> handle,
         CancellationToken cancellationToken)
     {
-        if (await db.Set<InboxRow>().AnyAsync(row => row.EventId == envelope.Id && row.Handler == handler, cancellationToken))
+        if (await Find(db, envelope, handler, cancellationToken) is { } known)
         {
-            return new Delivery.Done();
+            return known;
         }
 
         var delivery = await handle();
@@ -122,5 +162,79 @@ public static class Inbox
 
         db.Set<InboxRow>().Add(new InboxRow { EventId = envelope.Id, Handler = handler, HandledAt = clock.GetUtcNow() });
         return Delivery.From(await ((IUnitOfWork)db).Commit(cancellationToken));
+    }
+
+    /// <inheritdoc cref="IInbox.Find"/>
+    internal static async Task<Delivery?> Find(ModuleDbContext db, EventEnvelope envelope, string handler, CancellationToken cancellationToken)
+    {
+        var known = await Known(db, envelope, handler, cancellationToken);
+        if (known is not Delivery.Dead || envelope.Attempt > 1)
+        {
+            return known;
+        }
+
+        // At once, because the next attempt would find it again if this one fails.
+        await db.Set<InboxRow>().Where(row => row.EventId == envelope.Id && row.Handler == handler && row.Outcome == InboxOutcome.GaveUp)
+            .ExecuteDeleteAsync(cancellationToken);
+        return null;
+    }
+
+    internal static async Task<Delivery?> Known(ModuleDbContext db, EventEnvelope envelope, string handler, CancellationToken cancellationToken)
+    {
+        var row = await db.Set<InboxRow>().AsNoTracking()
+            .FirstOrDefaultAsync(row => row.EventId == envelope.Id && row.Handler == handler, cancellationToken);
+        if (row is null)
+        {
+            return null;
+        }
+
+        var reason = row.Reason ?? "";
+        var cause = row.FailureKind is null ? null : new Failure(row.FailureKind, reason);
+        return row.Outcome switch
+        {
+            InboxOutcome.GaveUp => new Delivery.Dead(reason) { Cause = cause },
+            InboxOutcome.Skipped => new Delivery.Done { Skipped = reason, Cause = cause },
+            _ => new Delivery.Done(),
+        };
+    }
+}
+
+/// <summary>The inbox of a module. Registered by generated code.</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class ModuleInbox<TDb> : IInbox where TDb : ModuleDbContext
+{
+    public Task<Delivery?> Find(IServiceProvider services, EventEnvelope envelope, string handler, CancellationToken cancellationToken) =>
+        Inbox.Find(services.GetRequiredService<TDb>(), envelope, handler, cancellationToken);
+
+    public async Task<Delivery> Conclude(
+        IServiceProvider services, EventEnvelope envelope, string handler, Delivery outcome, Func<IEvent?> raise, CancellationToken cancellationToken)
+    {
+        // It may have succeeded without knowing, if the answer to its commit was lost.
+        var db = services.GetRequiredService<TDb>();
+        if (await Inbox.Known(db, envelope, handler, cancellationToken) is { } known)
+        {
+            return known;
+        }
+
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        db.Set<InboxRow>().Add(new InboxRow
+        {
+            EventId = envelope.Id,
+            Handler = handler,
+            HandledAt = now,
+            Outcome = outcome is Delivery.Dead ? InboxOutcome.GaveUp : InboxOutcome.Skipped,
+            Reason = outcome is Delivery.Dead dead ? dead.Reason : ((Delivery.Done)outcome).Skipped,
+            FailureKind = outcome.Cause?.Kind,
+        });
+        if (raise() is { } @event)
+        {
+            db.Publish(@event, now);
+        }
+
+        // Another worker was faster if it is a conflict, so what counts is what that one has saved.
+        var saved = await ((IUnitOfWork)db).Commit(cancellationToken);
+        return saved.Succeeded
+            ? outcome
+            : await Inbox.Known(db, envelope, handler, cancellationToken) ?? throw new InvalidOperationException($"{saved}");
     }
 }

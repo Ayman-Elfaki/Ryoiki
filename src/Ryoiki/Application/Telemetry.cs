@@ -70,6 +70,7 @@ public static class Telemetry
             var delivery = await run();
             (outcome, var problem) = delivery switch
             {
+                Delivery.Done { Skipped: not null } => ("skipped", null),
                 Delivery.Done => ("done", null),
                 Delivery.Retry retry => ("retry", retry.Reason),
                 Delivery.Dead dead => ("dead", dead.Reason),

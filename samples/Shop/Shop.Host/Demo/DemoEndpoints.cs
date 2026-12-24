@@ -108,7 +108,7 @@ public static class DemoEndpoints
             [.. latest.Select(row => new Work(
                 row.Id,
                 row.Name,
-                row switch { { DeadAt: not null } => "dead", { DoneAt: not null } => "done", { Failure: not null } => "retry", _ => "waiting" },
+                row switch { { DeadAt: not null } => "dead", { DoneAt: not null, Failure: not null } => "skipped", { DoneAt: not null } => "done", { Failure: not null } => "retry", _ => "waiting" },
                 row.Attempts,
                 row.CreatedAt,
                 row.DueAt,

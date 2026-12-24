@@ -53,6 +53,16 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(type, $"is a {kind} but takes an IJobScheduler; reads never commit, so the job would never run");
         }
 
+        var retry = type.Attribute("RetryOnConflictAttribute");
+        var retries = retry?.ConstructorArguments.FirstOrDefault().Value as int? ?? 0;
+        if (retry is not null && (reads ? $"is a {kind}, which never commits, so there is no conflict to retry after"
+            : retries < 1 ? "has a [RetryOnConflict] that never retries. Use a number of at least 1, or remove it"
+            : model.Outcome == Outcome.Decisions ? "returns a list of decisions, some of which would already be saved when it starts over. Return AllOrNothing() of the list"
+            : null) is { } pointless)
+        {
+            return Fail(type, pointless);
+        }
+
         var wire = new List<WireModel>();
         if (_message is INamedTypeSymbol message)
         {
@@ -146,7 +156,8 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 type.Has("PublicAttribute"),
                 policies.ToEquatable(),
                 behaviors.ToEquatable(),
-                wire.ToEquatable()),
+                wire.ToEquatable(),
+                retries),
         };
     }
 
@@ -277,7 +288,70 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         ? Fail(type, "runs in the background, so Handle must return Result, a Decision, Decisions, or nothing")
         : model?.Arguments.FirstOrDefault(argument => argument.Load?.Version is not null) is { } versioned
             ? Fail(type, $"runs in the background, so if '{versioned.Name}' had another version it would be tried again and again. Compare what matters in Handle")
-            : model;
+        : model is not null && FailureRules(type, report) is { } rules && GaveUp(out var arguments)
+            ? model with { OnError = rules.ToEquatable(), GaveUp = arguments }
+            : null;
+
+    /// <summary>What the <c>[OnError]</c> attributes of a handler, job or workflow say, or null if one of them cannot work.</summary>
+    public static IEnumerable<FailureRuleModel>? FailureRules(INamedTypeSymbol type, Action<ISymbol, string>? report)
+    {
+        string[] reactions = ["Retry", "GiveUp", "Skip", "Pause"];
+        var rules = new List<FailureRuleModel>();
+        foreach (var attribute in type.GetAttributes())
+        {
+            var exception = attribute.AttributeClass.IsRyoiki("OnErrorAttribute`1") ? attribute.AttributeClass!.TypeArguments[0] : null;
+            if (exception is null && !attribute.AttributeClass.IsRyoiki("OnErrorAttribute"))
+            {
+                continue;
+            }
+
+            var code = exception is null ? attribute.ConstructorArguments.FirstOrDefault().Value as string : null;
+            var reaction = attribute.ConstructorArguments.LastOrDefault().Value is int value && value >= 0 && value < reactions.Length ? reactions[value] : null;
+            var pause = attribute.Named<string>("For");
+            var length = TimeSpan.Zero;
+            var problem =
+                exception?.IsReachable() == false ? $"has an [OnError] for {exception.Name}, which is private, so generated code cannot use it. Make it internal"
+                : exception is null && string.IsNullOrWhiteSpace(code) ? "has an [OnError] without a code"
+                : reaction is null ? "has an [OnError] with an unknown reaction"
+                : reaction == "Pause" && pause is null ? "pauses its queue, but does not say for how long. Add For = \"00:05:00\""
+                : reaction != "Pause" && pause is not null ? $"says For = \"{pause}\" for Reaction.{reaction}, but only a pause takes time"
+                : pause is not null && !Duration.TryParse(pause, out length) ? $"has an invalid duration '{pause}'. {Duration.Format}"
+                : rules.Any(rule => rule.Exception == exception?.FullName() && rule.Code == code) ? $"has two rules for {exception?.Name ?? code}"
+                : null;
+            if (problem is not null)
+            {
+                report?.Invoke(type, $"{type.Name} {problem}");
+                return null;
+            }
+
+            rules.Add(new FailureRuleModel(exception?.FullName(), code, reaction!, length.Ticks));
+        }
+
+        return rules;
+    }
+
+    /// <summary>Reads the method that makes an event of having given up. False if it cannot be called.</summary>
+    private bool GaveUp(out string? arguments)
+    {
+        arguments = null;
+        var methods = type.GetMembers("GaveUp").OfType<IMethodSymbol>().ToList();
+        if (methods is [])
+        {
+            return true;
+        }
+
+        var names = methods[0].Parameters.Select(parameter =>
+            SymbolEqualityComparer.Default.Equals(parameter.Type, _message) ? "message" : parameter.Type.IsRyoiki("Failure") ? "failure" : null).ToList();
+        if (methods is not [{ IsStatic: true, IsGenericMethod: false }] || names.Contains(null) || names.Distinct().Count() < names.Count
+            || !(methods[0].ReturnType.IsRyoiki("IEvent") || methods[0].ReturnType.Has("EventAttribute")))
+        {
+            Fail(methods[0], $"must declare GaveUp once, as static IEvent? GaveUp({(_message is null ? "" : $"{_message.Name} message, ")}Failure failure)");
+            return false;
+        }
+
+        arguments = string.Join(", ", names);
+        return true;
+    }
 
     private IMethodSymbol? HandleMethod() =>
         type.GetMembers("Handle").OfType<IMethodSymbol>().Where(method => method.IsStatic).ToList() is [var single] ? single : null;

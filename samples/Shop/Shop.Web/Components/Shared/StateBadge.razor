@@ -15,7 +15,7 @@
     {
         "Completed" or "done" => BadgeVariant.SoftSuccess,
         "Placed" => BadgeVariant.SoftInfo,
-        "AwaitingPayment" or "RefundDue" or "retry" => BadgeVariant.SoftWarning,
+        "AwaitingPayment" or "RefundDue" or "retry" or "skipped" => BadgeVariant.SoftWarning,
         "Cancelled" or "Abandoned" or "dead" => BadgeVariant.SoftDestructive,
         _ => BadgeVariant.Secondary,
     };

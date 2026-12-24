@@ -43,12 +43,17 @@ public sealed class EventFeed
 /// <summary>Delivers events the usual way and takes notes. One that sends them to a broker would take the same place.</summary>
 internal sealed class RecordingTransport(InProcessTransport inner, EventFeed feed, TimeProvider clock) : IEventTransport
 {
-    public async Task<Delivery> Publish(EventEnvelope envelope, CancellationToken cancellationToken)
+    public async Task<Delivery> Publish(EventEnvelope envelope, CancellationToken cancellationToken) =>
+        Record(envelope, await inner.Publish(envelope, cancellationToken));
+
+    public async Task<Delivery> GiveUp(EventEnvelope envelope, Delivery.Dead reason, CancellationToken cancellationToken) =>
+        Record(envelope, await inner.GiveUp(envelope, reason, cancellationToken));
+
+    private Delivery Record(EventEnvelope envelope, Delivery delivery)
     {
-        var delivery = await inner.Publish(envelope, cancellationToken);
         var (outcome, reason) = delivery switch
         {
-            Delivery.Done => ("done", null),
+            Delivery.Done done => (done.Skipped is null ? "done" : "skipped", done.Skipped),
             Delivery.Retry retry => ("retry", retry.Reason),
             Delivery.Dead dead => ("dead", dead.Reason),
         };

@@ -48,6 +48,21 @@ public static class FeatureRuntime
     }
 
     /// <summary>
+    /// Whether a commit failed because someone else was faster, so that the same feature may succeed from the start. An error that the
+    /// application has named itself, such as a name that is taken, stays.
+    /// </summary>
+    public static bool StartsOver(Result committed, IUnitOfWork unitOfWork)
+    {
+        if (!committed.TryGetValue(out Error? error) || error is not Error.Conflict { Code: "conflict" })
+        {
+            return false;
+        }
+
+        unitOfWork.Reset();
+        return true;
+    }
+
+    /// <summary>
     /// Compares what was loaded with the version that the caller has seen. Whoever has seen none can only create one, if that is
     /// possible at all. Otherwise nothing was said about it.
     /// </summary>

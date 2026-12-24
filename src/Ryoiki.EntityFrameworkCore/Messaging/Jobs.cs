@@ -25,13 +25,39 @@ public sealed class JobRunner<TDb>(
     protected override async Task<Delivery> Run(JobRow row, CancellationToken cancellationToken)
     {
         await using var scope = Scopes.CreateAsyncScope();
-        var module = scope.ServiceProvider.GetRequiredService<TDb>().Module;
+        if (Definition(scope.ServiceProvider.GetRequiredService<TDb>(), row) is not { } definition)
+        {
+            // Not dead at once: while a new version is rolled out, an old host also gets the jobs that only the new one knows.
+            return new Delivery.Retry($"No job is named {row.Name}.");
+        }
 
-        // Not dead at once: while a new version is rolled out, an old host also gets the jobs that only the new one knows.
-        return definitions.FirstOrDefault(job => job.Module == module && job.Name == row.Name) is { } definition
-            ? await definition.Run(scope.ServiceProvider, row.Args, cancellationToken)
-            : new Delivery.Retry($"No job is named {row.Name}.");
+        try
+        {
+            return FailureRuntime.React(await definition.Run(scope.ServiceProvider, row.Args, cancellationToken), definition.OnError, Rules);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogError(exception, "The job {Job} {Id} failed on attempt {Attempt}.", row.Name, row.Id, row.Attempts);
+            return FailureRuntime.React(exception, definition.OnError, Rules);
+        }
     }
+
+    private protected override IEvent? GaveUp(TDb db, JobRow row, Failure failure)
+    {
+        try
+        {
+            return Definition(db, row)?.GaveUp?.Invoke(row.Args, failure);
+        }
+        catch (Exception exception)
+        {
+            // It would fail the same way again, for example because the arguments cannot be read.
+            logger.LogError(exception, "The job {Job} {Id} was given up, but could not raise an event about it.", row.Name, row.Id);
+            return null;
+        }
+    }
+
+    private JobDefinition? Definition(TDb db, JobRow row) =>
+        definitions.FirstOrDefault(job => job.Module == db.Module && job.Name == row.Name);
 
     /// <summary>The name of a job tells its queue. So what was queued before a job moved to another one goes with it.</summary>
     protected override IQueryable<JobRow> Mine(TDb db)

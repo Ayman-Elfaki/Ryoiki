@@ -307,6 +307,25 @@ public sealed class CatalogTests(Postgres postgres)
     }
 
     [Fact]
+    public async Task An_order_for_something_that_is_no_longer_sold_is_reported_at_once()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var staff = shop.For(_customer, "staff");
+        var id = await Listed(staff, "A-1", stock: 10);
+        var client = shop.For(_customer);
+        var order = await client.Open();
+        (await Add(client, order, "A-1", 1)).EnsureSuccessStatusCode();
+        (await client.Place(order)).EnsureSuccessStatusCode();
+        (await staff.DeleteAsync($"/products/{id}", Token)).EnsureSuccessStatusCode();
+
+        var work = await shop.Services.Track(() => Task.CompletedTask, allowFailures: true, Token);
+        Assert.Empty(work.Attempts);
+        Assert.Equal(1, await shop.Scalar<int>("SELECT attempts FROM catalog.jobs WHERE name = 'reserve-stock' AND dead_at IS NOT NULL"));
+        Assert.Equal(1L, await shop.Scalar<long>("SELECT count(*) FROM catalog.outbox WHERE name = 'catalog.reservation-failed' AND done_at IS NOT NULL"));
+        Assert.Equal(1L, await shop.Scalar<long>("SELECT count(*) FROM orders.inbox WHERE handler = 'orders.ReportFailedReservation'"));
+    }
+
+    [Fact]
     public async Task The_price_comes_from_the_catalog_and_open_drafts_follow_it()
     {
         await using var shop = new ShopApp(await postgres.CreateDatabase());

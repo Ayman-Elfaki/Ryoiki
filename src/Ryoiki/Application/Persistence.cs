@@ -63,6 +63,9 @@ public interface IUnitOfWork
 
     /// <summary>Forgets everything staged but not committed.</summary>
     void Discard();
+
+    /// <summary>Also forgets what was loaded, so that it is read again.</summary>
+    void Reset() => Discard();
 }
 
 /// <summary>Stored data that no longer fits the domain model.</summary>

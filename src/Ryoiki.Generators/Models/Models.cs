@@ -67,7 +67,11 @@ internal sealed record WorkflowHandler(
 
 internal sealed record AggregateModel(
     TypeDeclaration Type, string IdType, EquatableArray<StateModel> States, bool IsWorkflow, bool IsStamped,
-    EquatableArray<WorkflowHandler> Handlers);
+    EquatableArray<WorkflowHandler> Handlers, EquatableArray<FailureRuleModel> OnError);
+
+/// <summary>What to do about an exception or, if that is null, about the errors with one code.</summary>
+/// <param name="Reaction">The name of the enum member.</param>
+internal sealed record FailureRuleModel(string? Exception, string? Code, string Reaction, long PauseTicks);
 
 internal enum ArgumentKind
 {
@@ -111,17 +115,21 @@ internal enum HandlerKind
 }
 
 /// <param name="Decided">One for a decision or a list of them, several for a tuple, which commits as a whole.</param>
+/// <param name="GaveUp">What its <c>GaveUp</c> takes, as arguments made of <c>message</c> and <c>failure</c>. Null if it has none.</param>
 internal sealed record HandlerModel(
     TypeDeclaration Type, HandlerKind Kind, string? Message, EquatableArray<ArgumentModel> Arguments,
     Outcome Outcome, bool IsAsync, EquatableArray<DecidedModel> Decided,
     FeatureModel? Feature = null, string EventName = "", int EventVersion = 0,
-    string JobName = "", string? Cron = null, long EveryTicks = 0, string? Queue = null, bool ArgsArePublic = false);
+    string JobName = "", string? Cron = null, long EveryTicks = 0, string? Queue = null, bool ArgsArePublic = false,
+    EquatableArray<FailureRuleModel> OnError = default, string? GaveUp = null);
 
 /// <param name="IsPublic">Whether other assemblies can see it.</param>
 /// <param name="AllowsAnyone">Whether it is marked with <c>[Public]</c>.</param>
+/// <param name="Retries">How often it starts over after a conflict.</param>
 internal sealed record FeatureModel(
     string? Verb, string? Route, bool Reads, string Response, bool HasRespond, bool HasValidate, bool IsPublic,
-    bool AllowsAnyone, EquatableArray<PolicyModel> Policies, EquatableArray<string> Behaviors, EquatableArray<WireModel> Wire);
+    bool AllowsAnyone, EquatableArray<PolicyModel> Policies, EquatableArray<string> Behaviors, EquatableArray<WireModel> Wire,
+    int Retries);
 
 internal enum PolicyScope
 {

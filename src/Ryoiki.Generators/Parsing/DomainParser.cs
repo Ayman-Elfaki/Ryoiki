@@ -91,7 +91,8 @@ internal static class DomainParser
                 lifecycle?.ReachableFrom(state).Select(later => later.Name).OrderBy(name => name, StringComparer.Ordinal).ToEquatable() ?? default)).ToEquatable(),
             isWorkflow,
             IsStamped(type),
-            (isWorkflow ? WorkflowParser.Handlers(type, id, null) : []).ToEquatable());
+            (isWorkflow ? WorkflowParser.Handlers(type, id, null) : []).ToEquatable(),
+            (isWorkflow && HandlerParser.FailureRules(type, null) is { } rules ? rules : []).ToEquatable());
     }
 
     public static PropertyModel Property(IParameterSymbol parameter, int depth = 0)

@@ -62,12 +62,12 @@ internal static class ModuleEmitter
 
                 foreach (var handler in ordered)
                 {
-                    Handler(code, handler, module.Name);
+                    Handler(code, handler, module.Name, context.Database);
                 }
 
                 foreach (var workflow in Sorted(aggregates, aggregate => aggregate.Type.FullName).Where(aggregate => aggregate.IsWorkflow))
                 {
-                    Workflow(code, workflow, module.Name);
+                    Workflow(code, workflow, module.Name, context.Database);
                 }
 
                 code.Line("OnConfigureServices(services);");
@@ -154,7 +154,7 @@ internal static class ModuleEmitter
         code.Line($"services.AddScoped<global::Ryoiki.IAggregate{contract}>(static provider => provider.GetRequiredService<global::Ryoiki.IWorkflow{contract}>());");
     }
 
-    private static void Handler(CodeWriter code, HandlerModel handler, string module)
+    private static void Handler(CodeWriter code, HandlerModel handler, string module, TypeDeclaration? database)
     {
         var type = handler.Type.FullName;
         switch (handler.Kind)
@@ -163,35 +163,45 @@ internal static class ModuleEmitter
                 code.Line($"services.AddScoped<{type}.Handler>();");
                 break;
             case HandlerKind.Event:
-                Subscription(code, handler.EventName, handler.EventVersion, $"{module}.{handler.Type.LocalName}", $"{type}.Deliver");
+                Subscription(code, handler.EventName, handler.EventVersion, $"{module}.{handler.Type.LocalName}", $"{type}.Deliver", Inbox(database), OnError(handler.OnError), GaveUp());
                 break;
             default:
-                Job(code, module, handler.JobName, handler.Cron, handler.EveryTicks, $"{type}.Run", handler.Queue);
+                Job(code, module, handler.JobName, handler.Cron, handler.EveryTicks, $"{type}.Run", handler.Queue, OnError(handler.OnError), GaveUp());
                 break;
         }
+
+        string? GaveUp() => handler.GaveUp is null ? null : $"GaveUp = {type}.OnGaveUp";
     }
 
-    private static void Workflow(CodeWriter code, AggregateModel workflow, string module)
+    private static void Workflow(CodeWriter code, AggregateModel workflow, string module, TypeDeclaration? database)
     {
         var runtime = $"{workflow.Type.FullName}.Runtime";
         foreach (var group in HandlerEmitter.EventGroups(workflow))
         {
             Subscription(
                 code, group.Key.EventName, group.Key.EventVersion, $"{module}.{workflow.Type.LocalName}",
-                $"{runtime}.{HandlerEmitter.EventMethod(workflow, group.Key.Event)}");
+                $"{runtime}.{HandlerEmitter.EventMethod(workflow, group.Key.Event)}", Inbox(database), OnError(workflow.OnError));
         }
 
         foreach (var handler in workflow.Handlers.Where(handler => handler.IsTimeout))
         {
-            Job(code, module, PersistenceEmitter.TimeoutJob(workflow, handler), null, 0, $"{runtime}.{HandlerEmitter.TimeoutMethod(handler)}");
+            Job(code, module, PersistenceEmitter.TimeoutJob(workflow, handler), null, 0, $"{runtime}.{HandlerEmitter.TimeoutMethod(handler)}", null, OnError(workflow.OnError));
         }
     }
 
-    private static void Subscription(CodeWriter code, string @event, int version, string handler, string method) => code.Line(
-        $"services.AddSingleton(new global::Ryoiki.EventSubscription({@event.Literal()}, {version}, {handler.Literal()}, static (provider, envelope, cancellationToken) => {method}(provider, envelope, {handler.Literal()}, cancellationToken)));");
+    private static string? Inbox(TypeDeclaration? database) => database is null ? null : $"Inbox = new {Ef}.ModuleInbox<{database.FullName}>()";
 
-    private static void Job(CodeWriter code, string module, string name, string? cron, long every, string method, string? queue = null) => code.Line(
-        $"services.AddSingleton(new global::Ryoiki.JobDefinition({module.Literal()}, {name.Literal()}, {cron.Literal()}, {(every > 0 ? $"global::System.TimeSpan.FromTicks({every}L)" : "null")}, {method}{(queue is null ? "" : $", {queue.Literal()}")}));");
+    private static string? OnError(EquatableArray<FailureRuleModel> rules) => rules.Count == 0 ? null : $"OnError = [{string.Join(", ", rules.Select(rule =>
+        $"new(global::Ryoiki.Reaction.{rule.Reaction}{(rule.Exception is null ? $", Code: {rule.Code.Literal()}" : $", Exception: typeof({rule.Exception})")}{(rule.PauseTicks > 0 ? $", Pause: global::System.TimeSpan.FromTicks({rule.PauseTicks}L)" : "")})"))}]";
+
+    /// <summary>An object initializer with whatever there is to set.</summary>
+    private static string With(params string?[] values) => values.Where(value => value is not null).ToList() is { Count: > 0 } set ? $" {{ {string.Join(", ", set)} }}" : "";
+
+    private static void Subscription(CodeWriter code, string @event, int version, string handler, string method, params string?[] values) => code.Line(
+        $"services.AddSingleton(new global::Ryoiki.EventSubscription({@event.Literal()}, {version}, {handler.Literal()}, static (provider, envelope, cancellationToken) => {method}(provider, envelope, {handler.Literal()}, cancellationToken)){With(values)});");
+
+    private static void Job(CodeWriter code, string module, string name, string? cron, long every, string method, string? queue, params string?[] values) => code.Line(
+        $"services.AddSingleton(new global::Ryoiki.JobDefinition({module.Literal()}, {name.Literal()}, {cron.Literal()}, {(every > 0 ? $"global::System.TimeSpan.FromTicks({every}L)" : "null")}, {method}{(queue is null ? "" : $", {queue.Literal()}")}){With(values)});");
 
     private static IEnumerable<T> Sorted<T>(ImmutableArray<T> items, Func<T, string> key) => items.OrderBy(key, StringComparer.Ordinal);
 }

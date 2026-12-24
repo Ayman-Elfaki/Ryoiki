@@ -15,4 +15,9 @@ partial class CheckLimits
             global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<global::Microsoft.Extensions.Logging.ILoggerFactory>(services), cancellationToken);
         return global::Ryoiki.Delivery.From(await global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop").Commit(cancellationToken));
     }
+
+    internal static global::Ryoiki.IEvent? OnGaveUp(string? args, global::Ryoiki.Failure failure)
+    {
+        return global::Shop.CheckLimits.GaveUp(failure);
+    }
 }

@@ -86,6 +86,7 @@ internal static class Sources
             static Decision<Cart.Done> Handle(Command command, [Load<Holding>] Cart.Open cart, TimeProvider clock) => cart.Close(clock.GetUtcNow());
         }
 
+        [RetryOnConflict(2)]
         [Feature(Verb.Post, "/carts/{id}/absorb"), Require<MayAbsorb>] public static partial class AbsorbCart
         {
             public sealed partial record Command(CartId Id, CartId From);
@@ -113,18 +114,23 @@ internal static class Sources
         public interface IClockFace;
         [Service] internal sealed class ClockFace : IClockFace;
 
+        [OnError<TimeoutException>(Reaction.Pause, For = "00:05:00")]
+        [OnError("face.odd", Reaction.Skip)]
         [On] public static partial class Announce
         {
+            static Signed GaveUp(Failure failure, Closed closed) => new(closed.CartId);
             static Task<Result> Handle(Closed closed, IClockFace face, IJobScheduler jobs) => Task.FromResult(Result.Ok);
         }
 
+        [OnError<InvalidOperationException>(Reaction.GiveUp)]
         [Job("limits", Every = "01:00:00")] public static partial class CheckLimits
         {
+            static IEvent? GaveUp(Failure failure) => null;
             static Limited Least() => new(5);
             static IEnumerable<Decision<Cart.Open>> Handle([Load<Limited>(Max = 10)] IReadOnlyList<Cart.Open> carts) => [];
         }
 
-        [Workflow]
+        [Workflow, OnError("conflict", Reaction.Retry)]
         public closed partial record Shipping(CartId Id)
         {
             [On] public static Decision<Waiting> Begin(Closed closed) => new Waiting(closed.CartId);

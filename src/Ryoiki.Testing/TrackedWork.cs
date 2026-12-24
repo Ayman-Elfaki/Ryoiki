@@ -25,6 +25,7 @@ public sealed record WorkAttempt(string Module, string Name, int? Version, Guid 
     {
         var outcome = Outcome switch
         {
+            Delivery.Done { Skipped: { } reason } => $"skipped: {reason}",
             Delivery.Done => "done",
             Delivery.Retry retry => $"failed: {retry.Reason}",
             Delivery.Dead dead => $"dead: {dead.Reason}",

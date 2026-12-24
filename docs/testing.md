@@ -27,6 +27,7 @@ Assert.Equal("send-receipt", Assert.Single(work.Jobs).Name);
 
 - What was due before the action is done first and does not count.
 - The test fails if any attempt fails, and says which and why. With `allowFailures: true` they are in `work.Failures` instead.
+- What a rule skips is no failure. Its outcome is a `Done` with the reason in `Skipped`.
 - `Attempts` has every attempt in order, `Events` and `Jobs` the last one of each. `Read<T>()` returns the event or the arguments.
 - Tests that run at the same time do not see each other's work, as long as each has its own database.
 
@@ -40,6 +41,9 @@ await app.Services.RunUntil(clock.GetUtcNow().AddDays(3), clock.SetUtcNow);
 ```
 
 Inside `Track` it tells what happened on the way.
+
+A retry comes up to 20 % later than `RetryDelay` says, at random. Set `Jitter = 0` in the `WorkerOptions` of a test that sets
+the clock to an exact time. A paused queue is paused in tests as well, until the clock says otherwise.
 
 Every step looks into all queues, which takes about 25 ms in the sample. A job that recurs every minute makes three days more than
 4,300 steps, or two minutes. If the order does not matter, set the clock yourself and call `RunDueWork`: a recurring job then runs
@@ -55,7 +59,8 @@ services
     .ReplaceJob<SendReceipt.Args>("orders.send-receipt", (args, cancellationToken) => { sent.Add(args.Order); return Task.CompletedTask; });
 ```
 
-It counts as done unless it throws, and then it is retried like the real one. A handler that is done is not called again when another
+It counts as done unless it throws. Then the `[OnError]` rules and the `GaveUp` of the real one apply, so a test can let an exception
+decide what happens next. A handler that is done is not called again when another
 one of the same event fails. A name that does not exist is an error.
 
 ## One database for several tests

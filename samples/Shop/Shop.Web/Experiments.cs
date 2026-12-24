@@ -195,11 +195,12 @@ public static class Experiments
             {
                 var (draft, placed) = (await run.Draft(LabRun.Line(sku)), await run.Placed(LabRun.Line(sku)));
 
-                // The reservation changes the product too, and whoever comes second gets a conflict.
-                await run.Eventually("Units left of 30", "29", () => run.Stock(sku));
                 await run.Expect("Sam changes the price from 10 to 12.50", 204, null, run.Shop.Put($"/products/{id}/price", new { Price = 12.5 }, Persona.Sam));
                 await run.Eventually("Total of the draft", "€12.50", async () => (await run.Order(draft)).Total.Euro());
                 run.Compare("Total of the placed order", "€10.00", (await run.Order(placed)).Total.Euro());
+
+                // The reservation may have met the new price, and then it needs a second attempt.
+                await run.Eventually("Units left of 30", "29", () => run.Stock(sku));
             })),
 
         new("Paid too little", "The payment is saved, but the workflow refuses its event. After 4 attempts, about 20 seconds, it is dead work that someone has to look at.", "Outbox, retries and dead work", async run =>
@@ -209,7 +210,7 @@ public static class Experiments
             await run.Eventually("The workflow", "AwaitingPayment", async () => (await run.Order(order)).Fulfilment ?? "not started");
             await run.Expect("Pay 1 of 10", 200, null, run.Shop.Post("/payments", new { Order = order, Amount = 1 }, run.Customer));
             await run.Eventually("Failed deliveries of the event", "4", async () => (await run.Prepare(run.Shop.Get("/demo/events")))
-                .Read<IReadOnlyList<DeliveredEvent>>().Count(delivered => delivered.Payload.Contains(order.ToString()!) && delivered.Outcome == "retry").ToString());
+                .Read<IReadOnlyList<DeliveredEvent>>().Count(delivered => delivered.Payload.Contains(order.ToString()!) && delivered.Outcome is "retry" or "dead").ToString());
             await run.Eventually("Dead work in the outbox of billing", "more than before", async () => await Dead(run) > before ? "more than before" : "as before");
             run.Compare("The workflow", "AwaitingPayment", (await run.Order(order)).Fulfilment ?? "not started");
         }),

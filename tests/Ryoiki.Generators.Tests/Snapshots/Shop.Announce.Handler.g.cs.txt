@@ -20,4 +20,10 @@ partial class Announce
         }
         return new global::Ryoiki.Delivery.Done();
     }
+
+    internal static global::Ryoiki.IEvent? OnGaveUp(global::Ryoiki.EventEnvelope envelope, global::Ryoiki.Failure failure)
+    {
+        var message = envelope.Read<global::Shop.Closed>();
+        return global::Shop.Announce.GaveUp(failure, message);
+    }
 }

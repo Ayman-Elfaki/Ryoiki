@@ -7,7 +7,13 @@ Nothing has been published yet. Until 1.0, any version may break.
 ### Breaking
 
 - A feature with a route needs `[Require<TPolicy>]` or `[Public]` (RYK012). Editors offer both as a fix.
-- Every module database needs a migration: the queue tables have a `trace_parent` column and another index.
+- Every module database needs a migration: the queue tables have new columns (such as `trace_parent`, `failure_kind` and `key`)
+  and other indexes, `inbox` has `outcome`, `reason` and `failure_kind`, and there are four new tables, `work_keys`,
+  `work_locks`, `work_limits` and `work_schedules`. An aggregate cannot use these names (RYK008). Some of it is for features
+  that are still to come, so that they need no other migration.
+- What failed is tried again up to 20 % later than `WorkerOptions.RetryDelay` says. Set `Jitter = 0` for the exact time.
+- `EventEnvelope` has `Attempt` and `IsLast`, and an `IEventTransport` that runs handlers itself calls
+  `EventSubscription.Handle` instead of `Deliver`. One that wraps another transport has to pass on `GiveUp` as well.
 - More code that used to compile and then failed is rejected:
   - a feature with a `Query`, or a `Verb.Get` one, that returns a `Decision` or takes an `IJobScheduler` (RYK010);
   - a cron expression that cannot be run, and two features with the same verb and route (RYK010);
@@ -102,8 +108,17 @@ Nothing has been published yet. Until 1.0, any version may break.
   in the place of a handler or job, and clear the queues. See `docs/testing.md`.
 - `docs/wolverine.md` compares Ryoiki with Wolverine, including what is still missing.
 
+- `[OnError<TException>(Reaction.GiveUp)]` and `[OnError("code", Reaction.Skip)]` say what to do about a failure of an event
+  handler, job or workflow: `Retry`, `GiveUp`, `Skip` or `Pause`. `ConfigureWorkers(workers => workers.OnError<…>(…))` does so
+  for the whole host.
+- `GaveUp` next to `Handle` raises an event when an event handler or job is given up.
+- `WorkerOptions.Breaker` pauses a queue in which too much fails. The health check reports it.
+- `[RetryOnConflict]` runs a feature again when someone else was faster.
+
 ### Fixed
 
+- With `EnableRetryOnFailure`, a feature could answer with a conflict although its decision was saved, if the connection broke
+  at the end of the commit.
 - `[ResponseCache]` on a feature did nothing, because ASP.NET Core only reads it in controllers. Its headers are written now.
 - Generic types in OpenAPI, such as a `Page<Item>` in two features, shared a name that did not say which `Item` it was about.
 - A state could not have a property named `Position` or `ParentId`, although only the rows of entities have such columns (RYK008).

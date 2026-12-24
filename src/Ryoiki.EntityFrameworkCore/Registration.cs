@@ -46,6 +46,7 @@ public static class ModuleRegistration
     {
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton(new WorkerOptions());
+        services.TryAddSingleton(provider => new HostFailureRules(provider.GetRequiredService<WorkerOptions>().Rules));
         services.TryAddSingleton<IEventTransport, InProcessTransport>();
         services.AddDbContext<TDb>((provider, options) =>
         {

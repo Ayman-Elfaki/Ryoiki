@@ -281,6 +281,10 @@ A decision commits only if everything it rests on is still true. Every aggregate
 through `[Load]` is checked again at the commit, whether it changed or was only read. If someone else changed one in the
 meantime, nothing is saved and the result is a `Conflict`. Decisions that only read the same aggregate do not conflict.
 
+With `EnableRetryOnFailure` EF Core saves again when the connection breaks during a commit. If the first try had been applied
+after all, Ryoiki notices that and does not report a conflict with itself. For decisions that raise nothing this takes a row in
+`work_keys`, which is deleted after an hour.
+
 A handler can decide about several aggregates of its module by returning a tuple. All of them are saved in one commit, or
 none if any decision is rejected:
 
@@ -316,6 +320,22 @@ Not checked are:
 
 The check locks the aggregate's row until the commit, so handlers that load the same one briefly wait for each other. Load
 what the decision needs, and use `Reads` for anything that may be slightly out of date.
+
+### Starting over
+
+The caller of a feature gets the `Conflict` and decides what to do. If the answer is always "the same again", let the feature do it:
+
+```csharp
+[Feature(Verb.Put, "/products/{id}/price"), Require<Staff>, RetryOnConflict]
+```
+
+It then runs again from loading on, up to three more times unless you give another number. Policies about the state are asked
+again, `Validate` and the others are not.
+
+- `Handle` runs again as a whole. What it does outside the database, such as sending an email, happens again as well.
+- Only a conflict at the commit counts. A version that the caller has seen (`[Load(Version = …)]`) and that is gone stays a
+  `Conflict`, and so does a constraint that has a code of its own.
+- Events and jobs need none of this, because whatever fails there is tried again.
 
 ### Constraints of the database
 
@@ -362,9 +382,11 @@ has processed in the same transaction as its changes:
 One host delivers events in the order they were raised, unless one has to be retried: then later ones overtake it. Several
 hosts share the work, so an event can also overtake one that another host is still handling.
 
-A failed event is retried with growing delays and is kept as dead after 16 attempts, with the reason in the `failure`
-column. That takes about 45 minutes. `WorkerOptions` has the number of attempts and the delay.
-Clear `dead_at` and `attempts` to try again.
+A failed event is retried with growing delays and is kept as dead after 16 attempts, with the reason in the `failure` column and
+its cause in `failure_kind`. That takes about 45 minutes. `WorkerOptions` has the number of attempts and the delay. Each delay
+is up to 20 % longer than that, at random (`Jitter`), so that what failed together does not come back together. Clear `dead_at`
+and `attempts` to try again. Only the handlers that gave the event up get it then. See [When something
+fails](#when-something-fails) for other ways to deal with it.
 
 Successful rows are kept as well, unless you set `WorkerOptions.KeepDone`. Events and jobs that finished longer ago are then
 deleted, and so is the record of what each handler has processed. Choose a time well above the longest retry, a few days for
@@ -430,6 +452,64 @@ only slow, and ignores the token, can still finish.
 
 A job that takes its worker down with it is given up after 16 attempts, like one that fails.
 
+## When something fails
+
+Trying again is right for a network that is down, and pointless for a card that has expired. Say so on an event handler, a job
+or a workflow:
+
+```csharp
+[Job("charge-card")]
+[OnError<CardExpiredException>(Reaction.GiveUp)]
+[OnError("invoice.cancelled", Reaction.Skip)]
+[OnError<HttpRequestException>(Reaction.Pause, For = "00:05:00")]
+public static partial class ChargeCard
+```
+
+| Reaction | What happens |
+|---|---|
+| `Retry` | It is tried again, as without a rule |
+| `GiveUp` | It is dead at once |
+| `Skip` | It counts as done, with the reason in `failure`. What the handler had changed is not saved |
+| `Pause` | It is tried again, and until then this host starts nothing else in its queue |
+
+- A rule is about an exception, including those derived from it, or about the code of an `Error`. The most specific exception
+  counts, so a `Retry` can make an exception to a wider rule. An exception inside another one is not looked at.
+- `ConfigureWorkers` takes the same rules for everything on the host:
+  `workers.OnError<HttpRequestException>(Reaction.Pause, TimeSpan.FromMinutes(5))`.
+  A rule on the handler or job comes first, also if the one of the host is more specific.
+- The handlers of an event do not disturb each other. One that has given up or skipped it is not asked again while another one
+  still tries. The event ends as dead if one of them gave it up.
+- The queue of an event is the outbox of the module that raised it, so a pause holds back all events of that module.
+
+**A breaker** pauses a queue without a rule, when too much fails in it. Otherwise an outage would use up the attempts of
+everything that waits:
+
+```csharp
+workers.Breaker = new Breaker(FailureRatio: 0.5, Minimum: 10, Window: TimeSpan.FromMinutes(1), Pause: TimeSpan.FromMinutes(5));
+```
+
+`workers.Queue("messaging", queue => queue.Breaker = …)` sets it for one queue. Every host pauses on its own, and forgets it at
+a restart. A paused queue is reported by the health check.
+
+**`GaveUp` tells the others.** A static method next to `Handle` makes an event of it, which any module can handle, also a
+workflow that has to undo what came before:
+
+```csharp
+static ReservationFailed GaveUp(Args args, Failure failure) => new(args.Order, args.Product, failure.Message);
+```
+
+It takes the message, the failure, both or neither, and may return null if there is nothing to say. The event is saved together
+with the end of the work, so there is neither one without the other. If the method throws, for example because the arguments
+cannot be read, the work is dead without an event, and that is logged.
+
+The `Code` of the failure is that of the error or the name of the exception's type. Two codes are Ryoiki's own: `timed_out` if
+the last attempt did not end within its lease, and `interrupted` if its worker died or its end could not be recorded. No rule
+can be about these two; such work is always tried again until its attempts run out.
+
+Jobs run at least once, and that has an edge here: a job whose worker dies after its last attempt was saved, but before that was
+recorded, is given up although it worked. So let the handler of the event look at the state of things instead of believing it.
+An event handler does not have this problem, because it records what it did in the same commit.
+
 ## Workflows
 
 A workflow is an aggregate whose transitions are triggered by `[On]`:
@@ -466,10 +546,11 @@ builder.Services.AddOpenTelemetry()
 | Metric | Measures | Tags |
 |---|---|---|
 | `ryoiki.feature.duration` | Features, in seconds | `ryoiki.module`, `ryoiki.feature`, `ryoiki.outcome` (`ok`, an error code or `exception`) |
-| `ryoiki.work.duration` | Events and jobs, in seconds | `ryoiki.module`, `ryoiki.work`, `ryoiki.outcome` (`done`, `retry`, `dead` or `exception`) |
+| `ryoiki.work.duration` | Events and jobs, in seconds | `ryoiki.module`, `ryoiki.work`, `ryoiki.outcome` (`done`, `skipped`, `retry`, `dead` or `exception`) |
 
 `AddHealthChecks().AddRyoiki()` reports `Degraded` while any module has dead work, or work that is more than five minutes
-overdue. Do not use it to decide whether to restart a host: that does not bring a dead event back.
+overdue, or while this host has paused a queue. Do not use it to decide whether to restart a host: that does not bring a dead
+event back.
 
 ## What is not covered
 

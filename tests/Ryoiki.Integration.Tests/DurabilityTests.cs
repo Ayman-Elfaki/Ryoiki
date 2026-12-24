@@ -31,6 +31,115 @@ public sealed class DurabilityTests(Postgres postgres)
         Assert.Equal((1L, 1L), await Timers(app));
     }
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task A_decision_whose_commit_was_applied_but_reported_as_failed_is_no_conflict(bool isNew, bool raises)
+    {
+        var faults = new Faults();
+        await using var app = await BoardApp.Start(
+            postgres, options: options => options.AddInterceptors(faults), database: npgsql => npgsql.EnableRetryOnFailure());
+        var id = isNew ? BoardId.New() : await app.Open("board");
+
+        faults.LoseNextCommit = true;
+        var result = await app.In(async services =>
+        {
+            var (store, unitOfWork) = (services.GetRequiredService<IAggregateStore<Board, BoardId>>(), services.GetRequiredKeyedService<IUnitOfWork>("boards"));
+            if (raises)
+            {
+                Remind.Enqueue(services.GetRequiredKeyedService<IJobScheduler>("boards"), new("it"), DateTimeOffset.UtcNow);
+            }
+
+            Assert.True((isNew
+                ? store.Add(Board.Start(id, "board", Column.Create(Card.Create("once"))))
+                : store.Update(Assert.IsType<Board.Open>(await store.Find(id, Token)).Add("once"))).Succeeded);
+            var first = await unitOfWork.Commit(Token);
+            Assert.False(faults.LoseNextCommit);
+
+            // The same unit of work goes on from what was saved.
+            Assert.True(store.Update(Assert.IsType<Board.Open>(await store.Find(id, Token)).Add("then")).Succeeded);
+            Assert.True((await unitOfWork.Commit(Token)).Succeeded);
+            return first;
+        });
+        Assert.True(result.Succeeded, $"{result}");
+        Assert.Equal(["once", "then"], await app.Cards(id));
+        Assert.Equal(raises ? 1L : 0L, await app.Scalar<long>("SELECT count(*) FROM boards.jobs"));
+    }
+
+    [Fact]
+    public async Task A_change_by_someone_else_stays_a_conflict_when_commits_are_retried()
+    {
+        await using var app = await BoardApp.Start(postgres, database: npgsql => npgsql.EnableRetryOnFailure());
+        var id = await app.Open("board");
+        var result = await app.Commit(async (store, _) =>
+        {
+            var board = Assert.IsType<Board.Open>(await store.Find(id, Token));
+            Assert.True((await app.Commit(async (other, _) => other.Update(Assert.IsType<Board.Open>(await other.Find(id, Token)).Add("theirs")))).Succeeded);
+            return store.Update(board.Add("mine"));
+        });
+        Assert.True(result.TryGetValue(out Error? error));
+        Assert.IsType<Error.Conflict>(error);
+        Assert.Equal(["theirs"], await app.Cards(id));
+    }
+
+    [Fact]
+    public async Task What_proves_a_commit_is_deleted_once_nobody_can_ask_for_it()
+    {
+        const string proofs = "SELECT count(*) FROM boards.work_keys";
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var app = await BoardApp.Start(postgres, database: npgsql => npgsql.EnableRetryOnFailure(), clock: clock);
+        await app.Open("board");
+        await app.RunDueWork();
+        Assert.Equal(1L, await app.Scalar<long>(proofs));
+
+        clock.Advance(TimeSpan.FromHours(2));
+        await app.RunDueWork();
+        Assert.Equal(0L, await app.Scalar<long>(proofs));
+    }
+
+    /// <summary>It is asked whether it succeeded before it tells others that it gave up.</summary>
+    [Fact]
+    public async Task A_handler_whose_last_commit_was_applied_but_reported_as_failed_has_not_given_up()
+    {
+        var faults = new Faults();
+        await using var app = await BoardApp.Start(
+            postgres, options: options => options.AddInterceptors(faults), workers: options => options.MaxAttempts = 1,
+            ping: new((by, _) =>
+            {
+                faults.LoseNextCommit = by == "echo";
+                return Result.Ok;
+            }));
+        await app.Commit((store, _) => Task.FromResult<object>(store.Add(Board.Start(BoardId.New(), "ping").Then(board => board.Ping(1)))));
+        await app.RunDueWork();
+
+        Assert.False(faults.LoseNextCommit);
+        Assert.Equal(1L, await app.Scalar<long>("SELECT count(*) FROM boards.outbox WHERE done_at IS NOT NULL AND failure IS NULL"));
+        Assert.Equal(1L, await app.Scalar<long>("SELECT count(*) FROM boards.outbox"));
+        Assert.Equal(1L, await app.Scalar<long>("SELECT count(*) FROM boards.jobs"));
+    }
+
+    /// <summary>The second try finds that the job is not its own any more, and adds nothing.</summary>
+    [Fact]
+    public async Task A_job_whose_end_was_saved_but_reported_as_failed_tells_the_others_once()
+    {
+        var faults = new Faults();
+        await using var app = await BoardApp.Start(
+            postgres, options: options => options.AddInterceptors(faults), database: npgsql => npgsql.EnableRetryOnFailure(),
+            ping: new((_, _) =>
+            {
+                faults.LoseNextCommit = true;
+                return new DomainError("ping.refused", "No.");
+            }));
+        await app.Enqueue(jobs => Ping.Enqueue(jobs, new(1), DateTimeOffset.UtcNow));
+        await app.RunDueWork();
+
+        Assert.False(faults.LoseNextCommit);
+        Assert.Equal(1L, await app.Scalar<long>("SELECT count(*) FROM boards.jobs WHERE dead_at IS NOT NULL AND lease_token IS NULL"));
+        Assert.Equal(1L, await app.Scalar<long>("SELECT count(*) FROM boards.outbox"));
+    }
+
     [Fact]
     public async Task More_work_than_one_batch_is_drained()
     {

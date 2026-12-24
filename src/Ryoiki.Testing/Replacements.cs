@@ -12,8 +12,8 @@ public static class Replacements
 {
     /// <summary>
     /// Replaces an event handler, or a workflow for all its events. The event counts as handled unless <paramref name="handle"/>
-    /// throws. Then it is retried like any other. Like the real one it is not called again for an event that it has handled, for
-    /// example because another handler failed.
+    /// throws. Then what <c>[OnError]</c> and <c>GaveUp</c> of the real one say applies. Like the real one it is not called again for
+    /// an event that it is done with, for example because another handler failed.
     /// </summary>
     /// <param name="handler">The module and the name of the type, such as <c>billing.OnOrderPlaced</c>.</param>
     public static IServiceCollection ReplaceHandler(
@@ -23,8 +23,13 @@ public static class Replacements
         var handled = new ConcurrentDictionary<Guid, bool>();
         return services.Replace<EventSubscription>("handler", handler, subscription => subscription.Handler, subscription => subscription with
         {
-            Deliver = async (_, envelope, cancellationToken) =>
+            Deliver = async (provider, envelope, cancellationToken) =>
             {
+                if (subscription.Inbox is { } inbox && await inbox.Find(provider, envelope, handler, cancellationToken) is { } known)
+                {
+                    return known;
+                }
+
                 if (!handled.ContainsKey(envelope.Id))
                 {
                     await handle(envelope, cancellationToken);
@@ -36,7 +41,10 @@ public static class Replacements
         });
     }
 
-    /// <summary>Replaces a job. It counts as done unless <paramref name="run"/> throws. Then it is retried like any other.</summary>
+    /// <summary>
+    /// Replaces a job. It counts as done unless <paramref name="run"/> throws. Then what <c>[OnError]</c> and <c>GaveUp</c> of the real
+    /// one say applies.
+    /// </summary>
     /// <param name="job">The module and the name of the job, such as <c>orders.send-receipt</c>.</param>
     public static IServiceCollection ReplaceJob(this IServiceCollection services, string job, Func<CancellationToken, Task> run) =>
         services.ReplaceJob(job, (_, cancellationToken) => run(cancellationToken));

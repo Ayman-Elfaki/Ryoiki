@@ -27,17 +27,17 @@ partial class ShopModule
         services.TryAddScoped<global::Shop.MayClose>();
         services.AddScoped<global::Shop.AbsorbCart.Handler>();
         services.AddScoped<global::Shop.AddItem.Handler>();
-        services.AddSingleton(new global::Ryoiki.EventSubscription("shop.closed", 1, "shop.Announce", static (provider, envelope, cancellationToken) => global::Shop.Announce.Deliver(provider, envelope, "shop.Announce", cancellationToken)));
-        services.AddSingleton(new global::Ryoiki.JobDefinition("shop", "limits", null, global::System.TimeSpan.FromTicks(36000000000L), global::Shop.CheckLimits.Run));
+        services.AddSingleton(new global::Ryoiki.EventSubscription("shop.closed", 1, "shop.Announce", static (provider, envelope, cancellationToken) => global::Shop.Announce.Deliver(provider, envelope, "shop.Announce", cancellationToken)) { Inbox = new global::Ryoiki.EntityFrameworkCore.ModuleInbox<global::Shop.ShopDb>(), OnError = [new(global::Ryoiki.Reaction.Pause, Exception: typeof(global::System.TimeoutException), Pause: global::System.TimeSpan.FromTicks(3000000000L)), new(global::Ryoiki.Reaction.Skip, Code: "face.odd")], GaveUp = global::Shop.Announce.OnGaveUp });
+        services.AddSingleton(new global::Ryoiki.JobDefinition("shop", "limits", null, global::System.TimeSpan.FromTicks(36000000000L), global::Shop.CheckLimits.Run) { OnError = [new(global::Ryoiki.Reaction.GiveUp, Exception: typeof(global::System.InvalidOperationException))], GaveUp = global::Shop.CheckLimits.OnGaveUp });
         services.AddScoped<global::Shop.CloseCart.Handler>();
         services.AddScoped<global::Shop.GetCart.Handler>();
         services.AddScoped<global::Shop.StartCart.Handler>();
-        services.AddSingleton(new global::Ryoiki.EventSubscription("shop.closed", 1, "shop.Shipping", static (provider, envelope, cancellationToken) => global::Shop.Shipping.Runtime.OnClosed(provider, envelope, "shop.Shipping", cancellationToken)));
-        services.AddSingleton(new global::Ryoiki.EventSubscription("shop.packed", 1, "shop.Shipping", static (provider, envelope, cancellationToken) => global::Shop.Shipping.Runtime.OnPackedUp(provider, envelope, "shop.Shipping", cancellationToken)));
-        services.AddSingleton(new global::Ryoiki.EventSubscription("shop.shipped", 2, "shop.Shipping", static (provider, envelope, cancellationToken) => global::Shop.Shipping.Runtime.OnShipped(provider, envelope, "shop.Shipping", cancellationToken)));
-        services.AddSingleton(new global::Ryoiki.EventSubscription("shop.signed", 1, "shop.Shipping", static (provider, envelope, cancellationToken) => global::Shop.Shipping.Runtime.OnSigned(provider, envelope, "shop.Shipping", cancellationToken)));
-        services.AddSingleton(new global::Ryoiki.JobDefinition("shop", "Shipping.Waiting.GiveUp", null, null, global::Shop.Shipping.Runtime.WaitingGiveUp));
-        services.AddSingleton(new global::Ryoiki.JobDefinition("shop", "Shipping.Packed.Lose", null, null, global::Shop.Shipping.Runtime.PackedLose));
+        services.AddSingleton(new global::Ryoiki.EventSubscription("shop.closed", 1, "shop.Shipping", static (provider, envelope, cancellationToken) => global::Shop.Shipping.Runtime.OnClosed(provider, envelope, "shop.Shipping", cancellationToken)) { Inbox = new global::Ryoiki.EntityFrameworkCore.ModuleInbox<global::Shop.ShopDb>(), OnError = [new(global::Ryoiki.Reaction.Retry, Code: "conflict")] });
+        services.AddSingleton(new global::Ryoiki.EventSubscription("shop.packed", 1, "shop.Shipping", static (provider, envelope, cancellationToken) => global::Shop.Shipping.Runtime.OnPackedUp(provider, envelope, "shop.Shipping", cancellationToken)) { Inbox = new global::Ryoiki.EntityFrameworkCore.ModuleInbox<global::Shop.ShopDb>(), OnError = [new(global::Ryoiki.Reaction.Retry, Code: "conflict")] });
+        services.AddSingleton(new global::Ryoiki.EventSubscription("shop.shipped", 2, "shop.Shipping", static (provider, envelope, cancellationToken) => global::Shop.Shipping.Runtime.OnShipped(provider, envelope, "shop.Shipping", cancellationToken)) { Inbox = new global::Ryoiki.EntityFrameworkCore.ModuleInbox<global::Shop.ShopDb>(), OnError = [new(global::Ryoiki.Reaction.Retry, Code: "conflict")] });
+        services.AddSingleton(new global::Ryoiki.EventSubscription("shop.signed", 1, "shop.Shipping", static (provider, envelope, cancellationToken) => global::Shop.Shipping.Runtime.OnSigned(provider, envelope, "shop.Shipping", cancellationToken)) { Inbox = new global::Ryoiki.EntityFrameworkCore.ModuleInbox<global::Shop.ShopDb>(), OnError = [new(global::Ryoiki.Reaction.Retry, Code: "conflict")] });
+        services.AddSingleton(new global::Ryoiki.JobDefinition("shop", "Shipping.Waiting.GiveUp", null, null, global::Shop.Shipping.Runtime.WaitingGiveUp) { OnError = [new(global::Ryoiki.Reaction.Retry, Code: "conflict")] });
+        services.AddSingleton(new global::Ryoiki.JobDefinition("shop", "Shipping.Packed.Lose", null, null, global::Shop.Shipping.Runtime.PackedLose) { OnError = [new(global::Ryoiki.Reaction.Retry, Code: "conflict")] });
         OnConfigureServices(services);
     }
 

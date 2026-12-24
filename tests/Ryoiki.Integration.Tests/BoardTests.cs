@@ -329,10 +329,11 @@ internal sealed class BoardApp : IAsyncDisposable
     public static async Task<BoardApp> Start(
         Postgres postgres, BatchPlan? plan = null, Action<DbContextOptionsBuilder>? options = null,
         Action<NpgsqlDbContextOptionsBuilder>? database = null, HoldPlan? hold = null, Action<WorkerOptions>? workers = null,
-        TimeProvider? clock = null, Action<IServiceCollection>? replace = null)
+        TimeProvider? clock = null, Action<IServiceCollection>? replace = null, PingPlan? ping = null)
     {
         var connection = await postgres.CreateDatabase();
         var services = new ServiceCollection().AddLogging().AddSingleton(plan ?? new BatchPlan((_, _) => []))
+            .AddSingleton(ping ?? new PingPlan((_, _) => Result.Ok))
             .AddSingleton(hold ?? new HoldPlan((_, _) => Task.CompletedTask)).AddSingleton(clock ?? TimeProvider.System);
         BoardsModule.ConfigureServices(services);
         new RyoikiBuilder(services).UseDatabase((builder, _) =>

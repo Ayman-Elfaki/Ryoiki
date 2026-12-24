@@ -66,20 +66,17 @@ internal static class HandlerEmitter
                     // A feature without a route is called by code, often where nobody is signed in.
                     var shared = feature.Route is null || feature.AllowsAnyone ? [] : module.Policies.Except(feature.Policies);
                     Policies(code, shared.Concat(feature.Policies.Where(policy => policy.Scope != PolicyScope.State)));
-                    Body(code, model, module, commits, error => error, feature.Policies.Where(policy => policy.Scope == PolicyScope.State));
-
-                    if (commits)
+                    if (commits && feature.Retries > 0)
                     {
-                        code.Line($"var committed = await {UnitOfWork(module)}.Commit(cancellationToken);");
-                        ReturnIfFailed(code, "committed", "conflict", error => error);
+                        using (code.Block($"for (var retries = {feature.Retries}; ; retries--)"))
+                        {
+                            Decide(startsOver: true);
+                        }
                     }
-
-                    code.Line(model.Outcome switch
+                    else
                     {
-                        Outcome.Decision when feature.HasRespond => $"return {model.Type.FullName}.Respond({string.Join(", ", model.Decided.Select((_, i) => $"state{Suffix(model, i)}!"))});",
-                        Outcome.Value or Outcome.ResultOfValue => "return outcome;",
-                        _ => $"return default({Success});",
-                    });
+                        Decide(startsOver: false);
+                    }
                 }
             }
 
@@ -90,6 +87,31 @@ internal static class HandlerEmitter
         }
 
         return code.ToString();
+
+        void Decide(bool startsOver)
+        {
+            Body(code, model, module, commits, error => error, feature.Policies.Where(policy => policy.Scope == PolicyScope.State));
+            if (commits)
+            {
+                code.Line($"var committed = await {UnitOfWork(module)}.Commit(cancellationToken);");
+                if (startsOver)
+                {
+                    using (code.Block($"if (retries > 0 && global::Ryoiki.FeatureRuntime.StartsOver(committed, {UnitOfWork(module)}))"))
+                    {
+                        code.Line("continue;");
+                    }
+                }
+
+                ReturnIfFailed(code, "committed", "conflict", error => error);
+            }
+
+            code.Line(model.Outcome switch
+            {
+                Outcome.Decision when feature.HasRespond => $"return {model.Type.FullName}.Respond({string.Join(", ", model.Decided.Select((_, i) => $"state{Suffix(model, i)}!"))});",
+                Outcome.Value or Outcome.ResultOfValue => "return outcome;",
+                _ => $"return default({Success});",
+            });
+        }
     }
 
     private static string Event(HandlerModel model, ModuleContext module)
@@ -109,6 +131,8 @@ internal static class HandlerEmitter
                 Body(code, model, module, commits: true, error => $"{Delivery}.From({error})", []);
                 code.Line($"return new {Delivery}.Done();");
             }
+
+            GaveUp(code, model, "global::Ryoiki.EventEnvelope envelope", () => code.Line($"var message = envelope.Read<{model.Message}>();"));
         }
 
         return code.ToString();
@@ -134,8 +158,7 @@ internal static class HandlerEmitter
             {
                 if (model.Message is not null)
                 {
-                    code.Line($"var message = global::System.Text.Json.JsonSerializer.Deserialize<{model.Message}>(args ?? \"null\", global::Ryoiki.StoredJson.Options)");
-                    code.Line($"    ?? throw new global::System.Text.Json.JsonException(\"The job {model.JobName} was queued without arguments.\");");
+                    ReadArguments();
                 }
 
                 Body(code, model, module, commits: true, error => $"{Delivery}.From({error})", []);
@@ -143,9 +166,37 @@ internal static class HandlerEmitter
                     ? $"return new {Delivery}.Done();"
                     : $"return {Delivery}.From(await {UnitOfWork(module)}.Commit(cancellationToken));");
             }
+
+            GaveUp(code, model, "string? args", ReadArguments);
         }
 
         return code.ToString();
+
+        void ReadArguments()
+        {
+            code.Line($"var message = global::System.Text.Json.JsonSerializer.Deserialize<{model.Message}>(args ?? \"null\", global::Ryoiki.StoredJson.Options)");
+            code.Line($"    ?? throw new global::System.Text.Json.JsonException(\"The job {model.JobName} was queued without arguments.\");");
+        }
+    }
+
+    /// <summary>Lets the registration call the <c>GaveUp</c> of a handler or job, which is usually private.</summary>
+    private static void GaveUp(CodeWriter code, HandlerModel model, string source, System.Action readMessage)
+    {
+        if (model.GaveUp is null)
+        {
+            return;
+        }
+
+        code.Line();
+        using (code.Block($"internal static global::Ryoiki.IEvent? OnGaveUp({source}, global::Ryoiki.Failure failure)"))
+        {
+            if (model.GaveUp.Contains("message"))
+            {
+                readMessage();
+            }
+
+            code.Line($"return {model.Type.FullName}.GaveUp({model.GaveUp});");
+        }
     }
 
     public static string Workflow(AggregateModel model, ModuleContext module)

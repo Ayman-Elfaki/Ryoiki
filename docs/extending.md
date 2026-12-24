@@ -64,7 +64,17 @@ Register your own after `AddRyoiki(...)` to replace a default.
 `Guard` of an `IAggregateStore` must return a `Conflict` if the aggregate changed since that instance was loaded, also when
 that happened in the same unit of work, for example because another feature was called.
 
-`ConfigureWorkers` inside `AddRyoiki(...)` tunes polling, leases, batches, retries and how long finished work is kept.
+An `IEventTransport` that runs handlers itself calls `EventSubscription.Handle`, which follows their rules for failures and
+remembers who is done with an event. `Deliver` only runs the handler. `EventEnvelope` says which attempt it is and whether it is
+the last one. If you make envelopes yourself, pass `Attempt` on: a handler that gave an event up takes a first attempt for
+someone who wants it tried anew. `GiveUp` is called when the attempts have run out without an answer, for example because the
+process died. A transport that wraps another one has to pass both calls on.
+
+`IUnitOfWork.Reset` forgets everything that was loaded or changed, so that a feature can start over. An implementation of your
+own that keeps what it loaded needs it.
+
+`ConfigureWorkers` inside `AddRyoiki(...)` tunes polling, leases, batches, retries, what to do about failures, and how long
+finished work is kept.
 
 ## Module hooks
 

@@ -69,6 +69,10 @@ public closed partial record Board(BoardId Id)
 
         public Decision<Removed<Open>> Remove() => this.AsRemoved();
 
+        public Decision<Open> Ping(int number) => this.Raise(new Pinged(number));
+
+        public Decision<Open> Set(AlarmSet alarm) => this.Raise(alarm);
+
         /// <summary>Adds a card to the first column.</summary>
         public Decision<Open> Add(string text) => this with { Columns = Columns.With(Columns[0].With(Card.Create(text))) };
     }

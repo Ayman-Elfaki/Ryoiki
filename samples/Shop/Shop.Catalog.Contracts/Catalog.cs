@@ -19,6 +19,10 @@ public enum Category
 [Event("catalog.price-changed")]
 public sealed partial record PriceChanged(ProductId ProductId, Sku Sku, Money Price);
 
+/// <summary>An order was placed, but its units could not be set aside.</summary>
+[Event("catalog.reservation-failed")]
+public sealed partial record ReservationFailed(OrderId OrderId, ProductId ProductId, string Reason);
+
 /// <summary>What is for sale right now.</summary>
 public sealed record CatalogItem(Sku Sku, ProductName Name, Money Price, int Stock);
 

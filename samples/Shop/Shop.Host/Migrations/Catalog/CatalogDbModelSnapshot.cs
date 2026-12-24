@@ -16,7 +16,7 @@ partial class CatalogDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224152240_StampedProducts";
+    public override string LastMigrationId => "20261224165409_FailureRules";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -38,9 +38,22 @@ partial class CatalogDbModelSnapshot : ModelSnapshot
                     .HasColumnType("text")
                     .HasColumnName("handler");
 
+                b.Property<string>("FailureKind")
+                    .HasColumnType("text")
+                    .HasColumnName("failure_kind");
+
                 b.Property<DateTimeOffset>("HandledAt")
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("handled_at");
+
+                b.Property<string>("Outcome")
+                    .HasMaxLength(20)
+                    .HasColumnType("character varying(20)")
+                    .HasColumnName("outcome");
+
+                b.Property<string>("Reason")
+                    .HasColumnType("text")
+                    .HasColumnName("reason");
 
                 b.HasKey("EventId", "Handler");
 
@@ -61,6 +74,10 @@ partial class CatalogDbModelSnapshot : ModelSnapshot
                     .HasColumnType("integer")
                     .HasColumnName("attempts");
 
+                b.Property<string>("Context")
+                    .HasColumnType("text")
+                    .HasColumnName("context");
+
                 b.Property<DateTimeOffset>("CreatedAt")
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("created_at");
@@ -77,9 +94,22 @@ partial class CatalogDbModelSnapshot : ModelSnapshot
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("due_at");
 
+                b.Property<DateTimeOffset?>("ExpiresAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("expires_at");
+
                 b.Property<string>("Failure")
                     .HasColumnType("text")
                     .HasColumnName("failure");
+
+                b.Property<string>("FailureKind")
+                    .HasColumnType("text")
+                    .HasColumnName("failure_kind");
+
+                b.Property<string>("Key")
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)")
+                    .HasColumnName("key");
 
                 b.Property<Guid?>("LeaseToken")
                     .HasColumnType("uuid")
@@ -101,6 +131,8 @@ partial class CatalogDbModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
+                b.HasIndex("Name", "Key");
+
                 b.HasIndex("DoneAt", "DeadAt", "DueAt");
 
                 b.ToTable("jobs", "catalog");
@@ -115,6 +147,10 @@ partial class CatalogDbModelSnapshot : ModelSnapshot
                 b.Property<int>("Attempts")
                     .HasColumnType("integer")
                     .HasColumnName("attempts");
+
+                b.Property<string>("Context")
+                    .HasColumnType("text")
+                    .HasColumnName("context");
 
                 b.Property<DateTimeOffset>("CreatedAt")
                     .HasColumnType("timestamp with time zone")
@@ -139,6 +175,15 @@ partial class CatalogDbModelSnapshot : ModelSnapshot
                 b.Property<string>("Failure")
                     .HasColumnType("text")
                     .HasColumnName("failure");
+
+                b.Property<string>("FailureKind")
+                    .HasColumnType("text")
+                    .HasColumnName("failure_kind");
+
+                b.Property<string>("Key")
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)")
+                    .HasColumnName("key");
 
                 b.Property<Guid?>("LeaseToken")
                     .HasColumnType("uuid")
@@ -165,9 +210,101 @@ partial class CatalogDbModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
+                b.HasIndex("Name", "Key");
+
                 b.HasIndex("DoneAt", "DeadAt", "DueAt");
 
                 b.ToTable("outbox", "catalog");
+            });
+
+        modelBuilder.Entity("Ryoiki.EntityFrameworkCore.WorkKey", b =>
+            {
+                b.Property<string>("Scope")
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)")
+                    .HasColumnName("scope");
+
+                b.Property<string>("Key")
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)")
+                    .HasColumnName("key");
+
+                b.Property<DateTimeOffset>("ExpiresAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("expires_at");
+
+                b.Property<string>("Fingerprint")
+                    .HasColumnType("text")
+                    .HasColumnName("fingerprint");
+
+                b.Property<string>("Value")
+                    .HasColumnType("text")
+                    .HasColumnName("value");
+
+                b.HasKey("Scope", "Key");
+
+                b.HasIndex("ExpiresAt");
+
+                b.ToTable("work_keys", "catalog");
+            });
+
+        modelBuilder.Entity("Ryoiki.EntityFrameworkCore.WorkLimit", b =>
+            {
+                b.Property<string>("Name")
+                    .HasColumnType("text")
+                    .HasColumnName("name");
+
+                b.Property<DateTimeOffset>("Since")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("since");
+
+                b.Property<int>("Used")
+                    .HasColumnType("integer")
+                    .HasColumnName("used");
+
+                b.HasKey("Name");
+
+                b.ToTable("work_limits", "catalog");
+            });
+
+        modelBuilder.Entity("Ryoiki.EntityFrameworkCore.WorkLock", b =>
+            {
+                b.Property<string>("Scope")
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)")
+                    .HasColumnName("scope");
+
+                b.Property<string>("Key")
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)")
+                    .HasColumnName("key");
+
+                b.Property<Guid?>("LeaseToken")
+                    .HasColumnType("uuid")
+                    .HasColumnName("lease_token");
+
+                b.Property<DateTimeOffset?>("LeaseUntil")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("lease_until");
+
+                b.HasKey("Scope", "Key");
+
+                b.ToTable("work_locks", "catalog");
+            });
+
+        modelBuilder.Entity("Ryoiki.EntityFrameworkCore.WorkSchedule", b =>
+            {
+                b.Property<string>("Name")
+                    .HasColumnType("text")
+                    .HasColumnName("name");
+
+                b.Property<DateTimeOffset>("PausedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("paused_at");
+
+                b.HasKey("Name");
+
+                b.ToTable("work_schedules", "catalog");
             });
 
         modelBuilder.Entity("Shop.Catalog.Domain.ProductReservationsRow", b =>

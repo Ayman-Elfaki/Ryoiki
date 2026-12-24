@@ -17,7 +17,7 @@ In the last column, a name in code is a test class of this repository. **Planned
 | `Validate` before a handler | `simple_validation_handlers` | `Validate`, `[Value]` | `HttpTests`, `DataTests`. Asynchronous and with services: **planned** |
 | Fluent Validation, data annotations | `fluent_validation_middleware` | None | `Validate` and `[Value]` are checked by the compiler, and one rule belongs in one place |
 | Middleware | `middleware_usage` | `[Behavior]` on features | `HttpTests`. On event handlers and jobs: **planned** |
-| Error handling: retry, discard, dead letter, pause, per exception | `ErrorHandling/*` | Everything is retried with a growing delay, then given up | `MessagingTests`. Rules per exception, jitter, circuit breaker: **planned** |
+| Error handling: retry, discard, dead letter, pause, per exception | `ErrorHandling/*` | `[OnError<T>(Reaction.…)]`, by exception or error code, and for the whole host; `Jitter`, `Breaker`. Without a rule everything is retried with a growing delay, then given up | `FailureTests`, `MessagingTests` |
 | Timeout of one handler | `CoreTests` | The lease of a queue | `QueueTests`. Per job: **planned** |
 | Batches | `batch_processing`, `batch_item_isolation` | None | **Planned** |
 | Rate limits | `RateLimitStoreCompliance` | `Parallelism` of a queue | `QueueTests`. Limits shared by all hosts: **planned** |
@@ -47,14 +47,14 @@ In the last column, a name in code is a test class of this repository. **Planned
 | Outbox and inbox | `MessageStoreCompliance`, `end_to_end_efcore_persistence` | In the database of the module, in the same commit | `MessagingTests`, `DurabilityTests` |
 | Recovery after a crash | `DurabilityPassRecoveryCompliance`, `RecoverableIncomingCompliance` | Leases that expire | `MessagingTests`, `DurabilityTests` |
 | A burst that is larger than one batch | `durable_local_queue_saturation` | Batches until nothing is due | `DurabilityTests` |
-| A commit that was applied but reported an error | `Bug_5410…` | The event is handled once. **A feature with `EnableRetryOnFailure` answers with a conflict although it was saved** | `DurabilityTests`. The fix is **planned** |
+| A commit that was applied but reported an error | `Bug_5410…` | The event is handled once, and a feature does not report a conflict with itself | `DurabilityTests` |
 | A dead letter that cannot be written | `DeadLetterMoveAtomicityCompliance` | Stays leased, and is given up after that without running again | `DurabilityTests` |
 | Failures while the store is away | `InboxOutageMessageStore` | Workers try again; a host still stops | `DurabilityTests` |
 | Chaos | `DurabilityChaosRig` | Connections are cut while two hosts work | `DurabilityTests` |
 | Duplicates of one message | `efcore_eager_idempotency_rides_the_handler_transaction` | The inbox | `MessagingTests`, `DurabilityTests` |
 | Duplicates of one intention | `DeduplicationStoreCompliance` | None | **Planned**, for jobs and requests |
 | Dead letters: list, replay, discard, groups | `DeadLetterAdminCompliance`, `DeadLetterFailureGroupCompliance` | Kept with their reason and counted by the health check | `MessagingTests`. Managing them: **planned** |
-| `Fault<T>` when a message is given up | `DurableFaultPublishingCompliance` | None | **Planned** |
+| `Fault<T>` when a message is given up | `DurableFaultPublishingCompliance` | `GaveUp` returns an event, saved together with the end of the work | `FailureTests`, `DurabilityTests` |
 | Leaders, nodes, agents | `LeadershipElectionCompliance`, `NodePersistenceCompliance` | None | Leases need no leader |
 | Actors | `ActorTests` | None | A workflow with order per key does the same work without a place in memory |
 
@@ -77,7 +77,7 @@ In the last column, a name in code is a test class of this repository. **Planned
 | Sagas | `GuidIdentifiedSagaComplianceSpecs`, `RevisionedSagaCompliance` | `[Workflow]` | `MessagingTests`, `DeadlineTests` |
 | Timeouts, replaced and cancelled ones | `SagaTimeoutCancellationCompliance` | `[On(After = …)]`, `[On(At = …)]`. Only the latest one of a state counts | `DeadlineTests`, `MessagingTests` |
 | A saga that is not found, late messages | `saga_not_found_usages` | Too early is retried, too late is given up | `MessagingTests`. Ignoring them: **planned** |
-| Compensation | `SagaCompensationCompliance` | States and transitions | Hearing about a step that was given up: **planned**. There is no undo stack: the state says what has to be undone |
+| Compensation | `SagaCompensationCompliance` | States and transitions, and `[On]` for the event of a step that was given up (`GaveUp`) | `FailureTests`, `CatalogTests`. There is no undo stack: the state says what has to be undone |
 | History, retention | `SagaHistoryCompliance`, `SagaRetentionCompliance` | None | **Planned** |
 | Counting and finding sagas | `SagaCountCompliance`, `SagaIdleDiagnosticsCompliance` | Queries over `Reads` | `ValueQueryTests` |
 | Parents and children | `SagaChildrenCompliance` | None | Events with the ID of the other workflow, as between any two modules |
@@ -92,7 +92,7 @@ In the last column, a name in code is a test class of this repository. **Planned
 | Endpoints, routing, JSON | `posting_json`, `end_to_end` | `[Feature(Verb.Post, "/orders")]` | `HttpTests` |
 | Query strings, `[AsParameters]` | `strict_query_string_binding` | The message, always strict | `DataTests` |
 | Validation, problem details | `problem_details_usage_in_http_middleware` | `Error`, `IErrorMapper` | `HttpTests`, `DataTests` |
-| Exceptions | `OnExceptionTests` | `Error`, and the exception handler of ASP.NET Core | `HttpTests`. Trying again after a conflict: **planned** |
+| Exceptions | `OnExceptionTests` | `Error`, and the exception handler of ASP.NET Core | `HttpTests`. Trying again after a conflict: `[RetryOnConflict]`, `FailureTests` |
 | Authorization | `authorize_method_convention_6582` | `[Require<TPolicy>]`, and `[Authorize]` on top of it | `HttpTests`, `EndpointTests` |
 | Rate limiting | `RateLimitingTests` | `[EnableRateLimiting]`, `[DisableRateLimiting]` | `EndpointTests` |
 | Output caching | `OutputCacheTests` | `[OutputCache]` | `EndpointTests` |
