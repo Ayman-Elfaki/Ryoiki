@@ -74,6 +74,39 @@ copies the new state onto the row that was loaded, so EF Core updates only colum
   alphabetically, not in the order of the members.
 - Override `OnRowsConfigured` in your database class to add indexes, choose column names and the like.
 
+### Rows that not everyone may see
+
+A query filter keeps the rows of other branches, tenants or customers out of `Reads`, of `[Load]` and of everything decided from
+it. Ask for the scope in the constructor of the database class:
+
+```csharp
+public sealed partial class SalesDb(DbContextOptions<SalesDb> options, BranchScope scope) : ModuleDbContext(options)
+{
+    private BranchId? Branch => scope.Branch;
+
+    protected override void OnRowsConfigured(ModelBuilder builder) =>
+        builder.Entity<OrderRow>().HasQueryFilter(row => Branch == null || row.Branch == Branch);
+}
+```
+
+`BranchScope` is a scoped service of your own that the host fills, for example in a middleware. Events and jobs run without a
+user, so here they see every branch. Make sure that a request never does: refuse the ones without a branch.
+
+- Someone else's aggregate is a 404, like one that does not exist. Creating one with its ID is a `Conflict`.
+- The filter does not say which branch a new aggregate belongs to. Pass it to the factory.
+- It must be a property of the database class, as above. EF Core builds the model once, and would keep the first value of anything else.
+
+### What needs nothing special
+
+| You need | On Ryoiki |
+|---|---|
+| Soft delete | A state that nothing leads out of, such as `Discontinued`. Specifications about other states do not find it |
+| Numbers for documents | `builder.HasSequence<long>("invoice_numbers")`, and a `[Service]` that reads `nextval`. A decision that is not saved leaves a gap |
+| Something after the commit | A [behavior](extending.md): its `next()` includes the commit. Only features have them. If it must not get lost, raise an event |
+| Uploads, webhooks, headers | An endpoint of your own in `OnMapEndpoints`, which calls the feature's `Handler`. Protect it yourself, RYK012 does not see it |
+| A lock around "find or create" | A unique index. Of two callers at the same moment one gets a `Conflict` |
+| A lock around "at most ten" | A counter in an aggregate that each of these decisions changes. The second one gets a `Conflict` |
+
 ## Specifications and `[Load]`
 
 A specification is written once, about a domain state. It becomes a SQL `WHERE` clause when loading and a compiled check in
@@ -188,6 +221,10 @@ what the decision needs, and use `Reads` for anything that may be slightly out o
 A module may reference another module's contracts assembly, never the module. Contracts hold events, the IDs and values they
 use, and interfaces for direct questions, such as `IOrderLookup` in the sample.
 
+Nothing commits in two modules at once, on purpose. A payment and the reservation it confirms either belong to one module, and
+change in one tuple of decisions, or the reservation follows through an event. If it can refuse, let a workflow undo the payment.
+Drawing the line between modules means deciding what must be true at every moment and what may become true a little later.
+
 ## Events
 
 Events are saved with the state that raised them and delivered afterwards, **at least once**. Each handler records what it
@@ -281,5 +318,5 @@ overdue. Do not use it to decide whether to restart a host: that does not bring 
 ## What is not covered
 
 Analyzers can be suppressed, and reflection or a hand-written `JsonSerializer.Deserialize<Order.Draft>` goes around every
-rule. Ryoiki prevents mistakes, not sabotage. It has no support for event sourcing, multi-tenancy, message brokers or
+rule. Ryoiki prevents mistakes, not sabotage. It has no support for event sourcing, a database per tenant, message brokers or
 Native AOT.
