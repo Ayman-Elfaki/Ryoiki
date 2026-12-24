@@ -48,6 +48,26 @@ public static class FeatureRuntime
     }
 
     /// <summary>
+    /// Compares what was loaded with the version that the caller has seen. Whoever has seen none can only create one, if that is
+    /// possible at all. Otherwise nothing was said about it.
+    /// </summary>
+    /// <param name="mayCreate">Whether the feature also runs without the aggregate.</param>
+    public static Result CheckVersion<TAggregate, TId>(
+        IAggregateStore<TAggregate, TId> store, TAggregate? loaded, long? seen, bool mayCreate)
+        where TAggregate : class, IAggregate<TId>
+        where TId : struct, IId<TId>
+    {
+        var isCurrent = (loaded, seen) switch
+        {
+            (null, null) => true,
+            (null, _) => false,
+            (_, null) => !mayCreate,
+            var (aggregate, version) => store.IsAt(aggregate, version.Value),
+        };
+        return isCurrent ? Result.Ok : new Error.Conflict($"Someone else changed this {typeof(TAggregate).Name} in the meantime.");
+    }
+
+    /// <summary>
     /// Saves decisions one by one, so one that is rejected, conflicts or cannot be stored does not hold back the others. Of
     /// several about the same aggregate only the first counts: the others were made without knowing about it and would undo it.
     /// </summary>

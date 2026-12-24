@@ -104,7 +104,7 @@ user, so here they see every branch. Make sure that a request never does: refuse
 | Numbers for documents | `builder.HasSequence<long>("invoice_numbers")`, and a `[Service]` that reads `nextval`. A decision that is not saved leaves a gap |
 | Something after the commit | A [behavior](extending.md): its `next()` includes the commit. Only features have them. If it must not get lost, raise an event |
 | Uploads, webhooks, headers | An endpoint of your own in `OnMapEndpoints`, which calls the feature's `Handler`. Protect it yourself, RYK012 does not see it |
-| A lock around "find or create" | A unique index. Of two callers at the same moment one gets a `Conflict` |
+| A lock around "find or create" | A `[Load]` that may be null, and a unique index. Of two callers at the same moment one gets a `Conflict` |
 | A lock around "at most ten" | A counter in an aggregate that each of these decisions changes. The second one gets a `Conflict` |
 
 ## Specifications and `[Load]`
@@ -116,10 +116,36 @@ A specification is written once, about a domain state. It becomes a SQL `WHERE` 
 |---|---|---|
 | `[Load] Order.Draft order` | By the ID in the message. If it has several of that type, name one: `[Load(Key = "From")]` | 404, or 409 if it is in another state. Which one is only logged |
 | `[Load<DraftOwnedBy>] Order.Draft order` | The one match | 404 |
+| `[Load] Order.Draft? draft` | The same, but there may be none | Null, or 409 if it is in another state |
+| `[Load<DraftOwnedBy>] Order.Draft? draft` | The one match, or none. Several are a failure | Null, also if there is one in another state |
 | `[Load<StaleDraft>(Max = 100)] IReadOnlyList<Order.Draft> drafts` | Up to `Max`, ordered by ID | An empty list |
 
 A specification's parameters are filled from message properties of the same name and type. If the feature has a static
 method that returns the specification, that is used instead, and it can ask for services.
+
+A parameter that may be null is how to create something or change it, whichever is needed. If two callers create it at the same
+moment, a unique index or the ID decides, and one of them gets a `Conflict`. A policy about its state does not compile (RYK010),
+because there may be nothing to ask about.
+
+### The version that a caller has seen
+
+The commit notices changes since the aggregate was loaded, but not since a user opened a form. For that, let the client send
+back the `row.Version` that it was shown:
+
+```csharp
+public sealed partial record Command(ProductId Id, Money Price, long? Version);
+
+static Decision<Product.Listed> Handle(Command command, [Load(Version = nameof(Command.Version))] Product.Listed product) =>
+    product.ChangePrice(command.Price);
+```
+
+If it is another one by now, the answer is a `Conflict`, after the policies and before `Handle`. Make the property a `long` if every
+caller has to send it. What null means depends on whether there has to be an aggregate:
+
+| Sent | `[Load] X x` | `[Load] X? x`, and there is one | `[Load] X? x`, and there is none |
+|---|---|---|---|
+| A version | Compared | Compared | `Conflict`, it is gone |
+| Null | Not checked | `Conflict`, the caller has not seen it | `Handle` can create it |
 
 > A specification filled from the message only knows what the caller sent. To check **who** is asking, write the method and
 > use `ICurrentUser`, or add a policy.

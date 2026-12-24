@@ -175,6 +175,8 @@ public sealed class CoreTests
 
         public Result Guard(TAggregate aggregate) => throw new NotSupportedException();
 
+        public bool IsAt(TAggregate aggregate, long version) => throw new NotSupportedException();
+
         public Task<TState?> FindUnmoved<TState>(TId id, long stateVersion, CancellationToken cancellationToken) where TState : class, TAggregate => throw new NotSupportedException();
     }
 

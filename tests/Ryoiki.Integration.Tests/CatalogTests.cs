@@ -70,6 +70,41 @@ public sealed class CatalogTests(Postgres postgres)
     }
 
     [Fact]
+    public async Task A_price_is_not_changed_by_someone_who_saw_an_older_product()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var staff = shop.For(_customer, "staff");
+        var id = await Listed(staff, "A-1");
+        var seen = (await (await staff.GetAsync("/products", Token)).Json()).GetProperty("products")[0].GetProperty("version").GetInt64();
+
+        Assert.Equal(HttpStatusCode.NoContent, (await Change(12, seen)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Change(9, seen)).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await Change(11, null)).StatusCode);
+        Assert.Equal(11m, await shop.Scalar<decimal>("SELECT price FROM catalog.products"));
+
+        // Whoever may not change it does not learn which version is right.
+        Assert.Equal(HttpStatusCode.Forbidden, (await shop.For(_customer).PutAsJsonAsync($"/products/{id}/price", new { price = 1, version = seen }, Token)).StatusCode);
+
+        Task<HttpResponseMessage> Change(decimal price, long? version) =>
+            staff.PutAsJsonAsync($"/products/{id}/price", new { price, version }, Token);
+    }
+
+    [Fact]
+    public async Task An_order_that_the_client_names_is_opened_once()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var order = OrderId.New();
+        Assert.Equal(HttpStatusCode.NoContent, (await Save(_customer, "Main St 1")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await Save(_customer, "Side St 2")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await Save(Guid.NewGuid(), "Elsewhere 3")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Save(null, "Nowhere 4")).StatusCode);
+        Assert.Equal("Side St 2", await shop.Scalar<string>("SELECT string_agg(ship_to::json ->> 'Street', ',') FROM orders.orders"));
+
+        Task<HttpResponseMessage> Save(Guid? customer, string street) =>
+            shop.For(customer).PutAsJsonAsync($"/orders/{order}", new { shipTo = new { street, city = "Berlin" } }, Token);
+    }
+
+    [Fact]
     public async Task Anyone_can_browse_and_combine_filters()
     {
         await using var shop = new ShopApp(await postgres.CreateDatabase());

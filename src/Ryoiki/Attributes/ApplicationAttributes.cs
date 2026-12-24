@@ -40,23 +40,36 @@ public sealed class FeatureAttribute : Attribute
     public string? Route { get; }
 }
 
-/// <summary>Loads an aggregate state by the ID found on the handler's message.</summary>
+/// <summary>
+/// Loads an aggregate state by the ID found on the handler's message. A parameter that may be null is null if there is none.
+/// </summary>
 [AttributeUsage(AttributeTargets.Parameter)]
 public sealed class LoadAttribute : Attribute
 {
     /// <summary>The message property that holds the ID, when more than one could.</summary>
     public string? Key { get; set; }
+
+    /// <summary>
+    /// The message property that holds the version the caller has seen, a <see cref="long"/> or <c>long?</c>. Another one is a
+    /// conflict. If the property is null, nothing is checked, unless the parameter may be null as well: then the caller has
+    /// seen none, and it is a conflict if there is one.
+    /// </summary>
+    public string? Version { get; set; }
 }
 
 /// <summary>
 /// Loads by specification. If the declaring class has a static method returning <typeparamref name="TSpecification"/>
 /// it is used; otherwise the specification's parameters are filled from message properties of the same name and type.
+/// A parameter that may be null is null if nothing matches.
 /// </summary>
 [AttributeUsage(AttributeTargets.Parameter)]
 public sealed class LoadAttribute<TSpecification> : Attribute
 {
     /// <summary>The most items to load. Required when the parameter is a list, meaningless otherwise.</summary>
     public int Max { get; set; }
+
+    /// <inheritdoc cref="LoadAttribute.Version"/>
+    public string? Version { get; set; }
 }
 
 /// <summary>Only callers allowed by <typeparamref name="TPolicy"/> may run the feature.</summary>

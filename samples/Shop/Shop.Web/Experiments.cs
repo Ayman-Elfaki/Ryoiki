@@ -147,6 +147,23 @@ public static class Experiments
             run.Compare("Lines in the draft", added.ToString(), (await run.Order(order)).Lines.Count.ToString());
         }),
 
+        new("Two people, one form", "Both look at the same product. Mia saves her price first, so Sam is told instead of silently undoing it.", "[Load(Version = …)]", run =>
+            run.WithProduct(10, async (sku, id) =>
+            {
+                var seen = (await run.Prepare(run.Shop.Get("/products"))).Read<ProductList>().Products.Single(product => product.Sku.Value == sku).Version;
+                await run.Expect("Mia changes the price", 204, null, run.Shop.Put($"/products/{id}/price", new { Price = 12, Version = seen }, Persona.Mia));
+                await run.Expect("Sam saves what he looked at before", 409, "conflict", run.Shop.Put($"/products/{id}/price", new { Price = 9, Version = seen }, Persona.Sam));
+            })),
+
+        new("The same request twice", "The client picks the ID of the order. When the first answer gets lost it asks again, and there is still one order.", "[Load] Order.Draft? order", async run =>
+        {
+            var order = OrderId.New();
+            await run.Expect("Open an order", 204, null, run.Shop.Put($"/orders/{order}", new { }, run.Customer));
+            await run.Expect("Open it again", 204, null, run.Shop.Put($"/orders/{order}", new { }, run.Customer));
+            run.Compare("Orders", "1", (await run.Prepare(run.Shop.Get("/orders", run.Customer))).Read<OrderList>().Orders.Count.ToString());
+            await run.Expect("Bob asks for the same ID", 404, "not_found", run.Shop.Put($"/orders/{order}", new { }, Persona.Bob));
+        }),
+
         new("Both or neither", "Merging would give one draft 51 lines, which is too many. So the other draft is not cancelled either.", "(Decision, Decision)", async run =>
         {
             var full = await run.Draft([.. Enumerable.Range(0, 50).Select(number => LabRun.Line($"LAB-{number}"))]);

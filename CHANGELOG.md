@@ -67,7 +67,8 @@ Nothing has been published yet. Until 1.0, any version may break.
   - a behavior whose constraints the feature does not meet (RYK010), and a bound that no number of the type can meet (RYK013).
 - Text with a null character is refused, because PostgreSQL cannot store it.
 - A 409 from `[Load]` no longer names the state of the aggregate. The log does.
-- `IAggregateStore` has new methods `Save` and `Guard`, `IModulePump` a new method `GetStatus`, and `ICurrentUser` a new method
+- A `[Load]` parameter that may be null, such as `[Load] Order.Draft? order`, is null if there is none. It used to answer 404 all the same.
+- `IAggregateStore` has new methods `Save`, `Guard` and `IsAt`, `IModulePump` a new method `GetStatus`, and `ICurrentUser` a new method
   `Claims`. Own implementations need them.
 - Attributes of ASP.NET Core on a feature, its `Handle` method or its module, such as `[Authorize]`, `[EnableRateLimiting]` or
   `[RequestSizeLimit]`, take effect. They compiled and did nothing. `[Public]` next to `[Authorize]` is an error (RYK012).
@@ -76,6 +77,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 
 - A feature, event handler or job can change several aggregates in one commit by returning a tuple of decisions.
 - `[Load(Key = "...")]` chooses the ID to load by when the message has several of that type.
+- `[Load(Version = "...")]` compares an aggregate with the version that the caller has seen, and answers 409 if it changed since.
 - Traces and metrics under `Telemetry.Name`, and a health check: `AddHealthChecks().AddRyoiki()`.
 - `WorkerOptions.KeepDone` deletes finished events and jobs after a while.
 - `[Require<TPolicy>]` on a module covers all of its endpoints that are not `[Public]`. It compiled and did nothing.

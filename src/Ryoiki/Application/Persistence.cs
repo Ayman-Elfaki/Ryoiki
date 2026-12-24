@@ -37,6 +37,9 @@ public interface IAggregateStore<TAggregate, TId>
     /// for example because another feature was called, that is already known and the result is a conflict.
     /// </summary>
     Result Guard(TAggregate aggregate);
+
+    /// <summary>Whether an aggregate had this version when it was loaded in this unit of work.</summary>
+    bool IsAt(TAggregate aggregate, long version);
 }
 
 /// <summary>Also knows how long a workflow has been in its state, so late timeouts can be ignored.</summary>
