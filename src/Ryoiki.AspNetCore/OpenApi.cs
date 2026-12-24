@@ -169,7 +169,7 @@ internal static class FeatureDescriptions
             {
                 var name = JsonNamingPolicy.CamelCase.ConvertName(parameter.Name!);
                 var isRoute = Regex.IsMatch(route, $@"\{{\*{{0,2}}{name}\b", RegexOptions.IgnoreCase);
-                (isRoute ? inRoute : IsNullable(parameter) ? optional : []).Add(name);
+                (isRoute ? inRoute : IsOptional(parameter) ? optional : []).Add(name);
 
                 if (isRoute || !hasBody)
                 {
@@ -177,7 +177,7 @@ internal static class FeatureDescriptions
                     {
                         Name = name,
                         In = isRoute ? ParameterLocation.Path : ParameterLocation.Query,
-                        Required = isRoute || !IsNullable(parameter),
+                        Required = isRoute || !IsOptional(parameter),
                         Schema = await context.GetOrCreateSchemaAsync(parameter.ParameterType, null, token),
                     });
                 }
@@ -220,8 +220,8 @@ internal static class FeatureDescriptions
         };
     }
 
-    private static bool IsNullable(ParameterInfo parameter) =>
-        Nullable.GetUnderlyingType(parameter.ParameterType) is not null
+    private static bool IsOptional(ParameterInfo parameter) => parameter.HasDefaultValue
+        || Nullable.GetUnderlyingType(parameter.ParameterType) is not null
         || new NullabilityInfoContext().Create(parameter).WriteState == NullabilityState.Nullable;
 
     private static void Shape()

@@ -253,7 +253,9 @@ internal static class HandlerEmitter
     private static string Read(WireModel wire, string owner)
     {
         var method = !wire.Nullable ? "Required" : wire.IsStruct ? "OptionalStruct" : "Optional";
-        return $"reader.{method}<{wire.Type}>({CamelCase(wire.Name).Literal()}, {Reader(wire, owner)})";
+        var name = CamelCase(wire.Name).Literal();
+        var read = $"reader.{method}<{wire.Type}>({name}, {Reader(wire, owner)})";
+        return wire.Default is null ? read : $"reader.Has({name}) ? {read} : {wire.Default}";
     }
 
     /// <param name="owner">The type whose property is read, or whose property holds the list that this is an item of.</param>

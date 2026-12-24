@@ -128,15 +128,129 @@ public sealed class DataTests(Postgres postgres)
         Assert.Equal(status, (int)response.StatusCode);
     }
 
-    private static async Task<WebApplication> Server()
+    [Theory]
+    [InlineData("price", "1.5", "1.5")]
+    [InlineData("price", "1,5", null)]
+    [InlineData("price", "1.5-", null)]
+    [InlineData("number", "-1.5e3", "-1500")]
+    [InlineData("number", "1,500.5", null)]
+    [InlineData("number", "NaN", null)]
+    [InlineData("number", "Infinity", null)]
+    [InlineData("number", "1e999", null)]
+    [InlineData("ratio", "0.5", "0.5")]
+    [InlineData("ratio", "NaN", null)]
+    [InlineData("ratio", "-1e999", null)]
+    [InlineData("count", "-5", "-5")]
+    [InlineData("count", " 5", null)]
+    [InlineData("at", "2027-01-01T12:00:00Z", "2027-01-01T12:00:00.0000000+00:00")]
+    [InlineData("at", "2027-01-01T12:00-05:30", "2027-01-01T12:00:00.0000000-05:30")]
+    [InlineData("at", "2027-01-01T12:00:00", null)]
+    [InlineData("at", "2027-01-01", null)]
+    [InlineData("at", "12:00", null)]
+    [InlineData("moment", "2027-01-01T12:00:00", null)]
+    [InlineData("day", "2027-02-01", "2027-02-01")]
+    [InlineData("day", "02/01/2027", null)]
+    [InlineData("time", "12:30", "12:30:00.0000000")]
+    [InlineData("time", "1:30 PM", null)]
+    [InlineData("wait", "1.00:00:00", "1.00:00:00")]
+    [InlineData("wait", "24:00:00", null)]
+    [InlineData("mood", "tense", "Tense")]
+    [InlineData("mood", "Calm, Tense", null)]
+    [InlineData("mood", "1", null)]
+    public async Task Text_means_the_same_in_the_query_and_in_the_body(string name, string text, string? expected)
+    {
+        await using var server = await Server();
+        var client = server.GetTestClient();
+        await Check(await client.PostAsync($"/readings?{name}={Uri.EscapeDataString(text)}", null, Token));
+        await Check(await client.PostAsync("/readings", Json($$"""{"{{name}}":{{JsonSerializer.Serialize(text)}}}"""), Token));
+
+        async Task Check(HttpResponseMessage response)
+        {
+            var answer = await response.Content.ReadAsStringAsync(Token);
+            if (expected is null)
+            {
+                Assert.True(response.StatusCode == HttpStatusCode.BadRequest, $"{(int)response.StatusCode} {answer}");
+                Assert.Equal([name], (await response.Json()).GetProperty("errors").EnumerateObject().Select(error => error.Name));
+            }
+            else
+            {
+                Assert.Equal(expected, JsonSerializer.Deserialize<string>(answer));
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("""{"number":1e999}""", null)]
+    [InlineData("""{"ratio":-1e999}""", null)]
+    [InlineData("""{"numbers":[1,null,1e999]}""", null)]
+    [InlineData("""{"numbers":[1,null,"2.5"]}""", "3")]
+    [InlineData("""{"series":{"2027-01-01T00:00:00Z":1.5}}""", "1")]
+    [InlineData("""{"series":{"2027-01-01T00:00:00":1.5}}""", null)]
+    [InlineData("""{"series":{"2027-01-01T00:00:00Z":1e999}}""", null)]
+    [InlineData("""{"moods":{"Tense":1,"calm":2}}""", "2")]
+    [InlineData("""{"moods":{"Calm,Tense":1}}""", null)]
+    [InlineData("""{"access":"Read, Write"}""", "Read, Write")]
+    [InlineData("""{"extra":{"first":"a","second":"b"}}""", "Extra { First = a, Second = b }")]
+    [InlineData("""{"extra":{"second":"b"}}""", null)]
+    public async Task What_is_read_as_a_whole_is_as_strict(string json, string? expected)
+    {
+        await using var server = await Server();
+        var response = await server.GetTestClient().PostAsync("/readings", Json(json), Token);
+        var answer = await response.Content.ReadAsStringAsync(Token);
+        Assert.True(response.StatusCode == (expected is null ? HttpStatusCode.BadRequest : HttpStatusCode.OK), $"{(int)response.StatusCode} {answer}");
+        Assert.Equal(expected, expected is null ? null : JsonSerializer.Deserialize<string>(answer));
+    }
+
+    [Fact]
+    public async Task What_a_request_leaves_out_gets_its_default()
+    {
+        await using var server = await Server();
+        var client = server.GetTestClient();
+        const string rest = "1.10 -2.5E+30 -9223372036854775808 0.1 ' True";
+
+        Assert.Equal($"5 na\"me Tense Tense {rest}  ", await Post("/defaults/5", "{}"));
+        Assert.Equal($"5 a Calm Calm {rest}  ", await Post("/defaults/5?sort=a&mood=calm&other=calm", "{}"));
+        Assert.Equal($"5 - Tense - {rest} 1 Inner {{ Number = 7, Text = x }}", await Post("/defaults/5", """{"sort":null,"other":null,"none":1,"inner":{"text":"x"}}"""));
+
+        // A default is for what is missing, not for what is wrong.
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync("/defaults/5", Json("""{"mood":null}"""), Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync("/defaults/5", Json("""{"inner":{"number":null}}"""), Token)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync("/defaults/5?rate=x", null, Token)).StatusCode);
+
+        async Task<string?> Post(string url, string json) =>
+            await (await client.PostAsync(url, Json(json), Token)).Content.ReadFromJsonAsync<string>(Token);
+    }
+
+    [Fact]
+    public async Task OpenApi_does_not_require_what_has_a_default()
+    {
+        await using var server = await Server(openApi: true);
+        var document = await (await server.GetTestClient().GetAsync("/openapi/v1.json", Token)).Json();
+        var body = document.GetProperty("paths").GetProperty("/defaults/{size}").GetProperty("post").GetProperty("requestBody");
+        Assert.False(body.TryGetProperty("required", out var required) && required.GetBoolean());
+        Assert.False(Requires(body.GetProperty("content").GetProperty("application/json").GetProperty("schema")));
+        Assert.False(Requires(document.GetProperty("components").GetProperty("schemas").GetProperty("DefaultsInner")));
+
+        static bool Requires(JsonElement schema) => schema.TryGetProperty("required", out var names) && names.GetArrayLength() > 0;
+    }
+
+    private static StringContent Json(string json) => new(json, Encoding.UTF8, "application/json");
+
+    private static async Task<WebApplication> Server(bool openApi = false)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         FeatureEndpoints.AddServices(builder.Services);
+        builder.Services.AddOpenApi(options => options.AddRyoiki());
         BoardsModule.ConfigureServices(builder.Services);
         new RyoikiBuilder(builder.Services).UseDatabase((_, _) => { }).ConfigureWorkers(options => options.Enabled = false);
         var app = builder.Build();
         BoardsModule.MapEndpoints(app);
+        if (openApi)
+        {
+            app.MapOpenApi();
+        }
+
         await app.StartAsync(Token);
         return app;
     }

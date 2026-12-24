@@ -45,6 +45,14 @@ Nothing has been published yet. Until 1.0, any version may break.
   - a decision that is made and then ignored (RYK014, new).
 - Events, job arguments and JSON columns that lack a value are refused, unless it is nullable or has a default. They used to be
   restored with nulls. The same holds for requests, and for nulls inside collections. Enums are stored by name in them; numbers can still be read.
+- Requests are read more strictly, so that a value means the same in the query string and in the body, and on every server:
+  - a `DateTimeOffset` needs an offset. Without one it was in the time zone of the server;
+  - numbers in a query string have no separators for thousands (`1,5` was read as 15), and dates and times are written as in
+    JSON (`12:00` was read as noon today);
+  - `NaN` and infinity are refused, also by a `[Value<double>]`. They ended in a 500 when they were written as JSON;
+  - several enum names at once, such as `"Calm, Tense"`, are only accepted for `[Flags]`.
+- A message of a feature with a route cannot have a property that can be set but is not a parameter (RYK010). A request could
+  not set it, and nobody was told.
 - Text with a null character is refused, because PostgreSQL cannot store it.
 - A 409 from `[Load]` no longer names the state of the aggregate. The log does.
 - `IAggregateStore` has new methods `Save` and `Guard`, and `IModulePump` a new method `GetStatus`. Own implementations need them.
@@ -68,6 +76,8 @@ Nothing has been published yet. Until 1.0, any version may break.
 - Jobs queued by a handler that returns a list of decisions were lost when one of the decisions met a conflict.
 - A job or event handler that hung stopped all jobs or events of its module on that host, and then on the next one.
 - A recurring job that kept failing left a dead row for every occurrence. Only the last is kept, until a later run succeeds.
+- Default values of message parameters were ignored: `int Size = 20` was required, and `string? Sort = "name"` became null.
+- Properties outside the parameters of a record inside a message were dropped.
 - A shutdown counted as a failed attempt of the work it interrupted, so a long job could be given up without ever failing. The
   attempt is given back now, and the lease is released.
 - A job that a host did not know was dead at once, even if it came from a newer version that was just being rolled out. It is

@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Ryoiki.Generators.Models;
 using Ryoiki.Generators.Support;
 
@@ -55,7 +57,12 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 return Fail(message, "must have a positional message, such as record Command(OrderId Id)");
             }
 
-            wire.AddRange(message.PrimaryParameters().Select(parameter => WireParser.Property(parameter.Name, parameter.Type)));
+            if (route is not null && WireParser.Ignored(message) is { } ignored)
+            {
+                return Fail(message, $"would ignore {ignored.Name} in a request, because it is not a parameter of {message.Name}. Make it one");
+            }
+
+            wire.AddRange(message.PrimaryParameters().Select(parameter => WireParser.Property(parameter)));
             if (verb is "GET" or "DELETE" && wire.FirstOrDefault(IsNested) is { } nested)
             {
                 return Fail(message, $"cannot read {nested.Name} from a route or query string");
@@ -500,7 +507,41 @@ internal static class WireParser
 {
     private const int MaxDepth = 8;
 
-    public static WireModel Property(string name, ITypeSymbol declared, int depth = 0)
+    /// <summary>A property that code could set, but a request could not.</summary>
+    public static IPropertySymbol? Ignored(INamedTypeSymbol message) =>
+        message.SetApart().FirstOrDefault(property => property.SetMethod!.DeclaredAccessibility == Accessibility.Public);
+
+    public static WireModel Property(IParameterSymbol parameter, int depth = 0) =>
+        Property(parameter.Name, parameter.Type, depth) with { Default = Default(parameter) };
+
+    /// <summary>A default of null needs no code, and one that the type does not allow counts as none. So does an empty ID.</summary>
+    private static string? Default(IParameterSymbol parameter)
+    {
+        if (!parameter.HasExplicitDefaultValue)
+        {
+            return null;
+        }
+
+        var (type, nullable) = parameter.Type.Unwrap();
+        if (parameter.ExplicitDefaultValue is not { } value)
+        {
+            return nullable || !type.IsValueType || type.Has("IdAttribute") ? null : $"default({type.FullName()})";
+        }
+
+        var literal = value switch
+        {
+            double.NaN or float.NaN => "double.NaN",
+            double.PositiveInfinity or float.PositiveInfinity => "double.PositiveInfinity",
+            double.NegativeInfinity or float.NegativeInfinity => "double.NegativeInfinity",
+            decimal number => number.ToString(CultureInfo.InvariantCulture) + "M",
+            float number => number.ToString("R", CultureInfo.InvariantCulture) + "F",
+            double number => number.ToString("R", CultureInfo.InvariantCulture) + "D",
+            _ => SymbolDisplay.FormatPrimitive(value, quoteStrings: true, useHexadecimalNumbers: false),
+        };
+        return $"({type.FullName()}{(nullable ? "?" : "")})({literal})";
+    }
+
+    private static WireModel Property(string name, ITypeSymbol declared, int depth)
     {
         var (type, nullable) = declared.Unwrap();
         var model = new WireModel(name, type.FullName(), nullable, type.IsValueType, WireKind.Json, "", default);
@@ -539,13 +580,15 @@ internal static class WireParser
             return model;
         }
 
-        var parameters = named is { IsRecord: true, IsAbstract: false, IsValueType: false } ? named.PrimaryParameters() : [];
+        // The serializer also fills what is not a parameter.
+        var parameters = named is { IsRecord: true, IsAbstract: false, IsValueType: false } && Ignored(named) is null
+            ? named.PrimaryParameters() : [];
         return parameters.IsEmpty
             ? model
             : model with
             {
                 Kind = WireKind.Object,
-                Children = parameters.Select(parameter => Property(parameter.Name, parameter.Type, depth + 1)).ToEquatable(),
+                Children = parameters.Select(parameter => Property(parameter, depth + 1)).ToEquatable(),
             };
     }
 

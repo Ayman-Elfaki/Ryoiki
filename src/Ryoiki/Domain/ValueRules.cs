@@ -41,7 +41,7 @@ public static class ValueRules
     }
 
     public static string? Number(double value, double min, double max) =>
-        double.IsNaN(value) ? "Must be a number."
+        !double.IsFinite(value) ? "Must be a finite number."
         : value < min ? $"Must be at least {min}."
         : value > max ? $"Must be at most {max}."
         : null;
