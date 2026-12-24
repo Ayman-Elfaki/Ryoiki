@@ -35,6 +35,10 @@ internal static class DomainEmitter
 
                 public override string ToString() => _value.ToString();
                 """);
+            foreach (var comparison in new[] { "<", ">", "<=", ">=" })
+            {
+                code.Line().Line($"public static bool operator {comparison}({name} left, {name} right) => left._value {comparison} right._value;");
+            }
         }
 
         return code.ToString();

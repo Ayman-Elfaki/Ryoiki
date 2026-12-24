@@ -1,0 +1,25 @@
+@if ((Previous ?? Next) is not null)
+{
+    <nav class="actions" aria-label="Pages">
+        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Disabled="Previous is null" OnClick="() => Turn.InvokeAsync(Previous)">Previous</BbButton>
+        <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Disabled="Next is null" OnClick="() => Turn.InvokeAsync(Next)">Next</BbButton>
+        @if (Total is { } total)
+        {
+            <span class="muted">@total in all</span>
+        }
+    </nav>
+}
+
+@code {
+    [Parameter]
+    public Cursor? Previous { get; set; }
+
+    [Parameter]
+    public Cursor? Next { get; set; }
+
+    [Parameter]
+    public int? Total { get; set; }
+
+    [Parameter]
+    public EventCallback<Cursor?> Turn { get; set; }
+}

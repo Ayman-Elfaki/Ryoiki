@@ -5,7 +5,6 @@ namespace Shop.Web;
 
 // What the shop answers. IDs and values are the types of the contracts, so they are checked again on arrival.
 
-public sealed record ProductList(IReadOnlyList<ProductItem> Products);
 
 public sealed record ProductItem(
     ProductId Id, Sku Sku, ProductName Name, Category Category, Money Price, int Stock, bool IsLow, long Version);
@@ -14,7 +13,6 @@ public sealed record Opened(OrderId Id);
 
 public sealed record Replaced(OrderId Id);
 
-public sealed record OrderList(IReadOnlyList<OrderItem> Orders);
 
 public sealed record OrderItem(OrderId Id, string State, int Lines, decimal Total, string? Reason, string? Fulfilment);
 

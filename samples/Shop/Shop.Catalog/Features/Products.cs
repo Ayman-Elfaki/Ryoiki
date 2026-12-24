@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Ryoiki;
+using Ryoiki.EntityFrameworkCore;
 using Shop.Catalog.Contracts;
 using Shop.Catalog.Domain;
 using Shop.Orders.Contracts;
@@ -29,15 +30,13 @@ public sealed class ManagerForLargeAmounts : IPolicy<Restock.Command>
 [Feature(Verb.Get, "/products"), Public]
 public static partial class BrowseProducts
 {
-    public sealed partial record Query(IReadOnlyList<Category>? Category, Money? MaxPrice, bool? HideLow, string? Search);
-
-    public sealed record Response(IReadOnlyList<Item> Products);
+    public sealed partial record Query(IReadOnlyList<Category>? Category, Money? MaxPrice, bool? HideLow, string? Search, Cursor? Cursor, int Size = 20);
 
     public sealed record Item(
         ProductId Id, Sku Sku, ProductName Name, Category Category, Money Price, int Stock, bool IsLow, long Version);
 
     [EndpointSummary("Products on sale")]
-    static async Task<Response> Handle(
+    static Task<Result<Page<Item>>> Handle(
         Query query, CatalogDb.Reads reads, IOptions<ReorderOptions> options, CancellationToken cancellationToken)
     {
         var low = new LowOnStock(options.Value.Below);
@@ -68,9 +67,13 @@ public static partial class BrowseProducts
             products = products.Where(row => row.Name.Value.ToLower().Contains(search) || row.Sku.Value.ToLower().Contains(search));
         }
 
-        return new Response(await products.OrderBy(row => row.Position ?? int.MaxValue).ThenBy(row => row.Sku)
-            .Select(row => new Item(row.Id, row.Sku, row.Name, row.Category!.Value, row.Price!, row.Stock ?? 0, (row.Stock ?? 0) < low.Below, row.Version))
-            .ToListAsync(cancellationToken));
+        // What has no position yet comes last.
+        return products.OrderBy(row => row.Position).ThenBy(row => row.Sku).ToPage(
+            query.Cursor,
+            query.Size,
+            row => new Item(row.Id, row.Sku, row.Name, row.Category!.Value, row.Price!, row.Stock ?? 0, (row.Stock ?? 0) < low.Below, row.Version),
+            withTotal: true,
+            cancellationToken: cancellationToken);
     }
 }
 

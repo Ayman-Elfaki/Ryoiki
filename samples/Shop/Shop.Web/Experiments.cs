@@ -1,3 +1,4 @@
+using Ryoiki;
 using Shop.Orders.Contracts;
 
 namespace Shop.Web;
@@ -92,8 +93,10 @@ public sealed class LabRun(ShopClient shop, Action changed)
         }
     }
 
-    public async Task<string> Stock(string sku) => (await Prepare(shop.Get("/products"))).Read<ProductList>().Products
-        .FirstOrDefault(product => product.Sku.Value == sku)?.Stock.ToString() ?? "not for sale";
+    public async Task<string> Stock(string sku) => (await Find(sku))?.Stock.ToString() ?? "not for sale";
+
+    public async Task<ProductItem?> Find(string sku) =>
+        (await Prepare(shop.Get($"/products?search={sku}"))).Read<Page<ProductItem>>().Items.SingleOrDefault();
 
     public static object Line(string sku = "LAB-LINE", int quantity = 1, decimal price = 10) => new { Sku = sku, Quantity = quantity, Price = price };
 
@@ -150,7 +153,7 @@ public static class Experiments
         new("Two people, one form", "Both look at the same product. Mia saves her price first, so Sam is told instead of silently undoing it.", "[Load(Version = …)]", run =>
             run.WithProduct(10, async (sku, id) =>
             {
-                var seen = (await run.Prepare(run.Shop.Get("/products"))).Read<ProductList>().Products.Single(product => product.Sku.Value == sku).Version;
+                var seen = (await run.Find(sku))!.Version;
                 await run.Expect("Mia changes the price", 204, null, run.Shop.Put($"/products/{id}/price", new { Price = 12, Version = seen }, Persona.Mia));
                 await run.Expect("Sam saves what he looked at before", 409, "conflict", run.Shop.Put($"/products/{id}/price", new { Price = 9, Version = seen }, Persona.Sam));
             })),
@@ -160,7 +163,7 @@ public static class Experiments
             var order = OrderId.New();
             await run.Expect("Open an order", 204, null, run.Shop.Put($"/orders/{order}", new { }, run.Customer));
             await run.Expect("Open it again", 204, null, run.Shop.Put($"/orders/{order}", new { }, run.Customer));
-            run.Compare("Orders", "1", (await run.Prepare(run.Shop.Get("/orders", run.Customer))).Read<OrderList>().Orders.Count.ToString());
+            run.Compare("Orders", "1", (await run.Prepare(run.Shop.Get("/orders", run.Customer))).Read<Page<OrderItem>>().Items.Count.ToString());
             await run.Expect("Bob asks for the same ID", 404, "not_found", run.Shop.Put($"/orders/{order}", new { }, Persona.Bob));
         }),
 

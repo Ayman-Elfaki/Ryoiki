@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Ryoiki;
+using Ryoiki.EntityFrameworkCore;
 using Shop.Auditing;
 using Shop.Catalog.Contracts;
 using Shop.Orders.Contracts;
@@ -183,24 +184,24 @@ public static partial class GetOrder
 [Feature(Verb.Get, "/orders")]
 public static partial class ListOrders
 {
-    public sealed partial record Query;
-
-    public sealed record Response(IReadOnlyList<Item> Orders);
+    public sealed partial record Query(Cursor? Cursor, int Size = 20);
 
     public sealed record Item(OrderId Id, string State, int Lines, decimal Total, string? Reason, string? Fulfilment);
 
-    static async Task<Response> Handle(Query query, ICurrentUser user, OrdersDb.Reads reads, CancellationToken cancellationToken)
+    static Task<Result<Page<Item>>> Handle(Query query, ICurrentUser user, OrdersDb.Reads reads, CancellationToken cancellationToken)
     {
         var customer = user.Id<CustomerId>();
-        return new Response(await reads.Orders.Where(row => row.Customer == customer).OrderByDescending(row => row.Id).Take(50)
-            .Select(row => new Item(
+        return reads.Orders.Where(row => row.Customer == customer).OrderByDescending(row => row.Id).ToPage(
+            query.Cursor,
+            query.Size,
+            row => new Item(
                 row.Id,
                 row.State,
                 row.Lines.Count,
                 row.Lines.Sum(line => line.Quantity.Value * line.Price.Value),
                 row.Reason,
-                reads.Fulfilments.Where(fulfilment => fulfilment.Id == row.Id).Select(fulfilment => fulfilment.State).FirstOrDefault()))
-            .ToListAsync(cancellationToken));
+                reads.Fulfilments.Where(fulfilment => fulfilment.Id == row.Id).Select(fulfilment => fulfilment.State).FirstOrDefault()),
+            cancellationToken: cancellationToken);
     }
 }
 

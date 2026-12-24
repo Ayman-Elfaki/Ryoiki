@@ -17,7 +17,7 @@ else if (_orders is null)
 {
     <BbSpinner />
 }
-else if (_orders.Count == 0)
+else if (_orders.Items.Count == 0)
 {
     <BbEmpty Title="No orders yet" Description="Add something in the store, or start with an empty draft." />
 }
@@ -27,7 +27,7 @@ else
         <table class="grid">
             <thead><tr><th>Order</th><th>State</th><th>Payment</th><th class="number">Lines</th><th class="number">Total</th></tr></thead>
             <tbody>
-                @foreach (var order in _orders)
+                @foreach (var order in _orders.Items)
                 {
                     <tr @key="order.Id">
                         <td><a href="/orders/@order.Id">…@order.Id.Short()</a></td>
@@ -40,6 +40,7 @@ else
             </tbody>
         </table>
     </div>
+    <Pager Previous="_orders.Previous" Next="_orders.Next" Turn="Turn" />
 }
 
 <Behind>
@@ -49,13 +50,26 @@ else
 </Behind>
 
 @code {
-    private IReadOnlyList<OrderItem>? _orders;
+    private Page<OrderItem>? _orders;
+    private Cursor? _cursor;
+    private object? _owner;
 
     protected override async Task Load()
     {
-        var reply = await Shop.Get("/orders");
+        if (_owner != (object)Session.Current)
+        {
+            (_owner, _cursor) = (Session.Current, null);
+        }
+
+        var reply = await Shop.Get(_cursor is null ? "/orders?size=10" : $"/orders?size=10&cursor={_cursor}");
         Problem = reply.Problem;
-        _orders = reply.Ok ? reply.Read<OrderList>().Orders : null;
+        _orders = reply.Ok ? reply.Read<Page<OrderItem>>() : null;
+    }
+
+    private Task Turn(Cursor? cursor)
+    {
+        _cursor = cursor;
+        return Refresh();
     }
 
     private async Task Open()

@@ -1,5 +1,4 @@
 @page "/catalog"
-@using Ryoiki
 @inherits ShopPage
 
 <PageTitle>Catalog · Kissa</PageTitle>
@@ -159,9 +158,9 @@
 
     protected override async Task Load()
     {
-        var products = await Shop.Get("/products");
+        var products = await Shop.Get("/products?size=100");
         Problem = products.Problem;
-        _products = products.Ok ? products.Read<ProductList>().Products : null;
+        _products = products.Ok ? products.Read<Page<ProductItem>>().Items : null;
         var audit = await Shop.Get("/audit");
         _audit = audit.Ok ? audit.Read<IReadOnlyList<AuditItem>>() : null;
     }

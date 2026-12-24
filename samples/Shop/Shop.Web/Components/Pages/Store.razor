@@ -37,14 +37,14 @@
         {
             <BbSpinner />
         }
-        else if (_products.Count == 0)
+        else if (_products.Items.Count == 0)
         {
             <BbEmpty Title="Nothing matches" Description="Remove a filter to see more." />
         }
         else
         {
             <ul class="products">
-                @foreach (var product in _products)
+                @foreach (var product in _products.Items)
                 {
                     <li @key="product.Id">
                         <div class="kind">@product.Category</div>
@@ -65,6 +65,7 @@
                     </li>
                 }
             </ul>
+            <Pager Previous="_products.Previous" Next="_products.Next" Total="_products.Total" Turn="Turn" />
         }
     </section>
 
@@ -102,7 +103,8 @@
     private string? _search;
     private decimal? _maxPrice;
     private bool _hideLow;
-    private IReadOnlyList<ProductItem>? _products;
+    private Cursor? _cursor;
+    private Page<ProductItem>? _products;
     private OrderDetails? _draft;
 
     [Inject]
@@ -111,21 +113,23 @@
     protected override async Task Load()
     {
         var query = string.Join('&', [
+            "size=6",
+            .. _cursor is { } cursor ? [$"cursor={cursor}"] : Array.Empty<string>(),
             .. string.IsNullOrWhiteSpace(_search) ? Array.Empty<string>() : [$"search={Uri.EscapeDataString(_search)}"],
             .. _categories.Select(category => $"category={category}"),
             .. _maxPrice is { } price ? [FormattableString.Invariant($"maxPrice={price}")] : Array.Empty<string>(),
             .. _hideLow ? ["hideLow=true"] : Array.Empty<string>()]);
         var products = await Shop.Get($"/products?{query}");
         Problem = products.Problem;
-        _products = products.Ok ? products.Read<ProductList>().Products : null;
+        _products = products.Ok ? products.Read<Page<ProductItem>>() : null;
         _draft = await FindDraft();
     }
 
     private async Task<OrderDetails?> FindDraft()
     {
         if (Session.Current.Id is null
-            || await Shop.Get("/orders") is not { Ok: true } orders
-            || orders.Read<OrderList>().Orders.FirstOrDefault(order => order.State == "Draft") is not { } draft)
+            || await Shop.Get("/orders?size=50") is not { Ok: true } orders
+            || orders.Read<Page<OrderItem>>().Items.FirstOrDefault(order => order.State == "Draft") is not { } draft)
         {
             return null;
         }
@@ -141,25 +145,31 @@
             _categories.Add(category);
         }
 
+        return Turn(null);
+    }
+
+    private Task Turn(Cursor? cursor)
+    {
+        _cursor = cursor;
         return Refresh();
     }
 
     private Task Search(string? text)
     {
         _search = text;
-        return Refresh();
+        return Turn(null);
     }
 
     private Task LimitPrice(string? text)
     {
         _maxPrice = decimal.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, out var price) ? price : null;
-        return Refresh();
+        return Turn(null);
     }
 
     private Task HideLow(bool hide)
     {
         _hideLow = hide;
-        return Refresh();
+        return Turn(null);
     }
 
     private Task Add(ProductItem product) => Do(async () =>

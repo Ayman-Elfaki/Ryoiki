@@ -75,7 +75,7 @@ public sealed class CatalogTests(Postgres postgres)
         await using var shop = new ShopApp(await postgres.CreateDatabase());
         var staff = shop.For(_customer, "staff");
         var id = await Listed(staff, "A-1");
-        var seen = (await (await staff.GetAsync("/products", Token)).Json()).GetProperty("products")[0].GetProperty("version").GetInt64();
+        var seen = (await (await staff.GetAsync("/products", Token)).Json()).GetProperty("items")[0].GetProperty("version").GetInt64();
 
         Assert.Equal(HttpStatusCode.NoContent, (await Change(12, seen)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await Change(9, seen)).StatusCode);
@@ -109,7 +109,7 @@ public sealed class CatalogTests(Postgres postgres)
         Task<HttpResponseMessage> Arrange(params Guid[] ids) => staff.PutAsJsonAsync("/products/order", new { ids }, Token);
 
         async Task<string?[]> Skus() =>
-            [.. (await (await staff.GetAsync("/products", Token)).Json()).GetProperty("products").EnumerateArray().Select(product => product.GetProperty("sku").GetString())];
+            [.. (await (await staff.GetAsync("/products", Token)).Json()).GetProperty("items").EnumerateArray().Select(product => product.GetProperty("sku").GetString())];
     }
 
     [Fact]
@@ -163,7 +163,44 @@ public sealed class CatalogTests(Postgres postgres)
         Assert.Equal("BEAN-COL,\"Huila beans, 250 g\",Listed,12.90,25", csv.Split('\n')[1]);
 
         async Task<string?[]> Skus(string query) =>
-            [.. (await (await anyone.GetAsync($"/products{query}", Token)).Json()).GetProperty("products").EnumerateArray().Select(product => product.GetProperty("sku").GetString())];
+            [.. (await (await anyone.GetAsync($"/products{query}", Token)).Json()).GetProperty("items").EnumerateArray().Select(product => product.GetProperty("sku").GetString())];
+    }
+
+    [Fact]
+    public async Task Products_come_in_pages_that_an_index_can_find()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        await Database.Prepare(shop.Services, Token);
+        var anyone = shop.For(null);
+        List<string?> skus = [];
+        string? cursor = null;
+        do
+        {
+            shop.Sql.Clear();
+            var page = await (await anyone.GetAsync($"/products?size=3{(cursor is null ? "" : $"&cursor={cursor}")}", Token)).Json();
+            skus.AddRange(page.GetProperty("items").EnumerateArray().Select(product => product.GetProperty("sku").GetString()));
+            Assert.Equal(8, page.GetProperty("total").GetInt32());
+            cursor = page.GetProperty("next").GetString();
+        }
+        while (cursor is not null);
+
+        Assert.Equal(8, skus.Distinct().Count());
+        Assert.Equal(skus.Order(StringComparer.Ordinal), skus);
+
+        var other = await anyone.GetAsync("/products?size=3&cursor=abc", Token);
+        Assert.Equal(HttpStatusCode.BadRequest, other.StatusCode);
+        Assert.True((await other.Json()).GetProperty("errors").TryGetProperty("cursor", out _));
+
+        var client = shop.For(_customer);
+        await client.Open();
+        await client.Open();
+        cursor = (await (await client.GetAsync("/orders?size=1", Token)).Json()).GetProperty("next").GetString();
+        shop.Sql.Clear();
+        Assert.Single((await (await client.GetAsync($"/orders?size=1&cursor={cursor}", Token)).Json()).GetProperty("items").EnumerateArray());
+        Assert.Contains("o.id < @", Assert.Single(shop.Sql.Commands));
+
+        // One from another list is refused as well, not only one that is none.
+        Assert.Equal(HttpStatusCode.BadRequest, (await anyone.GetAsync($"/products?cursor={cursor}", Token)).StatusCode);
     }
 
     [Fact]
@@ -319,7 +356,7 @@ public sealed class CatalogTests(Postgres postgres)
         }
 
         Assert.Equal(fulfilment, await shop.Scalar<string>($"{Fulfilment}'{order}'"));
-        var orders = (await (await client.GetAsync("/orders", Token)).Json()).GetProperty("orders");
+        var orders = (await (await client.GetAsync("/orders", Token)).Json()).GetProperty("items");
         Assert.Equal(
             [("Draft", 1, 10m, null, null), ("Cancelled", 0, 0m, "replaced", fulfilment)],
             orders.EnumerateArray().Select(item => (
