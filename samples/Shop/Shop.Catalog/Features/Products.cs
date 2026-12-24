@@ -29,7 +29,7 @@ public sealed class ManagerForLargeAmounts : IPolicy<Restock.Command>
 [Feature(Verb.Get, "/products"), Public]
 public static partial class BrowseProducts
 {
-    public sealed partial record Query(IReadOnlyList<Category>? Category, Money? MaxPrice, bool? HideLow);
+    public sealed partial record Query(IReadOnlyList<Category>? Category, Money? MaxPrice, bool? HideLow, string? Search);
 
     public sealed record Response(IReadOnlyList<Item> Products);
 
@@ -62,6 +62,11 @@ public static partial class BrowseProducts
         var products = rules.Count > 0
             ? reads.Products.Where(rules.Aggregate((left, right) => left & right))
             : reads.Products.Where(row => row.State != nameof(Product.Discontinued));
+
+        if (query.Search?.Trim().ToLowerInvariant() is { Length: > 0 } search)
+        {
+            products = products.Where(row => row.Name.Value.ToLower().Contains(search) || row.Sku.Value.ToLower().Contains(search));
+        }
 
         return new Response(await products.OrderBy(row => row.Position ?? int.MaxValue).ThenBy(row => row.Sku)
             .Select(row => new Item(row.Id, row.Sku, row.Name, row.Category!.Value, row.Price!, row.Stock ?? 0, (row.Stock ?? 0) < low.Below, row.Version))

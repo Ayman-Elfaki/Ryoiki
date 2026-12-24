@@ -154,6 +154,9 @@ public sealed class CatalogTests(Postgres postgres)
         Assert.Equal(["TEA-ASSAM", "TEA-SENCHA"], await Skus("?category=tea"));
         Assert.Equal(["BEAN-COL", "BEAN-DECAF", "TEA-ASSAM", "TEA-SENCHA"], await Skus("?category=coffee&category=tea&maxPrice=13.20"));
         Assert.Equal(["BEAN-COL", "TEA-ASSAM", "TEA-SENCHA"], await Skus("?category=coffee&category=tea&maxPrice=13.20&hideLow=true"));
+        Assert.Equal(["KETTLE-CU"], await Skus("?search=%20cOPPer"));
+        Assert.Equal(["TEA-SENCHA"], await Skus("?search=tea-s&category=tea"));
+        Assert.Empty(await Skus("?search=%25"));
         Assert.Equal(HttpStatusCode.BadRequest, (await anyone.GetAsync("/products?category=cars&maxPrice=1.234", Token)).StatusCode);
 
         var csv = await anyone.GetStringAsync("/products.csv", Token);

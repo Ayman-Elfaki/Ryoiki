@@ -8,6 +8,10 @@
         <h1>Coffee, tea and what you need to make them</h1>
 
         <div class="filters" role="group" aria-label="Filters">
+            <span>
+                <BbLabel For="search">Search</BbLabel>
+                <BbInput Id="search" UpdateTiming="UpdateTiming.Debounced" ValueChanged="Search" />
+            </span>
             @foreach (var category in Enum.GetValues<Category>())
             {
                 <span>
@@ -95,6 +99,7 @@
 
 @code {
     private readonly HashSet<Category> _categories = [];
+    private string? _search;
     private decimal? _maxPrice;
     private bool _hideLow;
     private IReadOnlyList<ProductItem>? _products;
@@ -106,6 +111,7 @@
     protected override async Task Load()
     {
         var query = string.Join('&', [
+            .. string.IsNullOrWhiteSpace(_search) ? Array.Empty<string>() : [$"search={Uri.EscapeDataString(_search)}"],
             .. _categories.Select(category => $"category={category}"),
             .. _maxPrice is { } price ? [FormattableString.Invariant($"maxPrice={price}")] : Array.Empty<string>(),
             .. _hideLow ? ["hideLow=true"] : Array.Empty<string>()]);
@@ -135,6 +141,12 @@
             _categories.Add(category);
         }
 
+        return Refresh();
+    }
+
+    private Task Search(string? text)
+    {
+        _search = text;
         return Refresh();
     }
 

@@ -80,6 +80,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 - An aggregate can be deleted: `this.AsRemoved()` makes a `Decision<Removed<T>>`.
 - `decisions.AllOrNothing()` saves any number of decisions in one commit. A plain list still commits them one by one.
 - A specification can use `Contains` on a collection of values, for example to load by a list of IDs.
+- Queries and specifications can use the `Value` of a value object or ID, to search text or to sum amounts in SQL.
 - `[Load(Version = "...")]` compares an aggregate with the version that the caller has seen, and answers 409 if it changed since.
 - Traces and metrics under `Telemetry.Name`, and a health check: `AddHealthChecks().AddRyoiki()`.
 - `WorkerOptions.KeepDone` deletes finished events and jobs after a while.

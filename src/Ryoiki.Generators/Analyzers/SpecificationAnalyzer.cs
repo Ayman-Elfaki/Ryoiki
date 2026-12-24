@@ -56,9 +56,7 @@ public sealed class SpecificationAnalyzer : DiagnosticAnalyzer
     {
         IPropertyReferenceOperation { Instance.Type: { } owner } reference => IsColumn(owner, reference.Property)
             ? null
-            : reference.Property.Name == "Value" && (owner.Has("ValueAttribute`1") || owner.Has("IdAttribute"))
-                ? $"Compare the {owner.Name} itself instead of its Value"
-                : $"{owner.Name}.{reference.Property.Name} is not stored, so it cannot be used in a query",
+            : $"{owner.Name}.{reference.Property.Name} is not stored, so it cannot be used in a query",
         IInvocationOperation call => IsTranslatable(call)
             ? null
             : $"{call.TargetMethod.Name} has no SQL equivalent here. Use comparisons, boolean logic, Contains on a list of values, and Any, All or Count over child entities",
@@ -79,6 +77,7 @@ public sealed class SpecificationAnalyzer : DiagnosticAnalyzer
         (owner is INamedTypeSymbol named && (owner.AggregateOf() is not null || owner.Has("EntityAttribute"))
             && named.PrimaryParameters().Any(parameter => parameter.Name == property.Name))
         || (property.Name == "Count" && (owner.IsRyoiki("EntityList`1") || owner.IsRyoiki("NonEmpty`1")))
+        || (property.Name == "Value" && (owner.Has("ValueAttribute`1") || owner.Has("IdAttribute")))
         || (owner.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T && property.Name is "Value" or "HasValue")
         || (owner.SpecialType == SpecialType.System_String && property.Name == "Length");
 

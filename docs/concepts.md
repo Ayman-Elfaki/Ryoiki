@@ -84,6 +84,9 @@ copies the new state onto the row that was loaded, so EF Core updates only colum
   read), so that all of them see the same moment.
 - `OrdersDb.Reads` exposes the rows, untracked, for queries. Enum columns hold names there too, so SQL compares and sorts them
   alphabetically, not in the order of the members.
+- A query can look into a value or an ID: `row.Name.Value.ToLower().Contains(text)`, `EF.Functions.ILike(row.Name.Value, "%tea%")`,
+  `row.Lines.Sum(line => line.Quantity.Value * line.Price.Value)`. That works on the columns of a row, not inside a JSON column. To
+  compare whole values, leave it out: `row.Sku == sku`.
 - Override `OnRowsConfigured` in your database class to add indexes, choose column names and the like.
 
 ### Rows that not everyone may see

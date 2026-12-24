@@ -104,4 +104,5 @@ most emoji as two, and PostgreSQL as one.
 
 Enums can only be compared with `==` and `!=`. They are stored by name, so SQL would order them alphabetically.
 
-Compare value objects themselves, not their `Value`: `line.Sku == Sku`.
+Compare value objects themselves if you can: `line.Sku == Sku`. Their `Value` is for a part of the text, or for calculating:
+`line.Sku.Value.StartsWith(Prefix)`.
