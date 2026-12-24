@@ -7,7 +7,7 @@ namespace Shop.Web;
 
 
 public sealed record ProductItem(
-    ProductId Id, Sku Sku, ProductName Name, Category Category, Money Price, int Stock, bool IsLow, long Version);
+    ProductId Id, Sku Sku, ProductName Name, Category Category, Money Price, int Stock, bool IsLow, long Version, DateTimeOffset ChangedAt);
 
 public sealed record Opened(OrderId Id);
 

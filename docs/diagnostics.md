@@ -78,7 +78,8 @@ their parameters alone. Of a class from another assembly only the public part is
 ## RYK008: column names
 
 A column is named like its property, in snake_case. So `UserID` and `UserId` would both be `user_id`, and `ID` would be the
-column of the `Id`. The names `State`, `Version` and `StateVersion` are taken in a state, `ParentId` and `Position` in an entity.
+column of the `Id`. The names `State`, `Version` and `StateVersion` are taken in a state, `ParentId` and `Position` in an entity,
+and `CreatedAt` and `UpdatedAt` in a state of an aggregate that is `Stamped`.
 A property cannot be named like a keyword either, such as `@class`.
 
 PostgreSQL shortens names to 63 characters. That does no harm, unless two columns or tables of that length begin the same. Creating

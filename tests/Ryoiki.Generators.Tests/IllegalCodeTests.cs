@@ -128,6 +128,9 @@ public sealed class IllegalCodeTests
     [InlineData("RYK008", "record Item(ItemId Id, Name Name, Amount Amount)", "record Item(ItemId Id, Name Name, Amount Amount, int ParentId)", "ItemId.New(), name, amount)", "ItemId.New(), name, amount, 1)")]
     [InlineData("RYK008", "record Item(ItemId Id, Name Name, Amount Amount)", "record Item(ItemId Id, Name Name, Amount Amount, int UserID, int UserId)", "ItemId.New(), name, amount)", "ItemId.New(), name, amount, 1, 1)")]
     [InlineData("RYK008", "record Item(ItemId Id, Name Name, Amount Amount)", "record Item(ItemId Id, Name Name, Amount Amount, int @event)", "ItemId.New(), name, amount)", "ItemId.New(), name, amount, 1)")]
+    // Only a stamped row has these columns.
+    [InlineData("RYK008", "[Aggregate]", "[Aggregate(Stamped = true)]", "int? Limit) : Cart(Id)", "int? Limit, DateTimeOffset? CreatedAt) : Cart(Id)", "new Open(id, [], [], null)", "new Open(id, [], [], null, null)")]
+    [InlineData("RYK008", "[Aggregate]", "[Aggregate(Stamped = true)]", "int? Limit) : Cart(Id)", "int? Limit, DateTimeOffset? Updated_at) : Cart(Id)", "new Open(id, [], [], null)", "new Open(id, [], [], null, null)")]
     public Task Domain(string id, params string[] changes) => Fails(id, Change(changes));
 
     [Theory]

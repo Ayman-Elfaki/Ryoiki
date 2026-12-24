@@ -87,6 +87,9 @@ copies the new state onto the row that was loaded, so EF Core updates only colum
 - A query can look into a value or an ID: `row.Name.Value.ToLower().Contains(text)`, `EF.Functions.ILike(row.Name.Value, "%tea%")`,
   `row.Lines.Sum(line => line.Quantity.Value * line.Price.Value)`. That works on the columns of a row, not inside a JSON column. To
   compare whole values, leave it out: `row.Sku == sku`.
+- `[Aggregate(Stamped = true)]` adds `CreatedAt` and `UpdatedAt` to the row, for lists and support. Decisions do not see them. A time
+  that a rule depends on, such as when an order was placed, belongs in the state. If you add it to an aggregate that has rows already,
+  the migration would give them a time in the year 1. Write `defaultValueSql: "now()"` into it instead, or something better you know.
 - `ToPage` reads long lists in [pages](#pages).
 - Override `OnRowsConfigured` in your database class to add indexes, choose column names and the like.
 

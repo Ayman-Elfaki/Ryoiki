@@ -16,7 +16,7 @@ partial class CatalogDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224150213_ArrangedProducts";
+    public override string LastMigrationId => "20261224152240_StampedProducts";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -209,6 +209,10 @@ partial class CatalogDbModelSnapshot : ModelSnapshot
                     .HasColumnType("text")
                     .HasColumnName("category");
 
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasMaxLength(80)
@@ -241,6 +245,10 @@ partial class CatalogDbModelSnapshot : ModelSnapshot
                 b.Property<int?>("Stock")
                     .HasColumnType("integer")
                     .HasColumnName("stock");
+
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("updated_at");
 
                 b.Property<long>("Version")
                     .IsConcurrencyToken()

@@ -26,7 +26,7 @@ public static class CatalogErrors
 }
 
 /// <summary>Only a product that is <see cref="Listed"/> has a stock, so a sold-out one cannot be sold.</summary>
-[Aggregate]
+[Aggregate(Stamped = true)]
 public closed partial record Product(ProductId Id)
 {
     public static Decision<Listed> List(ProductId id, Sku sku, ProductName name, Category category, Money price, Quantity stock) =>

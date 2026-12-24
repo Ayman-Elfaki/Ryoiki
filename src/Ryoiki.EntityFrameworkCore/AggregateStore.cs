@@ -191,6 +191,13 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
         var now = clock.GetUtcNow();
         var previous = row.State;
         TMapper.Apply(row, decision.State, db.Children);
+        if (row is IStampedRow stamped)
+        {
+            // A new row has no version yet.
+            stamped.CreatedAt = row.Version == 0 ? now : stamped.CreatedAt;
+            stamped.UpdatedAt = now;
+        }
+
         row.Version++;
 
         if (row is IWorkflowRow workflow && row.State != previous)

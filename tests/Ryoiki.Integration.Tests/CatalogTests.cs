@@ -204,6 +204,33 @@ public sealed class CatalogTests(Postgres postgres)
     }
 
     [Fact]
+    public async Task A_stamped_row_says_when_it_was_made_and_changed()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var staff = shop.For(_customer, "staff");
+        var id = await Listed(staff, "A-1");
+        var made = shop.Clock.GetUtcNow();
+        Assert.Equal((made, made), await Stamps());
+
+        shop.Clock.Advance(TimeSpan.FromHours(1));
+        (await staff.PutAsJsonAsync($"/products/{id}/price", new { price = 12.5m }, Token)).EnsureSuccessStatusCode();
+        Assert.Equal((made, made.AddHours(1)), await Stamps());
+
+        // Something that was refused has not changed it.
+        shop.Clock.Advance(TimeSpan.FromHours(1));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await staff.PutAsJsonAsync($"/products/{id}/price", new { price = 12.5m }, Token)).StatusCode);
+        Assert.Equal((made, made.AddHours(1)), await Stamps());
+
+        // A reservation is a child, but it changes its product.
+        await shop.For(_customer).OpenAndPlace();
+        await shop.Services.RunDueWork(Token);
+        Assert.Equal((made, made.AddHours(2)), await Stamps());
+
+        async Task<(DateTimeOffset, DateTimeOffset)> Stamps() => (
+            await shop.Scalar<DateTime>("SELECT created_at FROM catalog.products"), await shop.Scalar<DateTime>("SELECT updated_at FROM catalog.products"));
+    }
+
+    [Fact]
     public async Task Importing_the_products_again_changes_nothing()
     {
         await using var shop = new ShopApp(await postgres.CreateDatabase());

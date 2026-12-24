@@ -24,7 +24,7 @@
 {
     <div class="scroll">
         <table class="grid">
-            <thead><tr><th>SKU</th><th>Name</th><th>Category</th><th class="number">Price</th><th class="number">Stock</th><th><span class="hidden">Actions</span></th></tr></thead>
+            <thead><tr><th>SKU</th><th>Name</th><th>Category</th><th class="number">Price</th><th class="number">Stock</th><th>Changed</th><th><span class="hidden">Actions</span></th></tr></thead>
             <tbody>
                 @foreach (var product in _products)
                 {
@@ -34,6 +34,7 @@
                         <td>@product.Category</td>
                         <td class="number">@product.Price.Euro()</td>
                         <td class="number">@if (product.IsLow) { <BbBadge Variant="BadgeVariant.SoftWarning">@product.Stock</BbBadge> } else { @product.Stock }</td>
+                        <td class="muted">@product.ChangedAt.ToString("yyyy-MM-dd HH:mm") UTC</td>
                         <td class="number">
                             <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" AriaLabel="@($"Move {product.Name.Value} up")" Disabled="IsBusy || product == _products[0]" OnClick="() => MoveUp(product)">↑</BbButton>
                             <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" AriaLabel="@($"Edit {product.Name.Value}")" OnClick="() => Edit(product)">Edit</BbButton>
