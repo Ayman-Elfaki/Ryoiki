@@ -665,7 +665,7 @@ run meanwhile, if their queue has a `Parallelism` above 1.
 
 The order has limits, because nobody knows what is still to come:
 
-- It is that of the clocks of the hosts that queued the work. A clock that is behind puts its work too early.
+- It is that of the clocks of the hosts that queued the work, to the millisecond. A clock that is behind puts its work too early.
 - What is committed late, for example by a long transaction, can come after newer work that has already run.
 - Work that does not stop when its lease is over can overlap with the next. [Pass the token on](#queues).
 
@@ -905,6 +905,9 @@ A workflow is an aggregate whose transitions are triggered by `[On]`:
 
 A workflow only changes itself. It affects others by raising events.
 
+If many answers for one workflow can come at once, give their events a [`Key`](#events) with its ID. Then they are handled one after another, on
+all hosts. Without it they conflict, and those that lose are tried again after a delay.
+
 ### Events that do not fit
 
 An event that arrives too early is retried: the workflow does not exist yet, or only a later state handles it. One that neither
@@ -987,5 +990,8 @@ what is secret or personal.
 ## What is not covered
 
 Analyzers can be suppressed, and reflection or a hand-written `JsonSerializer.Deserialize<Order.Draft>` goes around every
-rule. Ryoiki prevents mistakes, not sabotage. It has no support for event sourcing, a database per tenant, message brokers or
-Native AOT.
+rule. Ryoiki prevents mistakes, not sabotage.
+
+It has no support for event sourcing, a database per tenant, message brokers or Native AOT. The HTTP side only speaks JSON, apart from
+forms, files and raw bodies, and has no versions of an API: give a new version a route of its own. The
+[comparison with Wolverine](wolverine.md#what-is-not-covered) has the reasons, and the smaller things that are missing.

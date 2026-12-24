@@ -2,6 +2,7 @@ using Boards;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Ryoiki.EntityFrameworkCore;
 using Ryoiki.Testing;
@@ -354,9 +355,106 @@ public sealed class WorkflowTests(Postgres postgres)
     public async Task Other_workflows_have_no_history_and_no_end()
     {
         await using var app = await Start();
-        Assert.Equal("parcel_history", await app.Scalar<string>("SELECT string_agg(table_name, ',') FROM information_schema.tables WHERE table_schema = 'boards' AND table_name LIKE '%history'"));
+        Assert.Equal("backup_history,parcel_history", await app.Scalar<string>("SELECT string_agg(table_name, ',' ORDER BY table_name) FROM information_schema.tables WHERE table_schema = 'boards' AND table_name LIKE '%history'"));
         Assert.Equal("parcels", await app.Scalar<string>("SELECT string_agg(table_name, ',') FROM information_schema.columns WHERE table_schema = 'boards' AND column_name = 'ended_at'"));
     }
+
+    /// <summary>
+    /// All replies of a fan-out change the same workflow. On two hosts with four events at a time each they would lose against each
+    /// other all the time, but they are about the same thing, so none of them has to be tried again.
+    /// </summary>
+    [Fact]
+    public async Task Many_replies_at_once_are_all_counted_without_trying_again()
+    {
+        const int backups = 3, files = 25;
+        await using var app = await BoardApp.Start(postgres);
+        BackupId[] ids = [.. Enumerable.Range(0, backups).Select(_ => BackupId.New())];
+        string[] names = [.. Enumerable.Range(1, files).Select(number => $"{number}.txt")];
+        foreach (var id in ids)
+        {
+            await Tell(app, new BackupAsked(id, names));
+        }
+
+        // The order is that of the clock, to the millisecond.
+        await Task.Delay(5, Token);
+        await Parallel.ForEachAsync(
+            from name in names from id in ids select (id, name), new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = Token },
+            async (reply, _) => await Tell(app, reply.name == "7.txt" ? new FileLost(reply.id, reply.name) : new FileSaved(reply.id, reply.name, 100)));
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        stop.CancelAfter(TimeSpan.FromSeconds(60));
+        Task[] hosts = [Host().Serve(stop.Token), Host().Serve(stop.Token)];
+        while (await app.Scalar<long>("SELECT count(*) FROM boards.outbox WHERE done_at IS NULL AND dead_at IS NULL") > 0)
+        {
+            await Task.Delay(20, stop.Token);
+        }
+
+        await stop.CancelAsync();
+        await Task.WhenAll(hosts).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+
+        var ended = await Read(app, reads => reads.Backups.OrderBy(backup => backup.Id));
+        Assert.Equal(ids.Order(), ended.Select(backup => backup.Id));
+        Assert.All(ended, backup => Assert.Equal(("Ended", files - 1, (files - 1) * 100L), (backup.State, backup.Saved, backup.Bytes)));
+        Assert.Equal((long)backups, await app.Scalar<long>("SELECT count(*) FROM boards.outbox WHERE name = 'boards.backup_ended'"));
+        Assert.Equal(1, await app.Scalar<int>("SELECT max(attempts) FROM boards.outbox"));
+        Assert.Equal((long)backups * (files + 1), await app.Scalar<long>("SELECT count(*) FROM boards.backup_history"));
+
+        OutboxDispatcher<BoardsDb> Host() => new(
+            app.Services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System,
+            new WorkerOptions { PollInterval = TimeSpan.FromMilliseconds(20) }.Events(events => events.Parallelism = 4),
+            app.Services.GetRequiredService<IEventTransport>(), NullLogger<OutboxDispatcher<BoardsDb>>.Instance);
+    }
+
+    [Fact]
+    public async Task A_reply_that_comes_twice_counts_once_and_waiting_for_none_ends_at_once()
+    {
+        await using var app = await Start();
+        var (one, none) = (BackupId.New(), BackupId.New());
+        await Tell(app, new BackupAsked(one, ["a", "b"]));
+        await Tell(app, new BackupAsked(none, []));
+        _clock.Advance(TimeSpan.FromMilliseconds(1));
+        await Tell(app, new FileSaved(one, "a", 1));
+        await Tell(app, new FileSaved(one, "a", 1));
+        await app.RunDueWork();
+        Assert.Equal(["Copying 1", "Ended 0"], [await State(one), await State(none)]);
+
+        await Tell(app, new FileSaved(one, "b", 1));
+        await Tell(app, new FileSaved(one, "b", 1));
+        await app.RunDueWork();
+        Assert.Equal(["Ended 2", "Ended 0"], [await State(one), await State(none)]);
+
+        async Task<string> State(BackupId id) =>
+            Assert.Single(await Read(app, reads => reads.Backups.Where(backup => backup.Id == id).Select(backup => backup.State + " " + backup.Saved)));
+    }
+
+    /// <summary>What support wants to know: how many are open, and which of them nothing has happened to for a while.</summary>
+    [Fact]
+    public async Task Workflows_can_be_counted_and_found_by_when_they_last_moved()
+    {
+        await using var app = await Start();
+        BackupId[] ids = [.. new[] { BackupId.New(), BackupId.New(), BackupId.New() }.Order()];
+        foreach (var id in ids)
+        {
+            await Tell(app, new BackupAsked(id, ["a", "b"]));
+        }
+
+        await app.RunDueWork();
+        _clock.Advance(TimeSpan.FromHours(2));
+        await Tell(app, new FileSaved(ids[0], "a", 1));
+        await Tell(app, new FileSaved(ids[1], "a", 1));
+        await Tell(app, new FileSaved(ids[1], "b", 1));
+        await app.RunDueWork();
+
+        var since = _clock.GetUtcNow().AddHours(-1);
+        var open = await Read(app, reads => reads.Backups.Where(backup => backup.State == nameof(Backup.Copying)).OrderBy(backup => backup.Id));
+        var idle = await Read(app, reads => reads.Backups.Where(backup => backup.State == nameof(Backup.Copying)
+            && !reads.BackupHistory.Any(step => step.WorkflowId == backup.Id && step.At > since)));
+        Assert.Equal([ids[0], ids[2]], open.Select(backup => backup.Id));
+        Assert.Equal([ids[2]], idle.Select(backup => backup.Id));
+    }
+
+    private static Task<List<T>> Read<T>(BoardApp app, Func<BoardsDb.Reads, IQueryable<T>> query) =>
+        app.In(services => query(services.GetRequiredService<BoardsDb.Reads>()).ToListAsync(Token));
 
     private Task<BoardApp> Start(Action<IServiceCollection>? replace = null) => BoardApp.Start(postgres, clock: _clock, replace: replace);
 

@@ -9,8 +9,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 - A feature with a route needs `[Require<TPolicy>]` or `[Public]` (RYK012). Editors offer both as a fix.
 - Every module database needs a migration: the queue tables have new columns (such as `trace_parent`, `failure_kind` and `key`)
   and other indexes, `inbox` has `outcome`, `reason` and `failure_kind`, and there are four new tables, `work_keys`,
-  `work_locks`, `work_limits` and `work_schedules`. An aggregate cannot use these names (RYK008). Some of it is for features
-  that are still to come, so that they need no other migration.
+  `work_locks`, `work_limits` and `work_schedules`. An aggregate cannot use these names (RYK008).
 - What failed is tried again up to 20 % later than `WorkerOptions.RetryDelay` says. Set `Jitter = 0` for the exact time.
 - `EventEnvelope` has `Attempt` and `IsLast`, and an `IEventTransport` that runs handlers itself calls
   `EventSubscription.Handle` instead of `Deliver`. One that wraps another transport has to pass on `GiveUp` as well.
@@ -112,7 +111,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 - The sample has a web interface, a catalog module, and starts with one command through Aspire.
 - `Ryoiki.Testing` can `Track` which events and jobs an action causes, let time pass step by step with `RunUntil`, put something else
   in the place of a handler or job, and clear the queues. See `docs/testing.md`.
-- `docs/wolverine.md` compares Ryoiki with Wolverine, including what is still missing.
+- `docs/wolverine.md` compares Ryoiki with Wolverine: the terms, the tests for each scenario, and what is missing and why.
 - `[OnError<TException>(Reaction.GiveUp)]` and `[OnError("code", Reaction.Skip)]` say what to do about a failure of an event
   handler, job or workflow: `Retry`, `GiveUp`, `Skip` or `Pause`. `ConfigureWorkers(workers => workers.OnError<…>(…))` does so
   for the whole host.
