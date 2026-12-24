@@ -9,12 +9,21 @@ namespace Boards;
 // A module for tests only. It does what the sample has no reason to do.
 
 [Module("boards")]
-public static partial class BoardsModule;
-
-public sealed partial class BoardsDb(DbContextOptions<BoardsDb> options) : ModuleDbContext(options)
+public static partial class BoardsModule
 {
-    protected override void OnRowsConfigured(ModelBuilder builder) =>
+    static partial void OnConfigureServices(IServiceCollection services) => services.AddScoped<OfficeScope>();
+}
+
+public sealed partial class BoardsDb(DbContextOptions<BoardsDb> options, OfficeScope scope) : ModuleDbContext(options)
+{
+    private OfficeId? Office => scope.Office;
+
+    protected override void OnRowsConfigured(ModelBuilder builder)
+    {
         builder.Entity<ClockRow>().Property(row => row.Wall).HasColumnType("timestamp");
+        builder.Entity<LockerRow>().HasQueryFilter(row => Office == null || row.Office == Office);
+        builder.HasSequence<long>("locker_numbers");
+    }
 }
 
 [Id]
