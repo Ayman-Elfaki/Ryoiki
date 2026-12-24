@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -32,6 +33,9 @@ public sealed class InProcessTransport(
     private readonly ILookup<(string, int), EventSubscription> _subscriptions =
         subscriptions.ToLookup(subscription => (subscription.EventName, subscription.EventVersion));
 
+    /// <summary>Handlers that were still running when the time for their event was over.</summary>
+    private readonly ConcurrentDictionary<EventSubscription, bool> _slow = new();
+
     private readonly HashSet<string> _names = [.. subscriptions.Select(subscription => subscription.EventName)];
 
     public async Task<Delivery> Publish(EventEnvelope envelope, CancellationToken cancellationToken)
@@ -43,10 +47,12 @@ public sealed class InProcessTransport(
             return new Delivery.Retry($"Nothing handles {envelope.Name} in version {envelope.Version}, only in others.");
         }
 
-        // One failing handler does not hold back the others: they finish now and are skipped when the event is retried.
+        // One failing handler does not hold back the others: they finish now and are skipped when the event is retried. One
+        // that takes all the time goes last from then on.
         Delivery outcome = new Delivery.Done();
-        foreach (var subscription in _subscriptions[(envelope.Name, envelope.Version)])
+        foreach (var subscription in _subscriptions[(envelope.Name, envelope.Version)].OrderBy(_slow.ContainsKey))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             outcome = await Deliver(subscription, envelope, cancellationToken) switch
             {
                 Delivery.Done => outcome,
@@ -72,6 +78,13 @@ public sealed class InProcessTransport(
         {
             logger.LogError(exception, "{Handler} failed on {Event} {Id}.", subscription.Handler, envelope.Name, envelope.Id);
             return new Delivery.Retry($"{exception.GetType().Name}: {exception.Message}");
+        }
+        finally
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                _slow.TryAdd(subscription, true);
+            }
         }
     }
 }

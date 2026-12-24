@@ -220,6 +220,132 @@ public sealed class MessagingTests(Postgres postgres)
     }
 
     [Fact]
+    public async Task A_job_that_hangs_is_stopped_with_its_lease_and_the_others_run()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var runs = 0;
+        var runner = Runner(shop, new WorkerOptions(),
+            new("orders", "hangs", null, TimeSpan.FromHours(1), async (_, _, token) =>
+            {
+                shop.Clock.Advance(TimeSpan.FromSeconds(61));
+                await Task.Delay(Timeout.Infinite, token);
+                return new Delivery.Done();
+            }),
+            new("orders", "fine", null, TimeSpan.FromHours(1), (_, _, _) =>
+            {
+                runs++;
+                return Task.FromResult<Delivery>(new Delivery.Done());
+            }));
+
+        await runner.RunOnce(Token);
+        shop.Clock.Advance(TimeSpan.FromHours(1));
+        await runner.RunOnce(Token).WaitAsync(TimeSpan.FromSeconds(10), Token);
+        await runner.RunOnce(Token).WaitAsync(TimeSpan.FromSeconds(10), Token);
+
+        Assert.Equal(1, runs);
+        Assert.Contains("lease of 00:01:00", await shop.Scalar<string>("SELECT failure FROM orders.jobs WHERE name = 'hangs' AND attempts > 0 AND done_at IS NULL"));
+    }
+
+    [Fact]
+    public async Task A_handler_that_hangs_does_not_keep_the_event_from_the_others()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        await Publish(shop, 1);
+        var (hung, handled) = (0, 0);
+        var row = await shop.Scalar<string>("SELECT name FROM orders.outbox LIMIT 1");
+        var transport = new InProcessTransport(
+            [
+                new(row, 1, "hangs", async (_, _, token) =>
+                {
+                    hung++;
+                    shop.Clock.Advance(TimeSpan.FromSeconds(61));
+                    await Task.Delay(Timeout.Infinite, token);
+                    return new Delivery.Done();
+                }),
+                new(row, 1, "fine", (_, _, _) =>
+                {
+                    handled++;
+                    return Task.FromResult<Delivery>(new Delivery.Done());
+                }),
+            ],
+            shop.Services.GetRequiredService<IServiceScopeFactory>(), NullLogger<InProcessTransport>.Instance);
+        var dispatcher = new OutboxDispatcher<OrdersDb>(
+            shop.Services.GetRequiredService<IServiceScopeFactory>(), shop.Clock, new WorkerOptions(), transport, NullLogger<OutboxDispatcher<OrdersDb>>.Instance);
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            Assert.Equal(1, await dispatcher.RunOnce(Token).WaitAsync(TimeSpan.FromSeconds(10), Token));
+            shop.Clock.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        Assert.Equal((2, 1), (hung, handled));
+        Assert.Equal(2, await shop.Scalar<int>("SELECT attempts FROM orders.outbox WHERE done_at IS NULL"));
+    }
+
+    [Fact]
+    public async Task A_recurring_job_that_keeps_failing_leaves_one_dead_run_until_it_succeeds()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var (runs, fails) = (0, true);
+        var runner = Runner(shop, new WorkerOptions { MaxAttempts = 3 }, new JobDefinition("orders", "often", null, TimeSpan.FromMinutes(1), (_, _, _) =>
+        {
+            runs++;
+            return Task.FromResult<Delivery>(fails ? new Delivery.Retry("Still broken.") : new Delivery.Done());
+        }));
+        const string open = "SELECT count(*) FROM orders.jobs WHERE name = 'often' AND done_at IS NULL AND dead_at IS NULL";
+        const string dead = "SELECT count(*) FROM orders.jobs WHERE name = 'often' AND dead_at IS NOT NULL";
+
+        for (var minute = 0; minute < 20; minute++)
+        {
+            await runner.RunOnce(Token);
+            Assert.InRange(await shop.Scalar<long>(open), 0, 1);
+            shop.Clock.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        Assert.InRange(runs, 12, 20);
+        Assert.Equal(1L, await shop.Scalar<long>(dead));
+
+        fails = false;
+        for (var minute = 0; minute < 3; minute++)
+        {
+            await runner.RunOnce(Token);
+            shop.Clock.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        Assert.Equal(0L, await shop.Scalar<long>(dead));
+    }
+
+    [Fact]
+    public async Task Runs_of_a_recurring_job_do_not_overlap()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var runs = 0;
+        JobRunner<OrdersDb>? other = null;
+        var job = new JobDefinition("orders", "often", null, TimeSpan.FromSeconds(20), async (_, _, _) =>
+        {
+            // Within the lease of the first run, so nothing but the schedule could start a second one.
+            for (var i = runs++; i < 2 && runs == 1; i++)
+            {
+                shop.Clock.Advance(TimeSpan.FromSeconds(25));
+                await other!.RunOnce(Token);
+            }
+
+            return new Delivery.Done();
+        });
+        var runner = Runner(shop, new WorkerOptions(), job);
+        other = Runner(shop, new WorkerOptions(), job);
+
+        await runner.RunOnce(Token);
+        shop.Clock.Advance(TimeSpan.FromSeconds(20));
+        Assert.Equal(1, await runner.RunOnce(Token));
+        Assert.Equal(1, runs);
+        Assert.Equal(1L, await shop.Scalar<long>("SELECT count(*) FROM orders.jobs WHERE name = 'often' AND done_at IS NOT NULL AND attempts = 1"));
+    }
+
+    private static JobRunner<OrdersDb> Runner(ShopApp shop, WorkerOptions options, params JobDefinition[] jobs) => new(
+        shop.Services.GetRequiredService<IServiceScopeFactory>(), shop.Clock, options, jobs, NullLogger<JobRunner<OrdersDb>>.Instance);
+
+    [Fact]
     public async Task Work_that_ended_during_a_shutdown_is_recorded()
     {
         await using var shop = new ShopApp(await postgres.CreateDatabase());

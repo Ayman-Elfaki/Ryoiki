@@ -41,6 +41,14 @@ public sealed class JobRunner<TDb>(
                 continue;
             }
 
+            // One run at a time: the next would only fail the same way, or work on the same things as the one that still runs.
+            if (await db.Set<JobRow>().AnyAsync(
+                row => row.Name == job.Name && row.DoneAt == null && row.DeadAt == null && (row.Attempts > 0 || row.DueAt <= now),
+                cancellationToken))
+            {
+                continue;
+            }
+
             // The ID is derived from the occurrence, so any number of hosts queue it exactly once.
             var id = OccurrenceId(job.Name, occurrence);
             if (!await db.Set<JobRow>().AnyAsync(row => row.Id == id, cancellationToken))
@@ -57,6 +65,19 @@ public sealed class JobRunner<TDb>(
             }
 
             _queued[job.Name] = occurrence;
+        }
+    }
+
+    /// <summary>
+    /// Of the runs of a recurring job that were given up only the last one says something, and only until a later one
+    /// succeeds. Nothing is lost with the others, because they have no arguments.
+    /// </summary>
+    protected override async Task Ended(TDb db, JobRow row)
+    {
+        if (definitions.Any(job => job.Module == db.Module && job.Name == row.Name && (job.Cron is not null || job.Every is not null)))
+        {
+            await db.Set<JobRow>().Where(other => other.Name == row.Name && other.Id != row.Id && other.Args == null
+                && other.DoneAt == null && other.DeadAt != null && other.CreatedAt <= row.CreatedAt).ExecuteDeleteAsync(CancellationToken.None);
         }
     }
 

@@ -12,7 +12,10 @@ public sealed class WorkerOptions
 
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(1);
 
-    /// <summary>How long one event or job may run before another worker may start it again.</summary>
+    /// <summary>
+    /// How long one event or job may run. Then its <see cref="CancellationToken"/> is cancelled and another worker may start
+    /// it again. At most 49 days.
+    /// </summary>
     public TimeSpan LeaseDuration { get; set; } = TimeSpan.FromMinutes(1);
 
     public int BatchSize { get; set; } = 20;
@@ -34,6 +37,7 @@ public sealed class WorkerOptions
     {
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(PollInterval, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(LeaseDuration, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(LeaseDuration, TimeSpan.FromDays(49));
         ArgumentOutOfRangeException.ThrowIfLessThan(BatchSize, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxAttempts, 1);
         if (KeepDone is { } keep)
@@ -76,6 +80,9 @@ public abstract class LeasedQueue<TDb, TRow>(
 
     protected virtual Task Prepare(TDb db, CancellationToken cancellationToken) => Task.CompletedTask;
 
+    /// <summary>Called when a row is done or dead for good.</summary>
+    protected virtual Task Ended(TDb db, TRow row) => Task.CompletedTask;
+
     public async Task<int> RunOnce(CancellationToken cancellationToken)
     {
         await using var scope = Scopes.CreateAsyncScope();
@@ -90,6 +97,9 @@ public abstract class LeasedQueue<TDb, TRow>(
             var attempts = row.Attempts;
             var neverEnded = attempts >= options.MaxAttempts;
             Delivery delivery;
+
+            // Counted from before the lease starts, so that it never ends after it.
+            using var lease = new CancellationTokenSource(options.LeaseDuration, Clock);
             try
             {
                 if (!neverEnded && !await Start(db, row, cancellationToken))
@@ -99,7 +109,7 @@ public abstract class LeasedQueue<TDb, TRow>(
 
                 delivery = await Telemetry.Background(db.Module, row.Name, row.TraceParent, () => neverEnded
                     ? Task.FromResult(GiveUp(row, "The last one never ended."))
-                    : TryRun(row, cancellationToken));
+                    : TryRun(row, lease.Token, cancellationToken));
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -171,12 +181,23 @@ public abstract class LeasedQueue<TDb, TRow>(
             CancellationToken.None);
     }
 
-    private async Task<Delivery> TryRun(TRow row, CancellationToken cancellationToken)
+    /// <summary>
+    /// Asks the work to stop when its lease ends, because it holds up everything behind it. Work that does not listen is not
+    /// left behind: it may just be slow, and trying it again would run it twice at once.
+    /// </summary>
+    private async Task<Delivery> TryRun(TRow row, CancellationToken lease, CancellationToken cancellationToken)
     {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(lease, cancellationToken);
+        await using var warning = lease.Register(() => logger.LogWarning(
+            "{Queue} {Id} ({Name}) is asked to stop, because its lease of {Lease} is over.", typeof(TRow).Name, row.Id, row.Name, options.LeaseDuration));
         Delivery delivery;
         try
         {
-            delivery = await Run(row, cancellationToken);
+            delivery = await Run(row, stop.Token);
+        }
+        catch (OperationCanceledException) when (lease.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            delivery = new Delivery.Retry($"Did not finish within its lease of {options.LeaseDuration}.");
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
@@ -234,7 +255,7 @@ public abstract class LeasedQueue<TDb, TRow>(
 
         // Only while the lease is still ours: a worker that lost it must not overwrite its successor. Not cancelled by a
         // shutdown, because the work is done and would run again.
-        await db.Set<TRow>().Where(r => r.Id == row.Id && r.LeaseToken == row.LeaseToken).ExecuteUpdateAsync(
+        var settled = await db.Set<TRow>().Where(r => r.Id == row.Id && r.LeaseToken == row.LeaseToken).ExecuteUpdateAsync(
             set => set
                 .SetProperty(r => r.DoneAt, done)
                 .SetProperty(r => r.DeadAt, dead)
@@ -243,5 +264,9 @@ public abstract class LeasedQueue<TDb, TRow>(
                 .SetProperty(r => r.LeaseToken, (Guid?)null)
                 .SetProperty(r => r.LeaseUntil, (DateTimeOffset?)null),
             CancellationToken.None);
+        if (settled == 1 && delivery is not Delivery.Retry)
+        {
+            await Ended(db, row);
+        }
     }
 }
