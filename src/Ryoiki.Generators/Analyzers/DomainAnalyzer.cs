@@ -210,6 +210,7 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
     private static void Storage(SymbolAnalysisContext context, INamedTypeSymbol aggregate, List<INamedTypeSymbol> states)
     {
         var columns = new Dictionary<string, PropertyModel>();
+        var names = new Dictionary<string, string>();
         foreach (var parameter in states.SelectMany(state => state.PrimaryParameters()).Where(parameter => parameter.Name != "Id"))
         {
             if (parameter.Type is INamedTypeSymbol { TypeArguments: [INamedTypeSymbol item] } && item.Has("EntityAttribute") && item.IdType() is null)
@@ -223,6 +224,11 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
                 Report(context, Rules.Storage, parameter, $"{parameter.ContainingType.Name}.{property.Name} has a different type than the same property in another state of {aggregate.Name}. Use one type, or another name");
             }
 
+            if (!property.IsCollection)
+            {
+                Column(context, parameter, names, "State", "Version", "StateVersion");
+            }
+
             columns[property.Name] = property;
             Stored(context, parameter, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
         }
@@ -234,6 +240,10 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
         if (PersistenceEmitter.Reserved.Contains(parameter.Name))
         {
             Report(context, Rules.Storage, parameter, $"{parameter.ContainingType.Name}.{parameter.Name} collides with a column every row has. Choose another name");
+        }
+        else if (parameter.Name.IsKeyword())
+        {
+            Report(context, Rules.Storage, parameter, $"{parameter.ContainingType.Name}.{parameter.Name} is named like a keyword of C#, which generated code cannot use. Choose another name");
         }
         else if (type.AggregateOf() is { } other)
         {
@@ -255,8 +265,14 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
             }
             else
             {
+                var names = new Dictionary<string, string>();
                 foreach (var child in item.PrimaryParameters().Where(child => child.Name != "Id"))
                 {
+                    if (!(child.Type is INamedTypeSymbol { TypeArguments: [var inner] } && inner.Has("EntityAttribute")))
+                    {
+                        Column(context, child, names, "ParentId", "Position");
+                    }
+
                     Stored(context, child, visited);
                 }
 
@@ -266,6 +282,29 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
         else if (DomainParser.Property(parameter).Kind == PropertyKind.Json && JsonShape.Problem(type) is { } problem)
         {
             Report(context, Rules.Storage, parameter, $"{parameter.ContainingType.Name}.{parameter.Name} {problem}");
+        }
+    }
+
+    /// <summary>Columns are named in snake_case, where <c>UserID</c> and <c>UserId</c> are the same.</summary>
+    private static void Column(SymbolAnalysisContext context, IParameterSymbol parameter, Dictionary<string, string> names, params string[] reserved)
+    {
+        var name = PersistenceEmitter.SnakeCase(parameter.Name);
+        if (reserved.Contains(parameter.Name))
+        {
+            return; // Reported by its name.
+        }
+
+        if (reserved.Prepend("Id").FirstOrDefault(column => PersistenceEmitter.SnakeCase(column) == name) is { } taken)
+        {
+            Report(context, Rules.Storage, parameter, $"{parameter.ContainingType.Name}.{parameter.Name} would be stored in the column {name}, which every row has for its {taken}. Choose another name");
+        }
+        else if (names.TryGetValue(name, out var other) && other != parameter.Name)
+        {
+            Report(context, Rules.Storage, parameter, $"{parameter.ContainingType.Name}.{parameter.Name} would be stored in the column {name}, which {other} also needs. Choose another name");
+        }
+        else
+        {
+            names[name] = parameter.Name;
         }
     }
 

@@ -344,7 +344,7 @@ internal static class PersistenceEmitter
         : name.EndsWith("s") || name.EndsWith("x") || name.EndsWith("ch") || name.EndsWith("sh") ? name + "es"
         : name + "s";
 
-    private static string SnakeCase(string name) => string.Concat(name.Select((c, i) =>
+    public static string SnakeCase(string name) => string.Concat(name.Select((c, i) =>
         char.IsUpper(c) && i > 0 && (!char.IsUpper(name[i - 1]) || (i + 1 < name.Length && char.IsLower(name[i + 1])))
             ? "_" + char.ToLowerInvariant(c)
             : char.ToLowerInvariant(c).ToString()));

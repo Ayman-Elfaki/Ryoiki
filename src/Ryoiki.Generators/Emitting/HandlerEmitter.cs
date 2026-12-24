@@ -167,7 +167,7 @@ internal static class HandlerEmitter
                     code.Line("{");
                     foreach (var handler in advances)
                     {
-                        code.Line($"    {handler.StateType} state => state.{handler.Method}(message).As<{workflow}>(),");
+                        code.Line($"    {handler.StateType} state => state.{handler.Method.Escaped()}(message).As<{workflow}>(),");
                     }
 
                     if (advances.Count < model.States.Count)
@@ -179,9 +179,9 @@ internal static class HandlerEmitter
                     var early = model.States.Where(state =>
                         advances.All(handler => handler.State != state.Name) && advances.Any(handler => state.Later.Contains(handler.State!))).ToList();
                     code.Line($"global::System.Func<{workflow}, bool> isEarly = static current => {(early.Count == 0 ? "false" : $"current is {string.Join(" or ", early.Select(state => state.Type))}")};");
-                    var begin = start is null ? "null" : $"() => {workflow}.{start.Method}(message).As<{workflow}>()";
+                    var begin = start is null ? "null" : $"() => {workflow}.{start.Method.Escaped()}(message).As<{workflow}>()";
                     code.Line(Once(module,
-                        $"global::Ryoiki.WorkflowRuntime.Deliver<{workflow}, {id}>({store}, message.{group.First().Key}, {group.Key.EventName.Literal()}, {begin}, advance, isEarly, cancellationToken)"));
+                        $"global::Ryoiki.WorkflowRuntime.Deliver<{workflow}, {id}>({store}, message.{group.First().Key!.Escaped()}, {group.Key.EventName.Literal()}, {begin}, advance, isEarly, cancellationToken)"));
                 }
             }
 
@@ -191,7 +191,7 @@ internal static class HandlerEmitter
                 using (code.Block($"internal static async {TaskOf}<{Delivery}> {TimeoutMethod(handler)}(global::System.IServiceProvider services, string? args, {Token})"))
                 {
                     code.Line("var timeout = global::System.Text.Json.JsonSerializer.Deserialize<global::Ryoiki.TimeoutArgs>(args ?? \"null\", global::Ryoiki.StoredJson.Options)!;");
-                    code.Line($"var delivery = await global::Ryoiki.WorkflowRuntime.Expire<{workflow}, {id}, {handler.StateType}>({store}, timeout, static state => state.{handler.Method}().As<{workflow}>(), cancellationToken);");
+                    code.Line($"var delivery = await global::Ryoiki.WorkflowRuntime.Expire<{workflow}, {id}, {handler.StateType}>({store}, timeout, static state => state.{handler.Method.Escaped()}().As<{workflow}>(), cancellationToken);");
                     code.Line($"return delivery is {Delivery}.Done ? {Delivery}.From(await {UnitOfWork(module)}.Commit(cancellationToken)) : delivery;");
                 }
             }
