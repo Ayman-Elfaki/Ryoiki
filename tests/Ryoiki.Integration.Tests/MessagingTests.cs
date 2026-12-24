@@ -49,7 +49,7 @@ public sealed class MessagingTests(Postgres postgres)
         Assert.Equal(1, await shop.Services.RunDueWork(Token));
 
         Assert.Equal(1L, await shop.Scalar<long>("SELECT count(*) FROM orders.jobs WHERE name = 'send-receipt'"));
-        Assert.Equal(1L, await shop.Scalar<long>("SELECT version FROM orders.fulfilments"));
+        Assert.Equal(1L, await shop.Scalar<long>("SELECT count(*) FROM orders.fulfilment_history"));
     }
 
     [Fact]
@@ -585,6 +585,58 @@ public sealed class MessagingTests(Postgres postgres)
         Assert.Equal("Cancelled", await shop.Scalar<string>($"SELECT state FROM orders.orders WHERE id = '{unpaid}'"));
         Assert.Equal("Placed", await shop.Scalar<string>($"SELECT state FROM orders.orders WHERE id = '{paid}'"));
         Assert.Equal(0L, await shop.Scalar<long>("SELECT count(*) FROM orders.jobs WHERE dead_at IS NOT NULL"));
+    }
+
+    [Fact]
+    public async Task An_order_shows_the_steps_of_its_payment_until_a_month_after_its_end()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var client = shop.For(_customer);
+        var (paid, unpaid) = (await client.OpenAndPlace(), await client.OpenAndPlace());
+        await shop.Services.RunDueWork(Token);
+        shop.Clock.Advance(TimeSpan.FromHours(1));
+        await client.Pay(paid);
+        foreach (var day in new[] { 0.5, 2, 3 })
+        {
+            shop.Clock.SetUtcNow(ShopApp.Start.AddDays(day));
+            await shop.Services.RunDueWork(Token);
+        }
+
+        string[] completed = ["AwaitingPayment orders.order-placed 00:00:00", "Completed billing.payment-received 12:00:00"];
+        Assert.Equal(completed, await Steps(paid));
+        Assert.Equal(
+            [
+                "AwaitingPayment orders.order-placed 00:00:00",
+                "AwaitingPayment Fulfilment.AwaitingPayment.Remind 2.00:00:00",
+                "Abandoned Fulfilment.AwaitingPayment.GiveUp 3.00:00:00",
+            ],
+            await Steps(unpaid));
+
+        // A paid one has not ended, because it may still have to refund.
+        shop.Clock.SetUtcNow(ShopApp.Start.AddDays(34));
+        await shop.Services.RunDueWork(Token);
+        Assert.Equal(completed, await Steps(paid));
+        Assert.Empty(await Steps(unpaid));
+
+        async Task<List<string>> Steps(Guid order) => [.. (await (await client.GetAsync($"/orders/{order}", Token)).Json()).GetProperty("steps").EnumerateArray()
+            .Select(step => $"{step.GetProperty("state")} {step.GetProperty("cause")} {step.GetProperty("at").GetDateTimeOffset() - ShopApp.Start}")];
+    }
+
+    /// <summary>The workflow has given up, but the order is not cancelled yet when the customer changes it.</summary>
+    [Fact]
+    public async Task An_order_that_is_replaced_after_the_workflow_gave_up_leaves_nothing_dead()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var client = shop.For(_customer);
+        var order = await client.OpenAndPlace();
+        await shop.Services.RunDueWork(Token);
+        await shop.Execute("UPDATE orders.fulfilments SET state = 'Abandoned'");
+        (await client.PostAsync($"/orders/{order}/change", null, Token)).EnsureSuccessStatusCode();
+
+        await shop.Services.RunDueWork(Token);
+        Assert.Equal("Abandoned", await shop.Scalar<string>(Fulfilment));
+        Assert.Equal(0L, await shop.Scalar<long>("SELECT count(*) FROM orders.outbox WHERE done_at IS NULL"));
+        Assert.Contains("any more", await shop.Scalar<string>("SELECT reason FROM orders.inbox WHERE handler = 'orders.Fulfilment' AND outcome = 'Skipped'"));
     }
 
     [Fact]

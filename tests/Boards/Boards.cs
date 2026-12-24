@@ -22,6 +22,7 @@ public sealed partial class BoardsDb(DbContextOptions<BoardsDb> options, OfficeS
     {
         builder.Entity<ClockRow>().Property(row => row.Wall).HasColumnType("timestamp");
         builder.Entity<LockerRow>().HasQueryFilter(row => Office == null || row.Office == Office);
+        builder.Entity<ParcelRow>().HasQueryFilter(row => Office == null || row.Office == Office);
         builder.HasSequence<long>("locker_numbers");
         builder.HasConflict("one_label", "locker.label_taken", "Another locker has this label.")
             .HasConflict("no_ghosts", "locker.unknown_office", "There is no such office.");

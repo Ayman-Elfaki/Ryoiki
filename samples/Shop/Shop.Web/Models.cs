@@ -18,7 +18,7 @@ public sealed record Replaced(OrderId Id);
 public sealed record OrderItem(OrderId Id, string State, int Lines, decimal Total, string? Reason, string? Fulfilment);
 
 public sealed record OrderDetails(
-    OrderId Id, string State, IReadOnlyList<OrderLine> Lines, DateTimeOffset? PlacedAt, string? Reason, string? Fulfilment)
+    OrderId Id, string State, IReadOnlyList<OrderLine> Lines, DateTimeOffset? PlacedAt, string? Reason, string? Fulfilment, IReadOnlyList<WorkflowStep> Steps)
 {
     public decimal Total => Lines.Sum(line => line.Total);
 }
@@ -27,6 +27,8 @@ public sealed record OrderLine(Sku Sku, Quantity Quantity, Money Price)
 {
     public decimal Total => Quantity.Value * Price.Value;
 }
+
+public sealed record WorkflowStep(string State, string? Cause, DateTimeOffset At);
 
 public sealed record PaymentList(IReadOnlyList<PaymentItem> Payments);
 

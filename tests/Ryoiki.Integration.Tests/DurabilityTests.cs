@@ -346,8 +346,9 @@ public sealed class DurabilityTests(Postgres postgres)
         await other.DisposeAsync();
 
         Assert.True(cut > 20, $"Only {cut} connections were cut.");
-        Assert.Equal((long)orders, await Admin<long>("SELECT count(*) FROM orders.fulfilments WHERE state = 'Completed' AND version = 2"));
+        Assert.Equal((long)orders, await Admin<long>("SELECT count(*) FROM orders.fulfilments WHERE state = 'Completed'"));
         Assert.Equal((long)orders, await Admin<long>("SELECT count(*) FROM orders.fulfilments"));
+        Assert.Equal(2L * orders, await Admin<long>("SELECT count(*) FROM orders.fulfilment_history"));
         Assert.Equal((long)orders, await Admin<long>("SELECT count(*) FROM orders.jobs WHERE name = 'send-receipt'"));
 
         ShopApp Host() => new(database, workers: options =>

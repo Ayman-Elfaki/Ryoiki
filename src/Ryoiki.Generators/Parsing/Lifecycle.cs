@@ -10,6 +10,9 @@ internal sealed class Lifecycle
 {
     private readonly Dictionary<INamedTypeSymbol, List<INamedTypeSymbol>> _next = new(SymbolEqualityComparer.Default);
 
+    /// <summary>Whether a method of the aggregate itself leads on from any state.</summary>
+    private readonly bool _goesOn;
+
     public Lifecycle(INamedTypeSymbol aggregate, IReadOnlyCollection<INamedTypeSymbol> states)
     {
         foreach (var type in states.Prepend(aggregate))
@@ -23,6 +26,8 @@ internal sealed class Lifecycle
             {
                 if (Decided(method) is { } state && !state.IsRyoiki("Removed`1"))
                 {
+                    _goesOn |= !method.IsStatic && SymbolEqualityComparer.Default.Equals(type, aggregate);
+
                     // Static methods create, wherever they are declared. A decision about the aggregate may be any state.
                     _next[method.IsStatic ? aggregate : type].AddRange(
                         SymbolEqualityComparer.Default.Equals(state, aggregate) ? states : [state]);
@@ -30,6 +35,9 @@ internal sealed class Lifecycle
             }
         }
     }
+
+    /// <summary>Whether nothing leads out of the state. One that only leads to itself still waits for something.</summary>
+    public bool IsEnd(INamedTypeSymbol state) => !_goesOn && _next[state].Count == 0;
 
     public static IEnumerable<IMethodSymbol> Methods(INamedTypeSymbol type) => type.GetMembers().OfType<IMethodSymbol>().Where(method =>
         method is { MethodKind: MethodKind.Ordinary, IsImplicitlyDeclared: false, DeclaredAccessibility: not Accessibility.Private });

@@ -179,6 +179,11 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             Report(unheard, $"{type.Name} has a GaveUp, but only event handlers and jobs can give up. {(type.Has("FeatureAttribute") ? "The caller of a feature gets its error" : "A workflow hears of others that did with an [On] method for their event")}");
         }
 
+        if (type.Attribute("OnAttribute") is { NamedArguments: [var option, ..] })
+        {
+            Report(type, $"{type.Name} sets {option.Key} in its [On], but that is for the methods of a workflow. An event handler of its own runs once for each event, right away");
+        }
+
         if (type.Has("RetryOnConflictAttribute") && !type.Has("FeatureAttribute"))
         {
             Report(type, $"{type.Name} has a [RetryOnConflict], but that is for features. {(type.Has("OnAttribute") || type.Has("JobAttribute") ? "In the background everything that fails is tried again" : "Nothing would ever ask it here")}");
@@ -187,6 +192,7 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         if (type.Has("WorkflowAttribute"))
         {
             HandlerParser.FailureRules(type, Report);
+            WorkflowParser.Retention(type, Report);
             found.Stored.Add(type);
             if (type.IdType() is { } id)
             {

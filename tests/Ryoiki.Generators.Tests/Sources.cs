@@ -173,5 +173,25 @@ internal static class Sources
 
             public sealed partial record Over(CartId Id) : Shipping(Id);
         }
+
+        [Workflow(History = true, KeepEnded = "30.00:00:00")]
+        public closed partial record Visit(CartId Id)
+        {
+            [On] public static Decision<Here> Begin(Closed closed) => new Here(closed.CartId);
+
+            public sealed partial record Here(CartId Id) : Visit(Id)
+            {
+                [On(IfMissing = Otherwise.Ignore, IfLate = Otherwise.Ignore)] public Decision<Here> Stay(PackedUp packed) => this;
+                [On(IfMissing = Otherwise.Fail)] public Decision<Gone> Leave(Signed signed) => new Gone(Id);
+                [On(After = "01:00:00")] public Decision<Bored> Tire() => new Bored(Id);
+            }
+
+            public sealed partial record Bored(CartId Id) : Visit(Id)
+            {
+                [On] public Decision<Gone> Leave(Signed signed) => new Gone(Id);
+            }
+
+            public sealed partial record Gone(CartId Id) : Visit(Id);
+        }
         """;
 }

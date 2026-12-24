@@ -763,9 +763,49 @@ A workflow is an aggregate whose transitions are triggered by `[On]`:
   - A computed time is not queued again when a release changes how it is computed, so what already waits would never run. Make the
     time a parameter of the state if the rule may change.
 
-An event that arrives too early is retried: the workflow does not exist yet, or only a later state handles it. One that neither
-the current state nor any later one handles is kept as dead.
 A workflow only changes itself. It affects others by raising events.
+
+### Events that do not fit
+
+An event that arrives too early is retried: the workflow does not exist yet, or only a later state handles it. One that neither
+the current state nor any later one handles is kept as dead. If that is no reason to worry, say so:
+
+```csharp
+[On(IfMissing = Otherwise.Ignore, IfLate = Otherwise.Ignore)]
+public Decision<Travelling> Scan(ParcelScanned scanned) => …
+```
+
+An ignored event is done. It is not tried again, and the log and the `inbox` say why.
+
+- `IfMissing` is about an event without an instance. Nobody can tell whether it comes too early or whether there will never be one, so
+  do not ignore an event that may overtake the one that starts the workflow. It would be lost.
+- `IfLate` is about one that neither the current state nor any later one handles. One that is only too early is still retried.
+- Both go for the event, not for the state. If several states handle it, say it on one of them.
+
+### History
+
+With `[Workflow(History = true)]` every step is kept, in the same commit as the step itself. Each module reads its own:
+
+```csharp
+reads.ParcelHistory.Where(step => step.WorkflowId == id).OrderBy(step => step.Version)
+```
+
+A step has a `FromState` (null for the first one), a `ToState`, the time `At`, and a `Trigger`: the name of the event, or of the job
+of a timeout, such as `Parcel.Travelling.Lose`. It is null if your own code saved the step through `IWorkflowStore`. Steps that stay in the same
+state count as well. The history begins when you add it to a workflow; steps from before are not made up. A query filter on the
+workflow does not cover the rows of its history, so give them one of their own if that matters.
+
+### How long a workflow is kept
+
+Forever, unless you say otherwise. `[Workflow(KeepEnded = "30.00:00:00")]` deletes it with its history and entities 30 days after it has
+ended, which is when it enters a state without any method that returns a decision. The workers look for them every minute.
+
+- A state that still waits for something is no end, even if it is a success and nothing usually comes any more: a paid order that can still
+  be refunded stays. If it should end some day, give it an `[On(After = …)]` that leads to an end.
+- Its handlers have to say what happens `IfMissing` (RYK010), because an event can still arrive after that.
+- An event that starts a workflow starts a new one then, with the same ID. Timeouts that the old one left behind do not touch it.
+- For workflows that had ended before you added it, the time begins with the first look at them.
+- Both options change the schema of the workflow, so they need a migration. Its `Version` begins with a large number then, not with 1.
 
 ## Watching it run
 

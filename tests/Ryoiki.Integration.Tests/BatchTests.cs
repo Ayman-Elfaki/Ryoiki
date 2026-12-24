@@ -170,7 +170,7 @@ public sealed class BatchTests(Postgres postgres)
         _clock.Advance(TimeSpan.FromSeconds(3));
         await app.RunDueWork();
         Assert.Equal(["1", "2"], _ran.Skip(5));
-        Assert.Equal(0L, await app.Scalar<long>("SELECT count(*) FROM boards.work_locks"));
+        Assert.Equal(0L, await app.Scalar<long>("SELECT count(*) FROM boards.work_locks WHERE scope <> '*cleaning'"));
     }
 
     [Fact]

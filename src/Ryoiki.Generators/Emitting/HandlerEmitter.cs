@@ -389,7 +389,7 @@ internal static class HandlerEmitter
                     code.Line($"global::System.Func<{workflow}, bool> isEarly = static current => {(early.Count == 0 ? "false" : $"current is {string.Join(" or ", early.Select(state => state.Type))}")};");
                     var begin = start is null ? "null" : $"() => {workflow}.{start.Method.Escaped()}(message).As<{workflow}>()";
                     code.Line(Once(module,
-                        $"global::Ryoiki.WorkflowRuntime.Deliver<{workflow}, {id}>({store}, message.{group.First().Key!.Escaped()}, {group.Key.EventName.Literal()}, {begin}, advance, isEarly, cancellationToken)",
+                        $"global::Ryoiki.WorkflowRuntime.Deliver<{workflow}, {id}>({store}, message.{group.First().Key!.Escaped()}, {group.Key.EventName.Literal()}, {begin}, advance, isEarly, cancellationToken{(group.Any(handler => handler.IgnoresMissing == true) ? ", ignoreMissing: true" : "")}{(group.Any(handler => handler.IgnoresLate == true) ? ", ignoreLate: true" : "")})",
                         Wrap(code, behaviors, group.Key.Event)));
                 }
             }
@@ -416,7 +416,7 @@ internal static class HandlerEmitter
 
                     void Expire()
                     {
-                        code.Line($"var delivery = await global::Ryoiki.WorkflowRuntime.Expire<{workflow}, {id}, {handler.StateType}>({store}, timeout, {deadline}, static state => state.{handler.Method.Escaped()}().As<{workflow}>(), cancellationToken);");
+                        code.Line($"var delivery = await global::Ryoiki.WorkflowRuntime.Expire<{workflow}, {id}, {handler.StateType}>({store}, timeout, {deadline}, static state => state.{handler.Method.Escaped()}().As<{workflow}>(), cancellationToken{(model.HasHistory ? $", {PersistenceEmitter.TimeoutJob(model, handler).Literal()}" : "")});");
                         code.Line($"return delivery is {Delivery}.Done ? {Delivery}.From(await {UnitOfWork(module)}.Commit(cancellationToken)) : delivery;");
                     }
                 }

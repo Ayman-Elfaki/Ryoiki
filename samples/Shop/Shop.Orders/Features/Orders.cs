@@ -173,10 +173,14 @@ public static partial class GetOrder
     public sealed partial record Query(OrderId Id);
 
     /// <param name="Fulfilment">The state of the workflow that waits for the payment. It starts shortly after the order is placed.</param>
+    /// <param name="Steps">How it got there.</param>
     public sealed record Response(
-        OrderId Id, string State, IReadOnlyList<Line> Lines, DateTimeOffset? PlacedAt, string? Reason, string? Fulfilment);
+        OrderId Id, string State, IReadOnlyList<Line> Lines, DateTimeOffset? PlacedAt, string? Reason, string? Fulfilment, IReadOnlyList<Step> Steps);
 
     public sealed record Line(Sku Sku, Quantity Quantity, Money Price);
+
+    /// <param name="Cause">The event or timeout that led to the state.</param>
+    public sealed record Step(string State, string? Cause, DateTimeOffset At);
 
     static async Task<Result<Response>> Handle(
         Query query, ICurrentUser user, OrdersDb.Reads reads, CancellationToken cancellationToken)
@@ -188,9 +192,13 @@ public static partial class GetOrder
                 .OrderBy(line => line.Position)
                 .Select(line => new Line(line.Sku, line.Quantity, line.Price)).ToList(),
                 row.PlacedAt, row.Reason,
-                reads.Fulfilments.Where(fulfilment => fulfilment.Id == row.Id).Select(fulfilment => fulfilment.State).FirstOrDefault()))
+                reads.Fulfilments.Where(fulfilment => fulfilment.Id == row.Id).Select(fulfilment => fulfilment.State).FirstOrDefault(), Array.Empty<Step>()))
             .SingleOrDefaultAsync(cancellationToken);
-        return order is not null ? order : new Error.NotFound("order");
+        return order is null ? new Error.NotFound("order") : order with
+        {
+            Steps = await reads.FulfilmentHistory.Where(step => step.WorkflowId == query.Id).OrderBy(step => step.Version)
+                .Select(step => new Step(step.ToState, step.Trigger, step.At)).ToListAsync(cancellationToken),
+        };
     }
 }
 

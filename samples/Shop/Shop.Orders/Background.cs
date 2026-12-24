@@ -118,8 +118,12 @@ public static partial class ScheduleReceiptV1
         SendReceipt.Enqueue(jobs, new SendReceipt.Args(placed.OrderId, placed.Customer), clock.GetUtcNow());
 }
 
-/// <summary>Waits for the payment of a placed order, sends a reminder after two days, and gives up after three.</summary>
-[Workflow]
+/// <summary>
+/// Waits for the payment of a placed order, sends a reminder after two days, and gives up after three. The page of the order shows its steps.
+/// A month after its end it is deleted. One that is paid has not ended, because the customer can still change the order.
+/// The payments themselves are kept by the billing module.
+/// </summary>
+[Workflow(History = true, KeepEnded = "30.00:00:00")]
 public closed partial record Fulfilment(OrderId Id)
 {
     [On]
@@ -132,13 +136,20 @@ public closed partial record Fulfilment(OrderId Id)
 
     public sealed partial record AwaitingPayment(OrderId Id, Money Due, DateTimeOffset? RemindAt) : Fulfilment(Id)
     {
-        [On]
+        /// <summary>
+        /// The payment may arrive before the order, so it waits if there is no workflow yet. If there is none any more, it ends as dead work,
+        /// because someone has to return the money.
+        /// </summary>
+        [On(IfMissing = Otherwise.Fail)]
         public Decision<Completed> Pay(PaymentReceived payment) => payment.Amount >= Due
             ? new Completed(Id, payment.Amount)
             : new DomainError("payment.too_low", $"{Due} is due.");
 
-        /// <summary>The event names two orders, so <c>Key</c> says which of them this workflow is about.</summary>
-        [On(Key = nameof(OrderReplaced.OrderId))]
+        /// <summary>
+        /// The event names two orders, so <c>Key</c> says which of them this workflow is about. If it has given up just before the customer
+        /// changed the order, there is nothing left to do.
+        /// </summary>
+        [On(Key = nameof(OrderReplaced.OrderId), IfMissing = Otherwise.Fail, IfLate = Otherwise.Ignore)]
         public Decision<Superseded> Replace(OrderReplaced replaced) => new Superseded(Id, replaced.By);
 
         /// <summary>Stays in the same state, so the three days go on.</summary>

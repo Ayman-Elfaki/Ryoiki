@@ -110,6 +110,28 @@ public sealed class OnAttribute : Attribute
 
     /// <summary>In a workflow: the event property that identifies the instance, when more than one could.</summary>
     public string? Key { get; set; }
+
+    /// <summary>
+    /// In a workflow: what becomes of the event if there is no instance for it. It goes for the event, whatever state would handle it.
+    /// Do not ignore an event that may come before the one that starts the workflow: it would be lost.
+    /// </summary>
+    public Otherwise IfMissing { get; set; }
+
+    /// <summary>
+    /// In a workflow: what becomes of the event if neither the current state nor any later one handles it. One that is only too early is
+    /// tried again in any case.
+    /// </summary>
+    public Otherwise IfLate { get; set; }
+}
+
+/// <summary>What becomes of an event that a workflow cannot handle.</summary>
+public enum Otherwise
+{
+    /// <summary>It fails: one without an instance is tried again until it is given up, and one that is too late is given up at once.</summary>
+    Fail,
+
+    /// <summary>Nothing happens. The inbox and the log say why.</summary>
+    Ignore,
 }
 
 /// <summary>Background work. Recurring when <see cref="Cron"/> or <see cref="Every"/> is set, otherwise queued with its <c>Args</c>.</summary>

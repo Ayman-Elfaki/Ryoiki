@@ -26,7 +26,7 @@ Among others, it reports:
 
 - a `Verb.Get` feature, or one with a `Query`, that returns a `Decision` or takes an `IJobScheduler`, because reads never commit;
 - a cron expression that could not be run, or that names a day none of its months has, such as `0 0 31 2 *`;
-- an `Every`, `After`, `UniqueFor` or `ExpiresAfter` that is not written as `[days.]hours:minutes[:seconds]`. .NET reads `24:00:00` as 24 days and `30` as 30 days, so write `1.00:00:00` for a day;
+- an `Every`, `After`, `UniqueFor`, `ExpiresAfter` or `KeepEnded` that is not written as `[days.]hours:minutes[:seconds]`. .NET reads `24:00:00` as 24 days and `30` as 30 days, so write `1.00:00:00` for a day;
 - an `[On(At = ...)]` that does not name a public `DateTimeOffset` property of its state, or that sets `After` as well;
 - a `Key` of a job that its `Args` do not have, or that might be written in two ways or not at all, such as a `decimal`, a time or anything that may be null;
 - the same for the `Key` of an event;
@@ -34,6 +34,10 @@ Among others, it reports:
   that loads by an ID or returns a list of decisions;
 - a `Timeout` of more than 49 days;
 - a `Unique` or `UniqueFor` without a `Key`, a `TimeZone` without a `Cron`, or an `ExpiresAfter` on a job with neither `Args` nor a schedule;
+- an `IfMissing` or `IfLate` on a method that starts a workflow or is a timeout, for an event that also starts the workflow, or that says something else than another state does about the same event;
+- an `[On]` of an event handler, not of a method of a workflow, that sets anything, such as `After` or `Key`;
+- a `KeepEnded` on a workflow that never ends;
+- a handler of a workflow with `KeepEnded` whose event does not say what happens `IfMissing`, because it can arrive after the workflow was deleted;
 - a handler that returns a state instead of a decision, because nothing would be saved;
 - an event handler that returns a list of decisions, because they could not commit together with the event. A tuple or `AllOrNothing` can;
 - a route placeholder without a matching message property;
@@ -95,7 +99,7 @@ their parameters alone. Of a class from another assembly only the public part is
 
 A column is named like its property, in snake_case. So `UserID` and `UserId` would both be `user_id`, and `ID` would be the
 column of the `Id`. The names `State`, `Version` and `StateVersion` are taken in a state, `ParentId` and `Position` in an entity,
-and `CreatedAt` and `UpdatedAt` in a state of an aggregate that is `Stamped`.
+`CreatedAt` and `UpdatedAt` in a state of an aggregate that is `Stamped`, and `EndedAt` in one of a workflow with `KeepEnded`.
 A property cannot be named like a keyword either, such as `@class`.
 
 PostgreSQL shortens names to 63 characters. That does no harm, unless two columns or tables of that length begin the same. Creating
@@ -104,7 +108,8 @@ the tables fails then.
 ## RYK008: table names
 
 The table of an aggregate or workflow is its name in the plural, and the table of its child entities is its name followed by
-the property's: `Cart.Items` is stored in `cart_items`, and so would be an aggregate named `CartItem`. `outbox`, `jobs`,
+the property's: `Cart.Items` is stored in `cart_items`, and so would be an aggregate named `CartItem`. The steps of a workflow
+`Parcel` with a `History` are in `parcel_history`. `outbox`, `jobs`,
 `inbox`, `work_keys`, `work_locks`, `work_limits` and `work_schedules` belong to the module itself, so an aggregate cannot be named `Job`.
 
 ## RYK011 in detail

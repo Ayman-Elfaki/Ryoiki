@@ -16,7 +16,7 @@ partial class OrdersDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261224185047_KeyedEvents";
+    public override string LastMigrationId => "20261224200408_PaymentHistory";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -385,6 +385,38 @@ partial class OrdersDbModelSnapshot : ModelSnapshot
                 b.ToTable("orders", "orders");
             });
 
+        modelBuilder.Entity("Shop.Orders.FulfilmentHistoryRow", b =>
+            {
+                b.Property<Guid>("WorkflowId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("workflow_id");
+
+                b.Property<long>("Version")
+                    .HasColumnType("bigint")
+                    .HasColumnName("version");
+
+                b.Property<DateTimeOffset>("At")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("at");
+
+                b.Property<string>("FromState")
+                    .HasColumnType("text")
+                    .HasColumnName("from_state");
+
+                b.Property<string>("ToState")
+                    .IsRequired()
+                    .HasColumnType("text")
+                    .HasColumnName("to_state");
+
+                b.Property<string>("Trigger")
+                    .HasColumnType("text")
+                    .HasColumnName("trigger");
+
+                b.HasKey("WorkflowId", "Version");
+
+                b.ToTable("fulfilment_history", "orders");
+            });
+
         modelBuilder.Entity("Shop.Orders.FulfilmentRow", b =>
             {
                 b.Property<Guid>("Id")
@@ -398,6 +430,10 @@ partial class OrdersDbModelSnapshot : ModelSnapshot
                 b.Property<decimal?>("Due")
                     .HasColumnType("numeric")
                     .HasColumnName("due");
+
+                b.Property<DateTimeOffset?>("EndedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("ended_at");
 
                 b.Property<decimal?>("Paid")
                     .HasColumnType("numeric")
@@ -423,6 +459,8 @@ partial class OrdersDbModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
+                b.HasIndex("State", "EndedAt");
+
                 b.ToTable("fulfilments", "orders");
             });
 
@@ -431,6 +469,15 @@ partial class OrdersDbModelSnapshot : ModelSnapshot
                 b.HasOne("Shop.Orders.Domain.OrderRow", null)
                     .WithMany("Lines")
                     .HasForeignKey("ParentId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+            });
+
+        modelBuilder.Entity("Shop.Orders.FulfilmentHistoryRow", b =>
+            {
+                b.HasOne("Shop.Orders.FulfilmentRow", null)
+                    .WithMany()
+                    .HasForeignKey("WorkflowId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
             });

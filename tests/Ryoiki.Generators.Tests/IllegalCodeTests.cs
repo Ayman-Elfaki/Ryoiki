@@ -131,6 +131,11 @@ public sealed class IllegalCodeTests
     // Only a stamped row has these columns.
     [InlineData("RYK008", "[Aggregate]", "[Aggregate(Stamped = true)]", "int? Limit) : Cart(Id)", "int? Limit, DateTimeOffset? CreatedAt) : Cart(Id)", "new Open(id, [], [], null)", "new Open(id, [], [], null, null)")]
     [InlineData("RYK008", "[Aggregate]", "[Aggregate(Stamped = true)]", "int? Limit) : Cart(Id)", "int? Limit, DateTimeOffset? Updated_at) : Cart(Id)", "new Open(id, [], [], null)", "new Open(id, [], [], null, null)")]
+    [InlineData("RYK008", "record Here(CartId Id) : Visit(Id)", "record Here(CartId Id, DateTimeOffset? EndedAt) : Visit(Id)", "=> new Here(closed.CartId)", "=> new Here(closed.CartId, default)")]
+    [InlineData("RYK008", "record Here(CartId Id) : Visit(Id)", "record Here(CartId Id, DateTimeOffset? Ended_at) : Visit(Id)", "=> new Here(closed.CartId)", "=> new Here(closed.CartId, default)")]
+    // The table and the class of the steps.
+    [InlineData("RYK008", "record Here(CartId Id) : Visit(Id)", "record Here(CartId Id, EntityList<Item> History) : Visit(Id)", "=> new Here(closed.CartId)", "=> new Here(closed.CartId, [])")]
+    [InlineData("RYK008", "public interface IClockFace;", "public interface IClockFace; [Id] public readonly partial record struct PastId; [Aggregate] public closed partial record VisitHistory(PastId Id) { public static Decision<Only> Start(PastId id) => new Only(id); public sealed partial record Only(PastId Id) : VisitHistory(Id); }")]
     public Task Domain(string id, params string[] changes) => Fails(id, Change(changes));
 
     [Theory]
@@ -362,6 +367,23 @@ public sealed class IllegalCodeTests
     [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; public sealed class Loose { [Traced] public int Number => 1; }")]
     [InlineData("RYK010", "[Event(\"shop.packed\")] public sealed partial record PackedUp(CartId CartId);", "[Event(\"shop.packed\")] public sealed partial record PackedUp(CartId CartId, [Traced] Note Note);")]
     [InlineData("RYK010", "[Event(\"shop.packed\")] public sealed partial record PackedUp(CartId CartId);", "[Event(\"shop.packed\")] public sealed partial record PackedUp(CartId CartId, [property: Traced] IReadOnlyList<int> Numbers);")]
+    // What becomes of an event that finds no workflow, or one that is further along.
+    [InlineData("RYK010", "[On] public static Decision<Here> Begin", "[On(IfMissing = Otherwise.Ignore)] public static Decision<Here> Begin")]
+    [InlineData("RYK010", "[On(After = \"01:00:00\")] public Decision<Bored> Tire", "[On(After = \"01:00:00\", IfLate = Otherwise.Ignore)] public Decision<Bored> Tire")]
+    [InlineData("RYK010", "[On] public Decision<Gone> Leave", "[On(IfMissing = Otherwise.Ignore)] public Decision<Gone> Leave")]
+    [InlineData("RYK010", "[On(IfMissing = Otherwise.Fail)] public Decision<Gone> Leave", "[On(IfMissing = Otherwise.Fail, IfLate = Otherwise.Fail)] public Decision<Gone> Leave", "[On] public Decision<Gone> Leave", "[On(IfLate = Otherwise.Ignore)] public Decision<Gone> Leave")]
+    [InlineData("RYK010", "[On(IfMissing = Otherwise.Ignore, IfLate = Otherwise.Ignore)] public Decision<Here> Stay", "[On(IfMissing = Otherwise.Ignore)] public Decision<Here> Again(Closed closed) => this; [On(IfMissing = Otherwise.Ignore, IfLate = Otherwise.Ignore)] public Decision<Here> Stay")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [On(IfMissing = Otherwise.Ignore)] public static partial class Hear { static void Handle(Closed closed) { } }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [On(After = \"01:00:00\")] public static partial class Hear { static void Handle(Closed closed) { } }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [On(Key = \"CartId\")] public static partial class Hear { static void Handle(Closed closed) { } }")]
+    // An event that comes after the workflow was deleted finds none.
+    [InlineData("RYK010", "[On(IfMissing = Otherwise.Fail)] public Decision<Gone> Leave", "[On] public Decision<Gone> Leave")]
+    [InlineData("RYK010", "[On(IfMissing = Otherwise.Ignore, IfLate = Otherwise.Ignore)] public Decision<Here> Stay", "[On(IfLate = Otherwise.Ignore)] public Decision<Here> Stay")]
+    [InlineData("RYK010", "30.00:00:00", "30")]
+    [InlineData("RYK010", "30.00:00:00", "00:00:00")]
+    [InlineData("RYK010", "public sealed partial record Gone(CartId Id) : Visit(Id);", "public sealed partial record Gone(CartId Id) : Visit(Id) { public Decision<Here> Return() => new Here(Id); }")]
+    [InlineData("RYK010", "public sealed partial record Gone(CartId Id) : Visit(Id);", "public sealed partial record Gone(CartId Id) : Visit(Id) { public Decision<Gone> Wait() => this; }")]
+    [InlineData("RYK010", "[On] public static Decision<Here> Begin", "public Decision<Here> Restart() => new Here(Id); [On] public static Decision<Here> Begin")]
     public Task Application(string id, params string[] changes) => Fails(id, Change(changes));
 
     [Theory]
@@ -407,6 +429,11 @@ public sealed class IllegalCodeTests
     [InlineData("static async Task<IEnumerable<Violation>> Validate(Command command, ShopDb.Reads reads, CancellationToken token) =>\n        await reads.Carts.AnyAsync(row => row.Id == command.From, token) ? [] : [new Violation(\"from\", \"Does not exist.\")];", "static async IAsyncEnumerable<Violation> Validate(ShopDb.Reads reads, Command command) { if (!await reads.Carts.AnyAsync(row => row.Id == command.From)) yield return new Violation(\"from\", \"Does not exist.\"); }")]
     [InlineData("static async Task<IEnumerable<Violation>> Validate(Command command, ShopDb.Reads reads, CancellationToken token)", "static bool Validate(CartId id) => id.Value.Version > 0; static async Task<IEnumerable<Violation>> Validate(Command command, ShopDb.Reads reads, CancellationToken token)")]
     [InlineData("public sealed record Args(CartId Cart, string Text);", "public sealed record Args([Traced] CartId? Cart, [property: Traced] string Text, [Traced] decimal? Price = null, [Traced] DayOfWeek Day = default, [Traced] Name? Name = null, [Traced] DateTimeOffset? At = null);", "Key = nameof(Args.Cart), Unique = true", "Key = nameof(Args.Text), Unique = true")]
+    [InlineData("record Here(CartId Id) : Visit(Id)", "record Here(CartId Id, DateTimeOffset? EndedAt) : Visit(Id)", "=> new Here(closed.CartId)", "=> new Here(closed.CartId, default)", "[Workflow(History = true, KeepEnded = \"30.00:00:00\")]", "[Workflow(History = true)]")]
+    [InlineData("record Here(CartId Id) : Visit(Id)", "record Here(CartId Id, EntityList<Item> History) : Visit(Id)", "=> new Here(closed.CartId)", "=> new Here(closed.CartId, [])", "[Workflow(History = true, KeepEnded = \"30.00:00:00\")]", "[Workflow(KeepEnded = \"00:00:01\")]")]
+    [InlineData("[On(IfMissing = Otherwise.Fail)] public Decision<Gone> Leave", "[On(IfMissing = Otherwise.Fail, IfLate = Otherwise.Ignore)] public Decision<Gone> Leave", "[On] public Decision<Gone> Leave", "[On(IfMissing = Otherwise.Fail)] public Decision<Gone> Leave")]
+    [InlineData("[On(IfMissing = Otherwise.Fail)] public Decision<Gone> Leave", "[On] public Decision<Gone> Leave", "[On] public Decision<Gone> Leave", "[On(IfMissing = Otherwise.Ignore)] public Decision<Gone> Leave")]
+    [InlineData("[On(IfMissing = Otherwise.Fail)] public Decision<Gone> Leave", "[On] public Decision<Gone> Leave", "[On(IfMissing = Otherwise.Ignore, IfLate = Otherwise.Ignore)] public Decision<Here> Stay", "[On] public Decision<Here> Stay", "[Workflow(History = true, KeepEnded = \"30.00:00:00\")]", "[Workflow(History = false)]")]
     public async Task What_looks_similar_but_is_fine_compiles(params string[] changes) => Assert.Empty(await Compiler.Errors(Change(changes)));
 
     [Fact]

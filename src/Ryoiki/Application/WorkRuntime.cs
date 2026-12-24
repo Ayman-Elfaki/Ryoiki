@@ -20,7 +20,7 @@ public static class WorkRuntime
         try
         {
             var delivery = await run();
-            succeeded = delivery is Delivery.Done;
+            succeeded = delivery is Delivery.Done { Skipped: null };
             return delivery;
         }
         finally

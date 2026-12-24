@@ -211,6 +211,9 @@ public abstract class LeasedQueue<TDb, TRow>(
     /// <summary>The <see cref="QueueRow.FailureKind"/> of what has to run alone the next time, although it has not used up an attempt.</summary>
     private const string FailedBatch = "batch_failed";
 
+    /// <summary>The scope of the lock of the host that cleans. No job has this name.</summary>
+    private const string Cleaning = "*cleaning";
+
     private static readonly TimeSpan CleaningInterval = TimeSpan.FromMinutes(1);
 
     private readonly QueueSettings _settings = Settings(options, queue);
@@ -651,26 +654,13 @@ public abstract class LeasedQueue<TDb, TRow>(
     private async Task<WorkLock?> TakeTurn(TDb db, TRow row, string scope, TimeSpan length, CancellationToken cancellationToken)
     {
         var now = Clock.GetUtcNow();
-
-        // Not the token of the row, because a worker claims several rows with the same one.
-        var turn = new WorkLock { Scope = scope, Key = row.Key!, LeaseToken = Guid.NewGuid(), LeaseUntil = now + length };
-        var locks = db.Set<WorkLock>().Where(other => other.Scope == turn.Scope && other.Key == turn.Key);
-        if (await locks.AnyAsync(other => other.LeaseUntil > now, cancellationToken))
+        if (await Lock(db, scope, row.Key!, now, length, cancellationToken) is not { } turn)
         {
             return null;
         }
 
         try
         {
-            // One that is over was left behind by a worker that died. Or it is this very one, if the answer to its commit was lost.
-            if (!await TryAdd(db, turn, cancellationToken) && await locks
-                .Where(other => other.LeaseUntil == null || other.LeaseUntil <= now || other.LeaseToken == turn.LeaseToken).ExecuteUpdateAsync(
-                    set => set.SetProperty(other => other.LeaseToken, turn.LeaseToken).SetProperty(other => other.LeaseUntil, turn.LeaseUntil),
-                    cancellationToken) == 0)
-            {
-                return null;
-            }
-
             if (await InTurn(db, Leased(db, row), now, alone: true).AnyAsync(cancellationToken))
             {
                 return turn;
@@ -686,14 +676,47 @@ public abstract class LeasedQueue<TDb, TRow>(
         return null;
     }
 
-    private async Task EndTurn(TDb db, WorkLock? turn)
+    /// <returns>Null if someone else has it.</returns>
+    private async Task<WorkLock?> Lock(TDb db, string scope, string key, DateTimeOffset now, TimeSpan length, CancellationToken cancellationToken)
+    {
+        // Not the token of a row, because a worker claims several rows with the same one.
+        var turn = new WorkLock { Scope = scope, Key = key, LeaseToken = Guid.NewGuid(), LeaseUntil = now + length };
+        var locks = db.Set<WorkLock>().Where(other => other.Scope == turn.Scope && other.Key == turn.Key);
+        var known = await locks.Select(other => new { other.LeaseUntil }).FirstOrDefaultAsync(cancellationToken);
+        if (known?.LeaseUntil > now)
+        {
+            return null;
+        }
+
+        try
+        {
+            // One that is over was left behind by a worker that died. Or it is this very one, if the answer to its commit was lost.
+            return (known is null && await TryAdd(db, turn, cancellationToken)) || await locks
+                .Where(other => other.LeaseUntil == null || other.LeaseUntil <= now || other.LeaseToken == turn.LeaseToken).ExecuteUpdateAsync(
+                    set => set.SetProperty(other => other.LeaseToken, turn.LeaseToken).SetProperty(other => other.LeaseUntil, turn.LeaseUntil),
+                    cancellationToken) > 0 ? turn : null;
+        }
+        catch
+        {
+            await EndTurn(db, turn);
+            throw;
+        }
+    }
+
+    /// <param name="isKept">
+    /// Whether the row stays, for a lock that is taken again and again. Two that add it at the same moment do no harm, but EF Core logs an
+    /// error for one of them.
+    /// </param>
+    private async Task EndTurn(TDb db, WorkLock? turn, bool isKept = false)
     {
         try
         {
             if (turn is not null)
             {
-                await db.Set<WorkLock>().Where(row => row.Scope == turn.Scope && row.Key == turn.Key && row.LeaseToken == turn.LeaseToken)
-                    .ExecuteDeleteAsync(CancellationToken.None);
+                var mine = db.Set<WorkLock>().Where(row => row.Scope == turn.Scope && row.Key == turn.Key && row.LeaseToken == turn.LeaseToken);
+                await (isKept
+                    ? mine.ExecuteUpdateAsync(set => set.SetProperty(row => row.LeaseUntil, (DateTimeOffset?)null), CancellationToken.None)
+                    : mine.ExecuteDeleteAsync(CancellationToken.None));
             }
         }
         catch (Exception exception)
@@ -850,19 +873,33 @@ public abstract class LeasedQueue<TDb, TRow>(
             return;
         }
 
-        var deleted = await DeleteExpired(db, now, max, cancellationToken);
-        if (options.KeepDone is { } keep)
+        // One host at a time. A database deletes rows in any order, so two that delete the same ones could each wait for the other.
+        if (await Lock(db, Cleaning, TableName(db), now, CleaningInterval, cancellationToken) is not { } turn)
         {
-            deleted = Math.Max(deleted, await DeleteDone(db, now - keep, max, cancellationToken));
+            _nextCleaning = now + CleaningInterval;
+            return;
         }
 
-        if (options.KeepDead is { } keepDead)
+        try
         {
-            deleted = Math.Max(deleted, await DeleteDead(db, now - keepDead, max, cancellationToken));
-        }
+            var deleted = await DeleteExpired(db, now, max, cancellationToken);
+            if (options.KeepDone is { } keep)
+            {
+                deleted = Math.Max(deleted, await DeleteDone(db, now - keep, max, cancellationToken));
+            }
 
-        // A full batch means there is more, which the next run takes.
-        _nextCleaning = deleted < max ? now + CleaningInterval : now;
+            if (options.KeepDead is { } keepDead)
+            {
+                deleted = Math.Max(deleted, await DeleteDead(db, now - keepDead, max, cancellationToken));
+            }
+
+            // A full batch means there is more, which the next run takes.
+            _nextCleaning = deleted < max ? now + CleaningInterval : now;
+        }
+        finally
+        {
+            await EndTurn(db, turn, isKept: true);
+        }
     }
 
     /// <summary>

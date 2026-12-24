@@ -53,6 +53,7 @@ for. On a feature, handler, job or workflow that none of them is for, it is an e
 - Each attempt has them around it. A handler that is already done with an event, and a job that `UniqueFor` skips, do not.
 - Without `next()` the work counts as whatever the behavior returns: `new Delivery.Done { Skipped = "why" }` ends it for good.
   Say `Skipped` for an event handler, because a plain `Done` leaves no proof: the handler comes again if another one still needs the event.
+- An event that a workflow [ignores](concepts.md#events-that-do-not-fit) is a `Done` with a `Skipped` that says why.
 - An exception after `next()` does not undo the commit. An event handler is not run again for that reason, but a job is.
 
 `IWorkContext` holds what [goes along](concepts.md#what-goes-along) with the work. To set a value for every request, use a middleware or a behavior
@@ -94,6 +95,9 @@ Register your own after `AddRyoiki(...)` to replace a default.
 | `IJobScheduler`, keyed by module | The module's `jobs` table | Use another scheduler. What has a `Unique`, `UniqueFor` or `ExpiresAfter` relies on the table |
 | `IAggregateStore<TAggregate, TId>` | EF Core rows | Store one aggregate differently |
 | `TimeProvider` | The system clock | Test |
+
+An `IWorkflowStore` that wraps the one for workflows has to pass on its `Trigger`, or the [history](concepts.md#history) of a workflow does not
+say what led to a step.
 
 `Guard` of an `IAggregateStore` must return a `Conflict` if the aggregate changed since that instance was loaded, also when
 that happened in the same unit of work, for example because another feature was called.

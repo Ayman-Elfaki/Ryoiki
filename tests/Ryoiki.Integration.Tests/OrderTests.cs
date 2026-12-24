@@ -11,7 +11,7 @@ namespace Ryoiki.Integration.Tests;
 /// <summary>Jobs and events about the same thing, which run one after another.</summary>
 public sealed class OrderTests(Postgres postgres)
 {
-    private const string Locks = "SELECT count(*) FROM boards.work_locks";
+    private const string Locks = "SELECT count(*) FROM boards.work_locks WHERE scope <> '*cleaning'";
 
     private readonly FakeTimeProvider _clock = new(ShopApp.Start);
     private readonly ConcurrentQueue<string> _ran = new();

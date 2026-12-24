@@ -17,6 +17,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 - `EventEnvelope` has a `Context`. An `IEventTransport` that makes envelopes itself has to pass it on.
 - The ID of the signed-in user is now stored with every event and job that they cause. Rows without it can still be read.
 - An attribute that only has an `IBehavior` on an event handler, job or workflow is an error, because it never ran there (RYK010).
+- `After`, `At` or `Key` in the `[On]` of an event handler is an error, because they only mean something on the methods of a workflow (RYK010).
 - `IJobScheduler` has the new methods `Cancel` and `Reschedule`, and `Enqueue` takes a `key` and an `expires`. This only concerns your
   own implementations.
 - More code that used to compile and then failed is rejected:
@@ -137,11 +138,17 @@ Nothing has been published yet. Until 1.0, any version may break.
   carries short values of your own along.
 - `Validate` can take services and be asynchronous. It then runs after the policies about the user and the message.
 - `[Traced]` on a property of a message adds it to the trace.
+- `[On(IfMissing = Otherwise.Ignore, IfLate = Otherwise.Ignore)]` lets a workflow ignore an event that finds no instance, or that none of
+  its states will handle any more.
+- `[Workflow(History = true)]` keeps every step of a workflow with its cause, and `[Workflow(KeepEnded = "30.00:00:00")]` deletes
+  workflows some time after they have ended. A workflow that uses one of them needs a migration.
 
 ### Fixed
 
 - With `EnableRetryOnFailure`, a feature could answer with a conflict although its decision was saved, if the connection broke
   at the end of the commit.
+- Hosts that deleted finished work at the same moment could wait for each other until the database stopped one of them, which logged
+  an error. Only one of them cleans a queue at a time now.
 - `[ResponseCache]` on a feature did nothing, because ASP.NET Core only reads it in controllers. Its headers are written now.
 - Generic types in OpenAPI, such as a `Page<Item>` in two features, shared a name that did not say which `Item` it was about.
 - A state could not have a property named `Position` or `ParentId`, although only the rows of entities have such columns (RYK008).

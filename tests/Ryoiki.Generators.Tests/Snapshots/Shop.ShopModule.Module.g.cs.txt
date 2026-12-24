@@ -21,6 +21,8 @@ partial class ShopModule
         services.AddScoped<global::Ryoiki.IAggregateStore<global::Shop.Cart, global::Shop.CartId>, global::Ryoiki.EntityFrameworkCore.AggregateStore<global::Shop.ShopDb, global::Shop.Cart, global::Shop.CartId, global::Shop.CartRow, global::Shop.CartRowMapper>>();
         services.AddScoped<global::Ryoiki.IWorkflowStore<global::Shop.Shipping, global::Shop.CartId>, global::Ryoiki.EntityFrameworkCore.WorkflowStore<global::Shop.ShopDb, global::Shop.Shipping, global::Shop.CartId, global::Shop.ShippingRow, global::Shop.ShippingRowMapper>>();
         services.AddScoped<global::Ryoiki.IAggregateStore<global::Shop.Shipping, global::Shop.CartId>>(static provider => provider.GetRequiredService<global::Ryoiki.IWorkflowStore<global::Shop.Shipping, global::Shop.CartId>>());
+        services.AddScoped<global::Ryoiki.IWorkflowStore<global::Shop.Visit, global::Shop.CartId>, global::Ryoiki.EntityFrameworkCore.WorkflowStore<global::Shop.ShopDb, global::Shop.Visit, global::Shop.CartId, global::Shop.VisitRow, global::Shop.VisitRowMapper>>();
+        services.AddScoped<global::Ryoiki.IAggregateStore<global::Shop.Visit, global::Shop.CartId>>(static provider => provider.GetRequiredService<global::Ryoiki.IWorkflowStore<global::Shop.Visit, global::Shop.CartId>>());
         services.AddScoped<global::Shop.ClockFace>();
         services.AddScoped<global::Shop.IClockFace>(static provider => provider.GetRequiredService<global::Shop.ClockFace>());
         services.TryAddScoped<global::Shop.MayAbsorb>();
@@ -41,6 +43,10 @@ partial class ShopModule
         services.AddSingleton(new global::Ryoiki.EventSubscription("shop.signed", 1, "shop.Shipping", static (provider, envelope, cancellationToken) => global::Shop.Shipping.Runtime.OnSigned(provider, envelope, "shop.Shipping", cancellationToken)) { EventType = typeof(global::Shop.Signed), Inbox = new global::Ryoiki.EntityFrameworkCore.ModuleInbox<global::Shop.ShopDb>(), OnError = [new(global::Ryoiki.Reaction.Retry, Code: "conflict")] });
         services.AddSingleton(new global::Ryoiki.JobDefinition("shop", "Shipping.Waiting.GiveUp", null, null, global::Shop.Shipping.Runtime.WaitingGiveUp) { ArgsType = typeof(global::Ryoiki.TimeoutArgs), OnError = [new(global::Ryoiki.Reaction.Retry, Code: "conflict")] });
         services.AddSingleton(new global::Ryoiki.JobDefinition("shop", "Shipping.Packed.Lose", null, null, global::Shop.Shipping.Runtime.PackedLose) { ArgsType = typeof(global::Ryoiki.TimeoutArgs), OnError = [new(global::Ryoiki.Reaction.Retry, Code: "conflict")] });
+        services.AddSingleton(new global::Ryoiki.EventSubscription("shop.closed", 1, "shop.Visit", static (provider, envelope, cancellationToken) => global::Shop.Visit.Runtime.OnClosed(provider, envelope, "shop.Visit", cancellationToken)) { EventType = typeof(global::Shop.Closed), Inbox = new global::Ryoiki.EntityFrameworkCore.ModuleInbox<global::Shop.ShopDb>() });
+        services.AddSingleton(new global::Ryoiki.EventSubscription("shop.packed", 1, "shop.Visit", static (provider, envelope, cancellationToken) => global::Shop.Visit.Runtime.OnPackedUp(provider, envelope, "shop.Visit", cancellationToken)) { EventType = typeof(global::Shop.PackedUp), Inbox = new global::Ryoiki.EntityFrameworkCore.ModuleInbox<global::Shop.ShopDb>() });
+        services.AddSingleton(new global::Ryoiki.EventSubscription("shop.signed", 1, "shop.Visit", static (provider, envelope, cancellationToken) => global::Shop.Visit.Runtime.OnSigned(provider, envelope, "shop.Visit", cancellationToken)) { EventType = typeof(global::Shop.Signed), Inbox = new global::Ryoiki.EntityFrameworkCore.ModuleInbox<global::Shop.ShopDb>() });
+        services.AddSingleton(new global::Ryoiki.JobDefinition("shop", "Visit.Here.Tire", null, null, global::Shop.Visit.Runtime.HereTire) { ArgsType = typeof(global::Ryoiki.TimeoutArgs) });
         OnConfigureServices(services);
     }
 

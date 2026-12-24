@@ -39,7 +39,10 @@ public closed record Delivery
         /// <summary>Why it was not handled but does not matter. See <see cref="Reaction.Skip"/>. Null if it was handled.</summary>
         public string? Skipped { get; init; }
 
-        /// <summary>Whether it was skipped because the job asks for that, for example with <see cref="JobAttribute.Unique"/>, and nothing failed.</summary>
+        /// <summary>
+        /// Whether it was skipped because the handler or job asks for that, for example with <see cref="JobAttribute.Unique"/> or
+        /// <see cref="OnAttribute.IfLate"/>, and nothing failed.
+        /// </summary>
         public bool IsExpected { get; init; }
     }
 

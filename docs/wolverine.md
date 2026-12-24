@@ -76,9 +76,9 @@ In the last column, a name in code is a test class of this repository. **Planned
 |---|---|---|---|
 | Sagas | `GuidIdentifiedSagaComplianceSpecs`, `RevisionedSagaCompliance` | `[Workflow]` | `MessagingTests`, `DeadlineTests` |
 | Timeouts, replaced and cancelled ones | `SagaTimeoutCancellationCompliance` | `[On(After = …)]`, `[On(At = …)]`. Only the latest one of a state counts | `DeadlineTests`, `MessagingTests` |
-| A saga that is not found, late messages | `saga_not_found_usages` | Too early is retried, too late is given up | `MessagingTests`. Ignoring them: **planned** |
+| A saga that is not found, late messages | `saga_not_found_usages` | Too early is retried and too late is given up, or `[On(IfMissing = …, IfLate = …)]` ignores them | `MessagingTests`, `WorkflowTests` |
 | Compensation | `SagaCompensationCompliance` | States and transitions, and `[On]` for the event of a step that was given up (`GaveUp`) | `FailureTests`, `CatalogTests`. There is no undo stack: the state says what has to be undone |
-| History, retention | `SagaHistoryCompliance`, `SagaRetentionCompliance` | None | **Planned** |
+| History, retention | `SagaHistoryCompliance`, `SagaRetentionCompliance` | `[Workflow(History = true, KeepEnded = …)]` | `WorkflowTests`. Steps are in a table of the workflow, not in one for all |
 | Counting and finding sagas | `SagaCountCompliance`, `SagaIdleDiagnosticsCompliance` | Queries over `Reads` | `ValueQueryTests` |
 | Parents and children | `SagaChildrenCompliance` | None | Events with the ID of the other workflow, as between any two modules |
 | Fan-in | `fan_in_actor_5666` | A `Key` on the events, or conflicts are retried | `OrderTests` |

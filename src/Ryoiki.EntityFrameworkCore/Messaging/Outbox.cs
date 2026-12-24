@@ -59,7 +59,19 @@ public sealed class OutboxDispatcher<TDb>(
     {
         // Left behind by workers that died. There are never many.
         await db.Set<WorkLock>().Where(row => row.LeaseUntil < now).ExecuteDeleteAsync(cancellationToken);
-        return await db.Set<WorkKey>().Where(row => row.ExpiresAt < now).OrderBy(row => row.ExpiresAt).Take(max).ExecuteDeleteAsync(cancellationToken);
+        var most = await db.Set<WorkKey>().Where(row => row.ExpiresAt < now).OrderBy(row => row.ExpiresAt).Take(max).ExecuteDeleteAsync(cancellationToken);
+        foreach (var retention in db.Retentions)
+        {
+            var (found, deleted) = await retention.Delete(db, now, max, cancellationToken);
+            if (deleted > 0)
+            {
+                logger.LogInformation("{Count} ended {Workflow} of {Module} are deleted, because KeepEnded is over.", deleted, retention.Workflow, db.Module);
+            }
+
+            most = Math.Max(most, Math.Max(found, deleted));
+        }
+
+        return most;
     }
 
     private protected override async Task Clear(TDb db, CancellationToken cancellationToken)
@@ -135,6 +147,7 @@ public sealed class InProcessTransport(
             (Delivery.Retry, _) => all,
             (_, Delivery.Dead dead) => dead with { Reason = $"{handler}: {dead.Reason}" },
             (Delivery.Dead, _) => all,
+            (Delivery.Done { Skipped: not null, IsExpected: false }, Delivery.Done { IsExpected: true }) => all,
             (_, Delivery.Done { Skipped: { } reason } skipped) => skipped with { Skipped = $"{handler}: {reason}" },
             _ => all,
         };
@@ -192,8 +205,9 @@ public static class Inbox
         Task<Delivery> Handled() => WorkRuntime.Run(db, async () =>
         {
             var delivery = await handle();
-            if (delivery is not Delivery.Done)
+            if (delivery is not Delivery.Done { Skipped: null })
             {
+                // Whoever has called the handler remembers why.
                 return delivery;
             }
 
@@ -231,7 +245,7 @@ public static class Inbox
         return row.Outcome switch
         {
             InboxOutcome.GaveUp => new Delivery.Dead(reason) { Cause = cause },
-            InboxOutcome.Skipped => new Delivery.Done { Skipped = reason, Cause = cause },
+            InboxOutcome.Skipped => new Delivery.Done { Skipped = reason, Cause = cause, IsExpected = cause is null },
             _ => new Delivery.Done(),
         };
     }

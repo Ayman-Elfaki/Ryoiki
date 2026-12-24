@@ -88,10 +88,21 @@ else
             {
                 <p><StateBadge State="@fulfilment" /></p>
                 <p class="muted">@Explain(fulfilment)</p>
+                <ul class="plain">
+                    @foreach (var step in _order.Steps)
+                    {
+                        <li>@step.State <span class="muted">@step.At.ToString("yyyy-MM-dd HH:mm") UTC, @step.Cause</span></li>
+                    }
+                </ul>
             }
             else
             {
-                <p class="muted">@(_order.State == "Placed" ? "Starts as soon as the event arrives." : "Starts when the order is placed.")</p>
+                <p class="muted">@(_order.State switch
+                {
+                    "Placed" => "Starts as soon as the event arrives.",
+                    "Cancelled" => "It never started, or it was deleted a month after its end.",
+                    _ => "Starts when the order is placed.",
+                })</p>
             }
         </aside>
     </div>
@@ -101,6 +112,7 @@ else
     <Part Name="[Require<OwnsOrder>]" File="Shop.Orders/Features/Orders.cs">A policy that looks at the loaded order. It is asked about every order a feature loads.</Part>
     <Part Name="(Decision, Decision)" File="Shop.Orders/Features/Orders.cs">Merging and changing decide about two orders. Both are saved in one commit, or neither.</Part>
     <Part Name="[On]" File="Shop.Orders/Background.cs">The payment is an event of the billing module. The workflow finds itself by the order's ID.</Part>
+    <Part Name="[Workflow(History = true, KeepEnded = …)]" File="Shop.Orders/Background.cs">Every step is saved with its cause. A month after its end the workflow is deleted with them. A paid one stays, because it may still have to refund.</Part>
     <Part Name="[On(After = …)]" File="Shop.Orders/Background.cs">Without a payment the workflow gives up after three days. Move the clock in Operations to see it.</Part>
 </Behind>
 

@@ -53,6 +53,13 @@ public interface IWorkflowStore<TWorkflow, TId> : IAggregateStore<TWorkflow, TId
     /// <summary>The workflow, unless it has left the state it entered at <paramref name="stateVersion"/>.</summary>
     Task<TState?> FindUnmoved<TState>(TId id, long stateVersion, CancellationToken cancellationToken)
         where TState : class, TWorkflow;
+
+    /// <summary>The event or timeout that the next decisions are made for, for a workflow with a <see cref="WorkflowAttribute.History"/>.</summary>
+    string? Trigger
+    {
+        get => null;
+        set { }
+    }
 }
 
 /// <summary>A module's pending changes. Committed once by the generated pipeline.</summary>

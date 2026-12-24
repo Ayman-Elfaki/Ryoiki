@@ -244,11 +244,12 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
 
     /// <summary>What the rows of an aggregate and of an entity have besides their <c>Id</c>.</summary>
     private static readonly string[] StateColumns = ["State", "Version", "StateVersion"], EntityColumns = ["ParentId", "Position"],
-        StampedColumns = [.. StateColumns, "CreatedAt", "UpdatedAt"];
+        StampedColumns = [.. StateColumns, "CreatedAt", "UpdatedAt"], EndingColumns = [.. StateColumns, "EndedAt"];
 
     private static void Storage(SymbolAnalysisContext context, INamedTypeSymbol aggregate, List<INamedTypeSymbol> states)
     {
-        var reserved = DomainParser.IsStamped(aggregate) ? StampedColumns : StateColumns;
+        var reserved = DomainParser.IsStamped(aggregate) ? StampedColumns
+            : aggregate.Has("WorkflowAttribute") && WorkflowParser.Retention(aggregate, null) is not null ? EndingColumns : StateColumns;
         var columns = new Dictionary<string, PropertyModel>();
         var names = new Dictionary<string, string>();
         foreach (var parameter in states.SelectMany(state => state.PrimaryParameters()).Where(parameter => parameter.Name != "Id"))

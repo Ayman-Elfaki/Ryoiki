@@ -109,6 +109,8 @@ The database is new at every start.
 | `[On(After = …)]` | `GiveUp` in `Fulfilment` | Lab, "Three days later" |
 | `[On(At = …)]` | `Remind` in `Fulfilment` | Lab, "Two days later" |
 | `[On(Key = …)]` | `Replace` in `Fulfilment` | An order, Change order |
+| `[On(IfMissing = …, IfLate = …)]` | `Pay` and `Replace` in `Fulfilment` | |
+| `[Workflow(History = true, KeepEnded = …)]` | `Fulfilment`, read by `GetOrder` in [Orders](Shop.Orders/Features/Orders.cs) | An order, payment workflow. One that nobody pays: Operations, +3 days, and after +31 days it is gone |
 | `[OnError]`, `GaveUp` | `ReserveStock` in the [catalog](Shop.Catalog/Background.cs), heard by `ReportFailedReservation` in [Background](Shop.Orders/Background.cs) | [CatalogTests](../../tests/Ryoiki.Integration.Tests/CatalogTests.cs) |
 | Retries and dead work | [Program](Shop.Host/Program.cs), `MapRyoikiOperations` | Lab, "Paid too little", then Operations as Sam |
 

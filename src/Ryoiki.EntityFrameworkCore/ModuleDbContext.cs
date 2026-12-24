@@ -33,6 +33,9 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
 
     protected abstract void ConfigureRows(ModelBuilder builder);
 
+    /// <summary>The workflows that are deleted some time after they have ended.</summary>
+    protected internal virtual IReadOnlyList<Retention> Retentions => [];
+
     async Task<Result> IUnitOfWork.Commit(CancellationToken cancellationToken)
     {
         try

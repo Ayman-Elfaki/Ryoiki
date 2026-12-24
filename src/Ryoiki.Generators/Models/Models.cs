@@ -59,9 +59,11 @@ internal sealed record StateModel(string Name, string Type, EquatableArray<Prope
 
 /// <param name="State">The state that handles it; null for a static method, which starts the workflow.</param>
 /// <param name="At">The property of the state that holds the deadline.</param>
+/// <param name="IgnoresMissing">What it says about an event without an instance. Null if it says nothing.</param>
+/// <param name="IgnoresLate">The same for one that comes too late.</param>
 internal sealed record WorkflowHandler(
     string Method, string? State, string? StateType, string? Event, string EventName, int EventVersion, string? Key, long AfterTicks,
-    string? At = null, EquatableArray<TracedModel> Traced = default)
+    string? At = null, EquatableArray<TracedModel> Traced = default, bool? IgnoresMissing = null, bool? IgnoresLate = null)
 {
     /// <summary>Whether time triggers it, not an event.</summary>
     public bool IsTimeout => Event is null;
@@ -69,7 +71,11 @@ internal sealed record WorkflowHandler(
 
 internal sealed record AggregateModel(
     TypeDeclaration Type, string IdType, EquatableArray<StateModel> States, bool IsWorkflow, bool IsStamped,
-    EquatableArray<WorkflowHandler> Handlers, EquatableArray<FailureRuleModel> OnError, EquatableArray<string> Behaviors);
+    EquatableArray<WorkflowHandler> Handlers, EquatableArray<FailureRuleModel> OnError, EquatableArray<string> Behaviors,
+    bool HasHistory, RetentionModel? Retention);
+
+/// <param name="Ended">The names of the states that nothing leads out of.</param>
+internal sealed record RetentionModel(long KeepTicks, EquatableArray<string> Ended);
 
 /// <summary>A property of a message that shows up in traces.</summary>
 /// <param name="Property">As it is written in C#.</param>
