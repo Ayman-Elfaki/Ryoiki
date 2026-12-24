@@ -36,10 +36,10 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
             Discard();
             return new Error.Conflict("Someone else changed this in the meantime.");
         }
-        catch (DbUpdateException exception) when (IsDuplicate(exception))
+        catch (Exception exception) when (Conflicts.Of(exception, Model) is { } conflict)
         {
             Discard();
-            return new Error.Conflict("This already exists.");
+            return conflict;
         }
         catch (Exception exception) when (IsRolledBack(exception))
         {
@@ -131,6 +131,7 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
 
         foreach (var entity in builder.Model.GetEntityTypes())
         {
+            Conflicts.Check(entity);
             foreach (var property in entity.GetProperties())
             {
                 // A name chosen in OnRowsConfigured stays.

@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Ryoiki;
@@ -22,7 +23,9 @@ public sealed class ManagerForLargeAmounts : IPolicy<Restock.Command>
         new(message.Units.Value <= Large || user.HasClaim("role", "manager"));
 }
 
-/// <summary>Anyone may look around. The filters are the same rules that jobs load by, combined.</summary>
+/// <summary>
+/// Anyone may look around. The filters are the same rules that jobs load by, combined. Attributes of ASP.NET Core work here as well.
+/// </summary>
 [Feature(Verb.Get, "/products"), Public]
 public static partial class BrowseProducts
 {
@@ -32,6 +35,7 @@ public static partial class BrowseProducts
 
     public sealed record Item(ProductId Id, Sku Sku, ProductName Name, Category Category, Money Price, int Stock, bool IsLow);
 
+    [EndpointSummary("Products on sale")]
     static async Task<Response> Handle(
         Query query, CatalogDb.Reads reads, IOptions<ReorderOptions> options, CancellationToken cancellationToken)
     {

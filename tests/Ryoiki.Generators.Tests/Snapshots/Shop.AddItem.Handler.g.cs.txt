@@ -54,7 +54,8 @@ partial class AddItem
     internal static void MapEndpoint(global::Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints)
     {
         global::Ryoiki.AspNetCore.FeatureEndpoints.Map<global::Shop.AddItem.Command, global::Ryoiki.Success>(
-            endpoints, "POST", "/carts/{id}/items", "shop", "AddItem", true, ReadRequest,
+            endpoints, "POST", "/carts/{id}/items", "shop", "AddItem", true,
+            [typeof(global::Shop.ShopModule), typeof(global::Shop.AddItem)], ReadRequest,
             static (services, message, cancellationToken) => global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Handler>(services).Handle(message, cancellationToken));
     }
 

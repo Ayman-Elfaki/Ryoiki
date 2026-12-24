@@ -30,7 +30,8 @@ partial class GetCart
     internal static void MapEndpoint(global::Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints)
     {
         global::Ryoiki.AspNetCore.FeatureEndpoints.Map<global::Shop.GetCart.Query, global::Shop.GetCart.Response>(
-            endpoints, "GET", "/carts/{id}", "shop", "GetCart", true, ReadRequest,
+            endpoints, "GET", "/carts/{id}", "shop", "GetCart", true,
+            [typeof(global::Shop.ShopModule), typeof(global::Shop.GetCart)], ReadRequest,
             static (services, message, cancellationToken) => global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Handler>(services).Handle(message, cancellationToken));
     }
 

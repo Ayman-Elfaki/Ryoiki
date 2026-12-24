@@ -66,7 +66,7 @@ public sealed class CatalogTests(Postgres postgres)
         var staff = shop.For(_customer, "staff");
         await Listed(staff, "A-1");
         var again = await List(staff, "a-1");
-        Assert.Equal((HttpStatusCode.Conflict, "conflict"), (again.StatusCode, (await again.Json()).GetProperty("code").GetString()));
+        Assert.Equal((HttpStatusCode.Conflict, "product.sku_taken"), (again.StatusCode, (await again.Json()).GetProperty("code").GetString()));
     }
 
     [Fact]

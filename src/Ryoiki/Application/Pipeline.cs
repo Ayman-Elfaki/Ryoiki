@@ -43,6 +43,9 @@ public interface ICurrentUser
     TId Id<TId>() where TId : struct, IId<TId>;
 
     bool HasClaim(string type, string value);
+
+    /// <summary>Every value of a claim, such as the roles of the caller. Empty if there is none, or the caller is anonymous.</summary>
+    IReadOnlyList<string> Claims(string type);
 }
 
 /// <summary>The caller outside a request: background work, or a host without authentication.</summary>
@@ -53,6 +56,8 @@ public sealed class AnonymousUser : ICurrentUser
     public TId Id<TId>() where TId : struct, IId<TId> => throw new AccessDeniedException();
 
     public bool HasClaim(string type, string value) => false;
+
+    public IReadOnlyList<string> Claims(string type) => [];
 }
 
 /// <summary>Raised when an identity is needed and there is none. Features turn it into <see cref="Error.Forbidden"/>.</summary>
