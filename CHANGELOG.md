@@ -67,7 +67,10 @@ Nothing has been published yet. Until 1.0, any version may break.
   - a behavior whose constraints the feature does not meet (RYK010), and a bound that no number of the type can meet (RYK013).
 - Text with a null character is refused, because PostgreSQL cannot store it.
 - A 409 from `[Load]` no longer names the state of the aggregate. The log does.
-- `IAggregateStore` has new methods `Save` and `Guard`, and `IModulePump` a new method `GetStatus`. Own implementations need them.
+- `IAggregateStore` has new methods `Save` and `Guard`, `IModulePump` a new method `GetStatus`, and `ICurrentUser` a new method
+  `Claims`. Own implementations need them.
+- Attributes of ASP.NET Core on a feature, its `Handle` method or its module, such as `[Authorize]`, `[EnableRateLimiting]` or
+  `[RequestSizeLimit]`, take effect. They compiled and did nothing. `[Public]` next to `[Authorize]` is an error (RYK012).
 
 ### Added
 
@@ -75,6 +78,9 @@ Nothing has been published yet. Until 1.0, any version may break.
 - `[Load(Key = "...")]` chooses the ID to load by when the message has several of that type.
 - Traces and metrics under `Telemetry.Name`, and a health check: `AddHealthChecks().AddRyoiki()`.
 - `WorkerOptions.KeepDone` deletes finished events and jobs after a while.
+- `HasConflict` gives a constraint of the database an error code of its own.
+- `ICurrentUser.Claims` returns every value of a claim.
+- Rows can be limited to a branch or tenant with a query filter. That worked before, but is documented and tested now.
 - `NonEmpty`, `EntityList`, and IDs and values as dictionary keys can be stored as JSON.
 - OpenAPI describes the lengths, bounds and patterns of values.
 - Code fixes for RYK002 and RYK012, and a link from every rule to its documentation.
@@ -114,6 +120,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 - What a feature had staged before it threw was saved by the next commit in the same scope.
 - A tuple of states could be turned into decisions outside their aggregate (RYK001).
 - Two decisions that each loaded what the other changed could both commit, although either ruled the other out.
+- What an exclusion constraint refused was an unexpected error. It is a conflict now.
 - A deadlock in the database was an unexpected error. It is a conflict now.
 - A policy about a state was only asked about the first aggregate loaded in it, and one with several policy interfaces was
   only asked through the first. Now every one is checked. A policy about a state that is also loaded as a list is rejected

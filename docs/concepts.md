@@ -171,7 +171,10 @@ does (RYK010), because the inner one would commit in the middle of the outer one
 | `DomainError` | 422 |
 | `Unexpected` | 500, with details only in the log |
 
-An anonymous caller also gets 403, not 401. Add ASP.NET Core's own authorization in front if you need a login challenge.
+An anonymous caller also gets 403, not 401. Add ASP.NET Core's own authorization in front if you need a login challenge, for
+example with `[Authorize]` next to the policy. Its other attributes [work as well](extending.md#attributes-of-aspnet-core).
+
+`ICurrentUser` knows the ID and the claims of the caller. `Claims("role")` returns every value of one.
 
 A feature or job may return a list of decisions. Each is saved on its own, and one that is rejected or conflicts is logged
 and skipped, not retried. So is one that the database refuses, for example because it breaks a constraint of your own. Any other
@@ -215,6 +218,31 @@ Not checked are:
 
 The check locks the aggregate's row until the commit, so handlers that load the same one briefly wait for each other. Load
 what the decision needs, and use `Reads` for anything that may be slightly out of date.
+
+### Constraints of the database
+
+What one aggregate cannot know, such as that no other has the same name, is a rule for the database. When it refuses a decision, the
+result is a `Conflict`. Give it a code of its own, so that a client can tell what is wrong:
+
+```csharp
+protected override void OnRowsConfigured(ModelBuilder builder)
+{
+    builder.Entity<CouponRow>().HasIndex(row => row.Code).IsUnique()
+        .HasConflict("coupon.code_taken", "Another coupon has this code.");
+    builder.HasConflict("rooms_overlap", "room.taken", "The room is taken at that time.");
+}
+```
+
+The second one names a constraint that EF Core does not know. Add it in a migration, here so that no room is reserved twice at the
+same time (`btree_gist` is an extension of PostgreSQL):
+
+```sql
+ALTER TABLE sales.reservations ADD CONSTRAINT rooms_overlap
+    EXCLUDE USING gist (room WITH =, tstzrange(starts_at, ends_at) WITH &&) WHERE (state <> 'Cancelled');
+```
+
+Unique and exclusion constraints are a `Conflict` in any case. Any other, such as a check or a foreign key, only if it has a code.
+Without one nobody expected it, and it is a 500.
 
 ## Modules
 

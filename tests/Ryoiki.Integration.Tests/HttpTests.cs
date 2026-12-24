@@ -140,6 +140,8 @@ public sealed class HttpTests(Postgres postgres)
         public TId Id<TId>() where TId : struct, IId<TId> => throw new AccessDeniedException();
 
         public bool HasClaim(string type, string value) => false;
+
+        public IReadOnlyList<string> Claims(string type) => [];
     }
 
     [Fact]
@@ -291,7 +293,7 @@ public sealed class HttpTests(Postgres postgres)
         FeatureEndpoints.AddServices(builder.Services);
         await using var app = builder.Build();
         FeatureEndpoints.Map<List<Sku>, int>(
-            app, "POST", "/skus", "test", "Skus", isPublic: false,
+            app, "POST", "/skus", "test", "Skus", isPublic: false, [],
             (RequestReader reader, out List<Sku> skus) =>
             {
                 skus = reader.Required<List<Sku>>("skus", WireReaders.Json<List<Sku>>);

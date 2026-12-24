@@ -160,7 +160,7 @@ public static class Experiments
         }),
 
         new("One SKU, one product", "A rule about all products belongs to the database. Its refusal becomes a normal answer.", "OnRowsConfigured", run =>
-            run.WithProduct(10, async (sku, _) => await run.Expect("List the same SKU in lower case", 409, "conflict", run.Shop.Post(
+            run.WithProduct(10, async (sku, _) => await run.Expect("List the same SKU in lower case", 409, "product.sku_taken", run.Shop.Post(
                 "/products", new { Sku = sku.ToLowerInvariant(), Name = "Copy", Category = "Tea", Price = 5, Stock = 5 }, Persona.Sam)))),
 
         new("From order to stock", "Placing an order raises an event. The catalog module hears it and sets the units aside.", "[Event], [On] and [Job]", run =>

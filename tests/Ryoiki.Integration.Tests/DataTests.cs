@@ -323,7 +323,8 @@ public sealed class DataTests(Postgres postgres)
 
     private static StringContent Json(string json) => new(json, Encoding.UTF8, "application/json");
 
-    private static async Task<WebApplication> Server(bool openApi = false, bool needsLogin = false)
+    internal static async Task<WebApplication> Server(
+        bool openApi = false, bool needsLogin = false, Action<WebApplicationBuilder>? configure = null, Action<WebApplication>? use = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -337,7 +338,9 @@ public sealed class DataTests(Postgres postgres)
             builder.Services.AddAuthorization(options => options.FallbackPolicy = new AuthorizationPolicyBuilder("token").RequireAuthenticatedUser().Build());
         }
 
+        configure?.Invoke(builder);
         var app = builder.Build();
+        use?.Invoke(app);
         if (needsLogin)
         {
             app.UseAuthentication().UseAuthorization();

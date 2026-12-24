@@ -232,7 +232,8 @@ internal static class HandlerEmitter
         using (code.Block("internal static void MapEndpoint(global::Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints)"))
         {
             code.Line($"global::Ryoiki.AspNetCore.FeatureEndpoints.Map<{message}, {feature.Response}>(");
-            code.Line($"    endpoints, {feature.Verb.Literal()}, {feature.Route.Literal()}, {module.Name.Literal()}, {model.Type.Name.Literal()}, {(feature.AllowsAnyone ? "true" : "false")}, ReadRequest,");
+            code.Line($"    endpoints, {feature.Verb.Literal()}, {feature.Route.Literal()}, {module.Name.Literal()}, {model.Type.Name.Literal()}, {(feature.AllowsAnyone ? "true" : "false")},");
+            code.Line($"    [{(module.Type is null ? "" : $"typeof({module.Type}), ")}typeof({model.Type.FullName})], ReadRequest,");
             code.Line($"    static (services, message, cancellationToken) => {Resolve("Handler")}.Handle(message, cancellationToken));");
         }
 

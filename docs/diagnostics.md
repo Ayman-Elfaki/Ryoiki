@@ -16,7 +16,7 @@ into an error, they enforce what C# alone cannot. Generated code is exempt. Edit
 | <a id="ryk009"></a>RYK009 | One `[Module]` and at most one database class per assembly. Both are required once something needs them, such as an aggregate or a job. The modules of one host share no module name, event (name and version) or endpoint (verb and route) | Add the missing class, or rename one of the two |
 | <a id="ryk010"></a>RYK010 | A feature, handler, job or workflow has a shape that can be wired up | The message says what is missing |
 | <a id="ryk011"></a>RYK011 | A specification uses only what SQL can express | See below |
-| <a id="ryk012"></a>RYK012 | A feature with a route has a `[Require<...>]` or `[Public]`, not both | `Require<SignedIn>`, or a policy of your own |
+| <a id="ryk012"></a>RYK012 | A feature with a route has a `[Require<...>]` or `[Public]`, not both. `[Public]` does not go with `[Authorize]` either, which it would override | `Require<SignedIn>`, or a policy of your own |
 | <a id="ryk013"></a>RYK013 | The rules of a `[Value]` fit its type and can be met, and its pattern is a valid regular expression | Correct them, or implement `Check` |
 | <a id="ryk014"></a>RYK014 | A decision is not ignored. `order.Place(now);` alone changes nothing. One kept in a variable that is never used is not found | Return it, chain with `Then`, or write `_ =` if you mean it |
 

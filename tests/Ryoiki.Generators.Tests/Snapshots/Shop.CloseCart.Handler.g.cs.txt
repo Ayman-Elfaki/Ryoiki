@@ -60,7 +60,8 @@ partial class CloseCart
     internal static void MapEndpoint(global::Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints)
     {
         global::Ryoiki.AspNetCore.FeatureEndpoints.Map<global::Shop.CloseCart.Command, global::Ryoiki.Success>(
-            endpoints, "POST", "/carts/{id}/close", "shop", "CloseCart", false, ReadRequest,
+            endpoints, "POST", "/carts/{id}/close", "shop", "CloseCart", false,
+            [typeof(global::Shop.ShopModule), typeof(global::Shop.CloseCart)], ReadRequest,
             static (services, message, cancellationToken) => global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Handler>(services).Handle(message, cancellationToken));
     }
 

@@ -146,8 +146,9 @@ internal sealed record ServiceModel(string Type, string Lifetime, EquatableArray
 internal sealed record ModuleModel(TypeDeclaration Type, string Name, EquatableArray<string> Behaviors);
 
 /// <summary>What the rest of the assembly offers to a single generated file.</summary>
+/// <param name="Type">The module class; null if there is none.</param>
 internal sealed record ModuleContext(
-    string Name, TypeDeclaration? Database, bool HasEntityFramework, bool HasAspNetCore, EquatableArray<string> Behaviors);
+    string Name, string? Type, TypeDeclaration? Database, bool HasEntityFramework, bool HasAspNetCore, EquatableArray<string> Behaviors);
 
 internal sealed record ContributionModel(string Type, bool ConfiguresServices, bool MapsEndpoints);
 

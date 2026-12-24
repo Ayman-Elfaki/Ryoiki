@@ -227,6 +227,10 @@ public sealed class IllegalCodeTests
     [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; public static class Hidden { [Behavior(typeof(Wrap<,>))] public sealed class WrapAttribute : Attribute; private sealed class Wrap<TM, TR> : IBehavior<TM, TR> where TR : notnull  { public Task<Result<TR>> Handle(TM message, Next<TR> next, CancellationToken token) => next(); } } [Feature, Hidden.Wrap] public static partial class Look { public sealed record Command(int Number); public sealed record Response(string Text); static Response Handle(Command command) => new(\"\"); }")]
     [InlineData("RYK012", "[Feature(Verb.Post, \"/carts\"), Public]", "[Feature(Verb.Post, \"/carts\")]")]
     [InlineData("RYK012", "[Feature(Verb.Post, \"/carts\"), Public]", "[Feature(Verb.Post, \"/carts\"), Public, Require<SignedIn>]")]
+    // [Public] lets everyone in, whatever ASP.NET Core is asked to check.
+    [InlineData("RYK012", "[Feature(Verb.Post, \"/carts\"), Public]", "[Feature(Verb.Post, \"/carts\"), Public, Microsoft.AspNetCore.Authorization.Authorize]")]
+    [InlineData("RYK012", "[Feature(Verb.Post, \"/carts\"), Public]", "[Feature(Verb.Post, \"/carts\"), Microsoft.AspNetCore.Authorization.Authorize]")]
+    [InlineData("RYK012", "static Decision<Cart.Open> Handle() =>", "[Microsoft.AspNetCore.Authorization.Authorize] static Decision<Cart.Open> Handle() =>")]
     [InlineData("RYK013", "Pattern = \"^[a-z]+$\"", "Pattern = \"^[a-z+$\"")]
     [InlineData("RYK013", "MaxLength = 10,", "MaxLength = 10, MinLength = 11,")]
     [InlineData("RYK013", "MaxLength = 10,", "MaxLength = 10, Min = 1,")]

@@ -163,6 +163,8 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         {
             (false, false) => $"Anyone could call {type.Name}. Add [Require<SignedIn>] or another policy, or [Public] if that is intended",
             (true, true) => $"{type.Name} is [Public] but also requires a policy. Remove one of them",
+            (true, _) when type.GetMembers("Handle").Prepend(type).SelectMany(member => member.GetAttributes()).FirstOrDefault(IsAuthorization) is { } authorization =>
+                $"{type.Name} is [Public], so ASP.NET Core would let everyone in despite its [{authorization.AttributeClass!.Name.Replace("Attribute", "")}]. Replace [Public] with [Require<SignedIn>] or another policy",
             _ => null,
         };
         if (problem is not null)
@@ -170,6 +172,10 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             context.ReportDiagnostic(Diagnostic.Create(Rules.Access, type.Locations.FirstOrDefault(), problem));
         }
     }
+
+    private static bool IsAuthorization(AttributeData attribute) => attribute.AttributeClass?.AllInterfaces.Any(contract =>
+        contract.ToDisplayString() is "Microsoft.AspNetCore.Authorization.IAuthorizeData"
+            or "Microsoft.AspNetCore.Authorization.IAuthorizationRequirementData") == true;
 
     private static void Finish(CompilationAnalysisContext context, Found found)
     {

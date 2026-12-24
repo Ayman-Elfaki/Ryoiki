@@ -119,7 +119,7 @@ public sealed class RyoikiGenerator : IIncrementalGenerator
             var ((modules, databases), (hasEf, hasAsp)) = all;
             var module = modules.FirstOrDefault();
             return new ModuleContext(
-                module?.Name ?? "", module is null ? null : databases.FirstOrDefault(), hasEf, hasAsp, module?.Behaviors ?? default);
+                module?.Name ?? "", module?.Type.FullName, module is null ? null : databases.FirstOrDefault(), hasEf, hasAsp, module?.Behaviors ?? default);
         }).WithTrackingName(ModelStep);
     }
 

@@ -29,10 +29,11 @@ public sealed partial class CatalogDb(DbContextOptions<CatalogDb> options) : Mod
 {
     /// <summary>
     /// "No other product has this SKU" is not something one product can know. The database can, and Ryoiki turns its
-    /// refusal into a conflict.
+    /// refusal into this conflict.
     /// </summary>
     protected override void OnRowsConfigured(ModelBuilder builder) =>
-        builder.Entity<ProductRow>().HasIndex(row => row.Sku).IsUnique();
+        builder.Entity<ProductRow>().HasIndex(row => row.Sku).IsUnique()
+            .HasConflict("product.sku_taken", "Another product has this SKU.");
 }
 
 /// <summary>When and how much the shop orders from its suppliers.</summary>

@@ -24,6 +24,27 @@ public sealed class AuditBehavior<TMessage, TResponse>(AuditLog log) : IBehavior
 Behaviors of the module run outside those of the feature. A constraint such as `where TMessage : IAudited` does not choose the
 features: one that does not meet it is an error (RYK010). Put the attribute only on those that do.
 
+## Attributes of ASP.NET Core
+
+Any other attribute on a feature, on its `Handle` method or on the module becomes metadata of the endpoint, as it would on an
+endpoint written by hand:
+
+```csharp
+[Feature(Verb.Post, "/reservations"), Public, EnableRateLimiting("reservations"), RequestSizeLimit(10_000)]
+public static partial class Reserve
+{
+    [EndpointSummary("Reserves a table")]
+    static Decision<Reservation.Held> Handle(Command command, TimeProvider clock) => ...
+}
+```
+
+One on the feature counts more than the same one on the module, and both count more than what Ryoiki says itself, such as the tag
+with the module's name. The host needs the matching middleware, such as `UseRateLimiter()`.
+
+They only protect the endpoint. A feature called from code through its `Handler` never meets them, but it does meet its policies.
+So `[Authorize]` comes on top of a `[Require<TPolicy>]` and does not replace it. Use it for a login challenge, with a 401, or an
+authentication scheme. Next to `[Public]` it is an error (RYK012), because ASP.NET Core would let everyone in.
+
 ## Replaceable services
 
 Register your own after `AddRyoiki(...)` to replace a default.

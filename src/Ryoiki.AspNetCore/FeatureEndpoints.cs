@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Reflection;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -25,6 +26,7 @@ public static class FeatureEndpoints
             options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false)));
     }
 
+    /// <param name="declarations">The module and the feature. Attributes on them, and on <c>Handle</c>, that are not Ryoiki's own are meant for ASP.NET Core.</param>
     public static void Map<TMessage, TResponse>(
         IEndpointRouteBuilder endpoints,
         string verb,
@@ -32,6 +34,7 @@ public static class FeatureEndpoints
         string module,
         string feature,
         bool isPublic,
+        Type[] declarations,
         ReadRequest<TMessage> read,
         Func<IServiceProvider, TMessage, CancellationToken, Task<Result<TResponse>>> handle)
         where TMessage : notnull
@@ -55,6 +58,18 @@ public static class FeatureEndpoints
         }
 
         FeatureDescriptions.Describe<TMessage, TResponse>(endpoint, hasBody);
+
+        // The last one of a kind counts, so an attribute replaces what is said above, and that of a feature the one of its module.
+        endpoint.WithMetadata([.. declarations.SelectMany(Attributes)]);
+    }
+
+    /// <summary>Some attributes of ASP.NET Core only go on methods.</summary>
+    private static IEnumerable<object> Attributes(Type declaration)
+    {
+        const BindingFlags own = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+        IEnumerable<MemberInfo> members = [declaration, .. declaration.GetMember("Handle", MemberTypes.Method, own)];
+        return members.SelectMany(member => member.GetCustomAttributes(inherit: false))
+            .Where(attribute => attribute.GetType().Assembly != typeof(FeatureAttribute).Assembly);
     }
 
     private static Task Write<TResponse>(HttpContext http, Result<TResponse> result) where TResponse : notnull

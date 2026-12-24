@@ -18,4 +18,7 @@ public sealed class HttpUser(IHttpContextAccessor http) : ICurrentUser
             : throw new AccessDeniedException();
 
     public bool HasClaim(string type, string value) => IsAuthenticated && Principal!.HasClaim(type, value);
+
+    public IReadOnlyList<string> Claims(string type) =>
+        IsAuthenticated ? [.. Principal!.FindAll(type).Select(claim => claim.Value)] : [];
 }
