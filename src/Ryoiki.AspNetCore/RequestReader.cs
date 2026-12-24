@@ -185,6 +185,8 @@ public static class WireReaders
 
     private const string NeedsOffset = "Must be a date and time with an offset, such as 2027-01-31T12:00:00Z.";
 
+    private const string NeedsHours = "Must be hours:minutes:seconds, such as 00:30:00, or 1.00:00:00 for a day.";
+
     /// <summary>For what generated code does not take apart. As strict about missing values as the generated code is.</summary>
     internal static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
@@ -197,6 +199,7 @@ public static class WireReaders
             new CheckedConverter<float>((value, _) => float.IsFinite(value) ? null : NotFinite),
             new CheckedConverter<Half>((value, _) => Half.IsFinite(value) ? null : NotFinite),
             new CheckedConverter<DateTimeOffset>((_, text) => HasOffset(text) ? null : NeedsOffset),
+            new CheckedConverter<TimeSpan>((_, text) => text.Contains(':') ? null : NeedsHours),
             new ParsingConverterFactory(),
             new TextConverter(),
         },
@@ -355,6 +358,7 @@ public static class WireReaders
         return node.Fail(typeof(T).IsEnum
             ? OneOf(typeof(T))
             : typeof(T) == typeof(DateTimeOffset) ? NeedsOffset
+            : typeof(T) == typeof(TimeSpan) ? NeedsHours
             : $"Must be a {FriendlyName(typeof(T))}.");
     }
 

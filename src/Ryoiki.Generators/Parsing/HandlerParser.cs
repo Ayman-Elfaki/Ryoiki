@@ -67,6 +67,11 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             {
                 return Fail(message, $"cannot read {nested.Name} from a route or query string");
             }
+
+            if (verb is "POST" or "PUT" or "PATCH" && wire.Select(Unwritable).FirstOrDefault(found => found is not null) is { } unwritable)
+            {
+                return Fail(message, $"has a default for {unwritable.Name} that JSON cannot write, so OpenAPI could not describe the message. Make it nullable with a default of null, and decide in Handle");
+            }
         }
 
         if (route is not null && RouteProblem(route, wire) is { } problem)
@@ -483,6 +488,12 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
     private static bool IsNested(WireModel wire) =>
         wire.Kind is WireKind.Object or WireKind.Json
         || (wire.Kind is WireKind.List or WireKind.Collection or WireKind.NonEmpty && wire.Children.Any(IsNested));
+
+    /// <summary>A property whose default is an empty struct, NaN or infinite. The framework fails on it, and with it the whole document.</summary>
+    private static WireModel? Unwritable(WireModel wire) =>
+        wire.Default is { } value && (value.StartsWith("default(", StringComparison.Ordinal) || value.EndsWith("NaN)", StringComparison.Ordinal) || value.EndsWith("Infinity)", StringComparison.Ordinal))
+            ? wire
+            : wire.Children.Select(Unwritable).FirstOrDefault(found => found is not null);
 
     private HandlerModel? Fail(ISymbol symbol, string problem)
     {

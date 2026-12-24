@@ -48,7 +48,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 - Requests are read more strictly, so that a value means the same in the query string and in the body, and on every server:
   - a `DateTimeOffset` needs an offset. Without one it was in the time zone of the server;
   - numbers in a query string have no separators for thousands (`1,5` was read as 15), and dates and times are written as in
-    JSON (`12:00` was read as noon today);
+    JSON (`12:00` was read as noon today, and `30` as 30 days for a `TimeSpan`);
   - `NaN` and infinity are refused, also by a `[Value<double>]`. They ended in a 500 when they were written as JSON;
   - several enum names at once, such as `"Calm, Tense"`, are only accepted for `[Flags]`.
 - A message of a feature with a route cannot have a property that can be set but is not a parameter (RYK010). A request could

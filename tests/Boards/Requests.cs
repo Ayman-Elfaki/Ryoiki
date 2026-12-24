@@ -31,6 +31,15 @@ public static partial class Readings
         $"{query.Price}{query.Number}{query.Ratio}{query.Count}{query.At:O}{query.Day:O}{query.Time:O}{query.Wait:c}{query.Mood}{query.Access}{query.Moment}{query.Numbers?.Count}{query.Series?.Count}{query.Moods?.Count}{query.Extra}");
 }
 
+/// <summary>Defaults that JSON could not write are fine where there is no body.</summary>
+[Feature(Verb.Get, "/defaults"), Public]
+public static partial class Unlimited
+{
+    public sealed record Query(DateOnly From = default, double Most = double.PositiveInfinity);
+
+    static string Handle(Query query) => FormattableString.Invariant($"{query.From:O} {query.Most}");
+}
+
 [Feature(Verb.Post, "/defaults/{size}"), Public]
 public static partial class Defaults
 {

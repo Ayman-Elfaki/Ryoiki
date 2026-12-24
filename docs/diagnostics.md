@@ -30,6 +30,8 @@ Among others, it reports:
 - a handler that returns a state instead of a decision, because nothing would be saved;
 - an event handler that returns a list of decisions, because they could not commit together with the event. A tuple can;
 - a route placeholder without a matching message property;
+- a default in the message of a `Post`, `Put` or `Patch` feature that JSON cannot write: `default` of a date or another struct,
+  `NaN` or infinity. The framework would fail to describe the whole API with it;
 - a property of a routed message that can be set but is not a parameter, because a request could not set it;
 - a `[Load]` by ID when the message has no property of that type, or several and no `Key`;
 - a tuple that holds anything but decisions, or a `Respond` that does not take every new state;

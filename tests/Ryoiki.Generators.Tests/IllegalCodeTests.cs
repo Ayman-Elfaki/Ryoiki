@@ -115,6 +115,10 @@ public sealed class IllegalCodeTests
     [InlineData("RYK009", "[Module(\"shop\")]", "[Module(\"other\")] public static partial class OtherModule; [Module(\"shop\")]")]
     [InlineData("RYK009", "public interface IClockFace;", "public interface IClockFace; public sealed partial class More(DbContextOptions<More> options) : ModuleDbContext(options);")]
     [InlineData("RYK010", "[Feature(Verb.Post, \"/carts/{id}/items\"), Public]", "[Feature(Verb.Get, \"/carts/{id}/items\"), Public]")]
+    // OpenAPI describes the defaults of a body as JSON, which has no way to write these.
+    [InlineData("RYK010", "IReadOnlyList<Note>? Notes);", "IReadOnlyList<Note>? Notes, DateOnly Last = default);")]
+    [InlineData("RYK010", "IReadOnlyList<Note>? Notes);", "IReadOnlyList<Note>? Notes, double Most = double.PositiveInfinity);")]
+    [InlineData("RYK010", "IReadOnlyList<Note>? Notes);", "IReadOnlyList<Note>? Notes, Part? Part = null); public sealed record Part(float Size = float.NaN);")]
     // A request could not set it.
     [InlineData("RYK010", "record Query(CartId Id);", "record Query(CartId Id) { public int? Page { get; init; } }")]
     [InlineData("RYK010", "\"/carts/{id}/items\"", "\"/carts/{cart}/items\"")]

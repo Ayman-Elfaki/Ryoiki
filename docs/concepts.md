@@ -105,8 +105,8 @@ A value means the same in the route, the query string and the body, and there is
 | Type | Written as |
 |---|---|
 | Numbers | `1234.5`, without separators for thousands. `NaN` and infinity are refused, because JSON cannot hold them |
-| `DateTimeOffset` | `2027-01-31T12:00:00Z` or `2027-01-31T12:00:00+01:00`. Without an offset it would depend on the server's time zone |
-| `DateOnly`, `TimeOnly`, `TimeSpan` | `2027-01-31`, `12:30`, `1.00:00:00` for a day |
+| `DateTimeOffset` | `2027-01-31T12:00:00Z` or `2027-01-31T12:00:00+01:00`. Without an offset it would depend on the server's time zone. In a query string `+` stands for a space, so write `%2B` there |
+| `DateOnly`, `TimeOnly`, `TimeSpan` | `2027-01-31`, `12:30`, `1.00:00:00` for a day. `30` alone would be 30 days and is refused |
 | Enums | One name, in any case. Several only in a body, and only for `[Flags]` |
 
 The message of a feature with a route can only be set through its parameters (RYK010).

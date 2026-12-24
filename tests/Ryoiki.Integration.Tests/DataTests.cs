@@ -154,6 +154,7 @@ public sealed class DataTests(Postgres postgres)
     [InlineData("time", "1:30 PM", null)]
     [InlineData("wait", "1.00:00:00", "1.00:00:00")]
     [InlineData("wait", "24:00:00", null)]
+    [InlineData("wait", "30", null)]
     [InlineData("mood", "tense", "Tense")]
     [InlineData("mood", "Calm, Tense", null)]
     [InlineData("mood", "1", null)]
@@ -211,6 +212,8 @@ public sealed class DataTests(Postgres postgres)
         Assert.Equal($"5 na\"me Tense Tense {rest}  ", await Post("/defaults/5", "{}"));
         Assert.Equal($"5 a Calm Calm {rest}  ", await Post("/defaults/5?sort=a&mood=calm&other=calm", "{}"));
         Assert.Equal($"5 - Tense - {rest} 1 Inner {{ Number = 7, Text = x }}", await Post("/defaults/5", """{"sort":null,"other":null,"none":1,"inner":{"text":"x"}}"""));
+
+        Assert.Equal("0001-01-01 Infinity", await client.GetFromJsonAsync<string>("/defaults", Token));
 
         // A default is for what is missing, not for what is wrong.
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync("/defaults/5", Json("""{"mood":null}"""), Token)).StatusCode);
