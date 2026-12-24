@@ -117,6 +117,12 @@ public sealed class JobAttribute(string name) : Attribute
 
     /// <summary>A fixed interval, such as "00:05:00", or "1.00:00:00" for a day.</summary>
     public string? Every { get; set; }
+
+    /// <summary>
+    /// The jobs of a module run one after another, except that each queue runs beside the others. Name one for work that takes long,
+    /// so that nothing else waits for it.
+    /// </summary>
+    public string? Queue { get; set; }
 }
 
 /// <summary>

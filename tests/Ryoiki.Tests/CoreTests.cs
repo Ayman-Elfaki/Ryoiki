@@ -193,6 +193,9 @@ public sealed class CoreTests
             options => options.BatchSize = 0,
             options => options.MaxAttempts = 0,
             options => options.KeepDone = TimeSpan.Zero,
+            options => options.Queue("slow", queue => queue.Parallelism = 0),
+            options => options.Queue("slow", queue => queue.LeaseDuration = TimeSpan.Zero),
+            options => options.Queue("slow", queue => queue.MaxAttempts = 0),
         ];
 
         Assert.All(wrong, configure => Assert.Throws<ArgumentOutOfRangeException>(

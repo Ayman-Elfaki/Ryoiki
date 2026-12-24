@@ -109,7 +109,7 @@ internal sealed record HandlerModel(
     TypeDeclaration Type, HandlerKind Kind, string? Message, EquatableArray<ArgumentModel> Arguments,
     Outcome Outcome, bool IsAsync, EquatableArray<DecidedModel> Decided,
     FeatureModel? Feature = null, string EventName = "", int EventVersion = 0,
-    string JobName = "", string? Cron = null, long EveryTicks = 0, bool ArgsArePublic = false);
+    string JobName = "", string? Cron = null, long EveryTicks = 0, string? Queue = null, bool ArgsArePublic = false);
 
 /// <param name="IsPublic">Whether other assemblies can see it.</param>
 /// <param name="AllowsAnyone">Whether it is marked with <c>[Public]</c>.</param>

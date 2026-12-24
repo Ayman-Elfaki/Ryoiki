@@ -223,6 +223,12 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(type, $"has an invalid interval '{every}'. {Duration.Format}");
         }
 
+        var queue = attribute.Named<string>("Queue");
+        if (queue is not null && string.IsNullOrWhiteSpace(queue))
+        {
+            return Fail(type, "is in a queue without a name");
+        }
+
         if (_message is not null && (cron ?? every) is not null)
         {
             return Fail(type, "is recurring, so nothing could supply its Args");
@@ -235,6 +241,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 JobName = attribute.ConstructorArguments.FirstOrDefault().Value as string ?? type.Name,
                 Cron = cron,
                 EveryTicks = interval.Ticks,
+                Queue = queue,
                 ArgsArePublic = _message?.IsPublic() ?? false,
             }
             : null;

@@ -278,12 +278,14 @@ public sealed class IllegalCodeTests
     [InlineData("RYK011", "public interface IClockFace;", "public interface IClockFace; public enum Rank { Low, High }", "int? Limit) : Cart(Id)", "int? Limit, Rank Rank, Rank? Other) : Cart(Id)", "new Open(id, [], [], null)", "new Open(id, [], [], null, Rank.Low, null)", "cart => cart.Limit > Least", "cart => Rank.High <= cart.Other")]
     [InlineData("RYK011", "public interface IClockFace;", "public interface IClockFace; public enum Rank { Low, High }", "int? Limit) : Cart(Id)", "int? Limit, Rank Rank, Rank? Other) : Cart(Id)", "new Open(id, [], [], null)", "new Open(id, [], [], null, Rank.Low, null)", "cart => cart.Limit > Least", "cart => (int)cart.Rank == Least")]
     [InlineData("RYK011", "public interface IClockFace;", "public interface IClockFace; public enum Rank { Low, High }", "int? Limit) : Cart(Id)", "int? Limit, Rank Rank, Rank? Other) : Cart(Id)", "new Open(id, [], [], null)", "new Open(id, [], [], null, Rank.Low, null)", "cart => cart.Limit > Least", "cart => (cart.Rank & Rank.High) != 0")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Job(\"tick\", Queue = \" \")] public static partial class Tick { static void Handle() { } }")]
     [InlineData("RYK010", "static IEnumerable<Violation> Validate(Command command)", "static IEnumerable<string> Validate(Command command)", "[new Violation(\"notes\", \"Too many.\")]", "[]")]
     [InlineData("RYK011", "Expression<Func<Cart.Open, bool>> Criteria() => cart => cart.Limit > Least", "Expression<Func<string, bool>> Criteria() => text => text.Length > Least", "[Load<Limited>(Max = 10)] IReadOnlyList<Cart.Open> carts", "")]
     public Task Application(string id, params string[] changes) => Fails(id, Change(changes));
 
     [Theory]
     [InlineData("[Job(\"tick\", Every = \"01:00:00\")] public static partial class Tick { static void Handle() { } }")]
+    [InlineData("[Job(\"tick\", Queue = \"slow\")] public static partial class Tick { static void Handle() { } }")]
     [InlineData("[Event(\"mine.done\")] public sealed partial record Done(int Number); [On] public static partial class Follow { static void Handle(Done done, IJobScheduler jobs) { } }")]
     public Task Jobs_need_a_database(string code) =>
         Fails("RYK009", $"[Module(\"mine\")] public static partial class MyModule; {code}");

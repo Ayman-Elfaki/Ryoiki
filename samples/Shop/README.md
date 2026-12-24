@@ -95,6 +95,7 @@ The database is new at every start.
 | A new version of an event | `OrderPlacedV1` in the [contracts](Shop.Orders.Contracts/Orders.cs) | Lab, "An event from last year" |
 | A handler that decides about an aggregate | `CancelUnpaidOrder` in [Background](Shop.Orders/Background.cs) | Lab, "Three days later" |
 | `[Job]` queued by a handler | `RepriceDrafts` in [Background](Shop.Orders/Background.cs) | Lab, "Drafts follow the price" |
+| `[Job(Queue = …)]`, `workers.Queue(…)` | `RepriceDrafts` in [Background](Shop.Orders/Background.cs), [Program](Shop.Host/Program.cs) | Lab, "Drafts follow the price" |
 | `[Job(Cron = …)]` | `ExpireDrafts` in [Background](Shop.Orders/Background.cs) | Operations, +31 days |
 | `[Job(Every = …)]` | `ReorderStock` in the [catalog](Shop.Catalog/Background.cs) | Decaf beans, one minute after the start |
 | A list of decisions | `ExpireDrafts`, `ReorderStock` | The same |

@@ -8,13 +8,15 @@ using Microsoft.Extensions.Logging;
 
 namespace Ryoiki.EntityFrameworkCore;
 
-/// <summary>Runs due jobs and queues the next occurrence of recurring ones.</summary>
+/// <summary>Runs due jobs and queues the next occurrence of recurring ones, for one queue of a module.</summary>
+/// <param name="queue">The queue, or null for all jobs that name none. Those that nobody knows belong there as well.</param>
 public sealed class JobRunner<TDb>(
     IServiceScopeFactory scopes,
     TimeProvider clock,
     WorkerOptions options,
     IEnumerable<JobDefinition> definitions,
-    ILogger<JobRunner<TDb>> logger) : LeasedQueue<TDb, JobRow>(scopes, clock, options, logger)
+    ILogger<JobRunner<TDb>> logger,
+    string? queue = null) : LeasedQueue<TDb, JobRow>(scopes, clock, options, logger, queue)
     where TDb : ModuleDbContext
 {
     private readonly ConcurrentDictionary<string, DateTimeOffset> _queued = new();
@@ -31,10 +33,20 @@ public sealed class JobRunner<TDb>(
             : new Delivery.Retry($"No job is named {row.Name}.");
     }
 
+    /// <summary>The name of a job tells its queue. So what was queued before a job moved to another one goes with it.</summary>
+    protected override IQueryable<JobRow> Mine(TDb db)
+    {
+        var jobs = definitions.Where(job => job.Module == db.Module && job.Queue is not null && (Queue is null || job.Queue == Queue))
+            .Select(job => job.Name).ToArray();
+        return Queue is not null ? db.Set<JobRow>().Where(row => jobs.Contains(row.Name))
+            : jobs.Length > 0 ? db.Set<JobRow>().Where(row => !jobs.Contains(row.Name))
+            : db.Set<JobRow>();
+    }
+
     protected override async Task Prepare(TDb db, CancellationToken cancellationToken)
     {
         var now = Clock.GetUtcNow();
-        foreach (var job in definitions.Where(job => job.Module == db.Module))
+        foreach (var job in definitions.Where(job => job.Module == db.Module && job.Queue == Queue))
         {
             if (Next(job, now) is not { } occurrence || _queued.GetValueOrDefault(job.Name) == occurrence)
             {

@@ -35,7 +35,8 @@ internal static class ModuleEmitter
                 code.Line("services.TryAddScoped<global::Ryoiki.ICurrentUser, global::Ryoiki.AnonymousUser>();");
                 if (context.Database is { } database)
                 {
-                    code.Line($"{Ef}.ModuleRegistration.AddModuleDatabase<{database.FullName}>(services, {name});");
+                    var queues = handlers.Select(handler => handler.Queue).OfType<string>().Distinct().OrderBy(queue => queue, StringComparer.Ordinal);
+                    code.Line($"{Ef}.ModuleRegistration.AddModuleDatabase<{database.FullName}>({string.Join(", ", queues.Select(queue => queue.Literal()).Prepend(name).Prepend("services"))});");
                     code.Line($"services.AddScoped<{database.FullName}.Reads>();");
                     foreach (var aggregate in Sorted(aggregates, aggregate => aggregate.Type.FullName))
                     {
@@ -165,7 +166,7 @@ internal static class ModuleEmitter
                 Subscription(code, handler.EventName, handler.EventVersion, $"{module}.{handler.Type.LocalName}", $"{type}.Deliver");
                 break;
             default:
-                Job(code, module, handler.JobName, handler.Cron, handler.EveryTicks, $"{type}.Run");
+                Job(code, module, handler.JobName, handler.Cron, handler.EveryTicks, $"{type}.Run", handler.Queue);
                 break;
         }
     }
@@ -189,8 +190,8 @@ internal static class ModuleEmitter
     private static void Subscription(CodeWriter code, string @event, int version, string handler, string method) => code.Line(
         $"services.AddSingleton(new global::Ryoiki.EventSubscription({@event.Literal()}, {version}, {handler.Literal()}, static (provider, envelope, cancellationToken) => {method}(provider, envelope, {handler.Literal()}, cancellationToken)));");
 
-    private static void Job(CodeWriter code, string module, string name, string? cron, long every, string method) => code.Line(
-        $"services.AddSingleton(new global::Ryoiki.JobDefinition({module.Literal()}, {name.Literal()}, {cron.Literal()}, {(every > 0 ? $"global::System.TimeSpan.FromTicks({every}L)" : "null")}, {method}));");
+    private static void Job(CodeWriter code, string module, string name, string? cron, long every, string method, string? queue = null) => code.Line(
+        $"services.AddSingleton(new global::Ryoiki.JobDefinition({module.Literal()}, {name.Literal()}, {cron.Literal()}, {(every > 0 ? $"global::System.TimeSpan.FromTicks({every}L)" : "null")}, {method}{(queue is null ? "" : $", {queue.Literal()}")}));");
 
     private static IEnumerable<T> Sorted<T>(ImmutableArray<T> items, Func<T, string> key) => items.OrderBy(key, StringComparer.Ordinal);
 }
