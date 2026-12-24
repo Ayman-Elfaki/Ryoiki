@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Primitives;
 
@@ -105,6 +106,9 @@ public sealed class RequestReader
         return new RequestReader("", json, new RouteValueDictionaryView(http.Request.RouteValues), http.Request.Query, violations);
     }
 
+    /// <summary>Whether the request says anything about it, even if that is null. Otherwise its default counts.</summary>
+    public bool Has(string name) => Find(name) is var node && (node.Json is not null || node.Text.Count > 0);
+
     public T Required<T>(string name, WireReader<T> read)
     {
         var node = Find(name);
@@ -177,12 +181,28 @@ public sealed class RequestReader
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class WireReaders
 {
+    private const string NotFinite = "Must be a finite number.";
+
+    private const string NeedsOffset = "Must be a date and time with an offset, such as 2027-01-31T12:00:00Z.";
+
+    private const string NeedsHours = "Must be hours:minutes:seconds, such as 00:30:00, or 1.00:00:00 for a day.";
+
     /// <summary>For what generated code does not take apart. As strict about missing values as the generated code is.</summary>
     internal static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
         TypeInfoResolver = StoredJson.Complete,
         RespectNullableAnnotations = true,
-        Converters = { new JsonStringEnumConverter(allowIntegerValues: false), new ParsingConverterFactory(), new TextConverter() },
+        Converters =
+        {
+            new EnumConverterFactory(),
+            new CheckedConverter<double>((value, _) => double.IsFinite(value) ? null : NotFinite),
+            new CheckedConverter<float>((value, _) => float.IsFinite(value) ? null : NotFinite),
+            new CheckedConverter<Half>((value, _) => Half.IsFinite(value) ? null : NotFinite),
+            new CheckedConverter<DateTimeOffset>((_, text) => HasOffset(text) ? null : NeedsOffset),
+            new CheckedConverter<TimeSpan>((_, text) => text.Contains(':') ? null : NeedsHours),
+            new ParsingConverterFactory(),
+            new TextConverter(),
+        },
     };
 
     public static bool Id<TId>(WireNode node, out TId value) where TId : struct, IId<TId>
@@ -219,16 +239,19 @@ public static class WireReaders
     public static bool Scalar<T>(WireNode node, [MaybeNullWhen(false)] out T value)
     {
         var succeeded = node.Json is not null ? Json(node, out value)
-            : node.Text is [{ } text] && TextParser<T>.TryParse(text, out value) ? true
+            : node.Text is [{ } text] ? Text(node, text, out value)
             : Fail(node, out value);
         return succeeded && value is string read && read.Contains('\0') ? node.Fail(ValueRules.NullCharacter) : succeeded;
     }
 
-    public static bool Json<T>(WireNode node, [MaybeNullWhen(false)] out T value)
+    public static bool Json<T>(WireNode node, [MaybeNullWhen(false)] out T value) =>
+        node.Json is { } json ? Json(node, json, out value) : Fail(node, out value);
+
+    private static bool Json<T>(WireNode node, JsonElement json, [MaybeNullWhen(false)] out T value)
     {
         try
         {
-            value = node.Json is { } json ? json.Deserialize<T>(Options) : default;
+            value = json.Deserialize<T>(Options);
             return value is not null || Fail(node, out value);
         }
         catch (InvalidValueException exception)
@@ -249,6 +272,10 @@ public static class WireReaders
         return (WireNode node, [MaybeNullWhen(false)] out T value) =>
             Json(node, out value) && (items?.LacksOne(value) != true || node.Fail("Must not contain null."));
     }
+
+    /// <summary>Without one it would mean another moment on every server that is in another time zone.</summary>
+    private static bool HasOffset(string text) =>
+        text.IndexOf('T') is >= 0 and var time && text.AsSpan(time).IndexOfAny('Z', '+', '-') >= 0;
 
     public static WireReader<IReadOnlyList<T>> List<T>(WireReader<T> read) =>
         (WireNode node, [MaybeNullWhen(false)] out IReadOnlyList<T> value) =>
@@ -329,9 +356,13 @@ public static class WireReaders
     {
         value = default;
         return node.Fail(typeof(T).IsEnum
-            ? $"Must be one of {string.Join(", ", Enum.GetNames(typeof(T)))}."
+            ? OneOf(typeof(T))
+            : typeof(T) == typeof(DateTimeOffset) ? NeedsOffset
+            : typeof(T) == typeof(TimeSpan) ? NeedsHours
             : $"Must be a {FriendlyName(typeof(T))}.");
     }
+
+    internal static string OneOf(Type type) => $"Must be one of {string.Join(", ", Enum.GetNames(type))}.";
 
     private static string FriendlyName(Type type) => Type.GetTypeCode(type) switch
     {
@@ -342,25 +373,27 @@ public static class WireReaders
         _ => type.Name,
     };
 
-    /// <summary>Parses route and query text with the type's own invariant <c>TryParse</c>.</summary>
+    /// <summary>
+    /// Reads route and query text. Numbers, dates and times are read like in a body, where there is only one way to write
+    /// each: their own <c>TryParse</c> takes 1,5 for 15, and 12:00 for noon today.
+    /// </summary>
+    private static bool Text<T>(WireNode node, string text, [MaybeNullWhen(false)] out T value) =>
+        TextParser<T>.Instance is not { } parse ? Json(node, JsonSerializer.SerializeToElement(text), out value)
+        : parse(text, out value) || Fail(node, out value);
+
+    /// <summary>The parsers of what is written differently, or more freely, in a URL. Null for everything else.</summary>
     private static class TextParser<T>
     {
-        private delegate bool Parse(string text, [MaybeNullWhen(false)] out T value);
+        internal delegate bool Parse(string text, [MaybeNullWhen(false)] out T value);
 
-        private static readonly Parse Instance = Create();
+        public static readonly Parse? Instance =
+            typeof(T).IsEnum ? Create(nameof(EnumText))
+            : typeof(T) == typeof(string) || typeof(T) == typeof(char) || typeof(T) == typeof(bool) || typeof(T) == typeof(Guid) ? Create(nameof(ParsableText))
+            : null;
 
-        public static bool TryParse(string text, [MaybeNullWhen(false)] out T value) => Instance(text, out value);
-
-        private static Parse Create()
-        {
-            var method = typeof(T).IsEnum ? nameof(EnumText)
-                : typeof(T).GetInterfaces().Any(contract =>
-                    contract.IsGenericType && contract.GetGenericTypeDefinition() == typeof(IParsable<>)) ? nameof(ParsableText)
-                : throw new NotSupportedException($"{typeof(T)} cannot be read from text.");
-            return typeof(TextParser<T>)
-                .GetMethod(method, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
-                .MakeGenericMethod(typeof(T)).CreateDelegate<Parse>();
-        }
+        private static Parse Create(string method) => typeof(TextParser<T>)
+            .GetMethod(method, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+            .MakeGenericMethod(typeof(T)).CreateDelegate<Parse>();
 
         private static bool EnumText<TEnum>(string text, out TEnum value) where TEnum : struct, Enum =>
             Enum.TryParse(text, ignoreCase: true, out value) && Enum.GetNames<TEnum>().Contains(text, StringComparer.OrdinalIgnoreCase);
@@ -408,6 +441,49 @@ internal sealed class ParsingConverter<TValue, TPrimitive> : JsonConverter<TValu
 
     public override void Write(Utf8JsonWriter writer, TValue value, JsonSerializerOptions options) =>
         JsonSerializer.Serialize(writer, value.Value, options);
+}
+
+/// <summary>Reads as the framework does, and then has the last word about it.</summary>
+/// <param name="problem">Gets the value and its text, which is empty for a JSON number. Null when it is fine.</param>
+internal sealed class CheckedConverter<T>(Func<T, string, string?> problem) : JsonConverter<T> where T : struct
+{
+    private static readonly JsonSerializerOptions Plain = new(JsonSerializerDefaults.Web)
+    {
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
+        Converters = { new JsonStringEnumConverter(allowIntegerValues: false) },
+    };
+
+    public override T Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+    {
+        var text = reader.TokenType == JsonTokenType.String ? reader.GetString()! : "";
+        return Check(JsonSerializer.Deserialize<T>(ref reader, Plain), text);
+    }
+
+    public override T ReadAsPropertyName(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+    {
+        var text = reader.GetString()!;
+        return Check(((JsonConverter<T>)Plain.GetConverter(type)).ReadAsPropertyName(ref reader, type, Plain), text);
+    }
+
+    private T Check(T value, string text) => problem(value, text) is { } message ? throw new InvalidValueException(message) : value;
+
+    public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => JsonSerializer.Serialize(writer, value, Plain);
+}
+
+/// <summary>Enums by name. Several names at once are for [Flags]: of any other enum they would make a value it does not have.</summary>
+internal sealed class EnumConverterFactory : JsonConverterFactory
+{
+    public override bool CanConvert(Type type) => type.IsEnum;
+
+    public override JsonConverter CreateConverter(Type type, JsonSerializerOptions options) =>
+        (JsonConverter)typeof(EnumConverterFactory).GetMethod(nameof(Create), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+            .MakeGenericMethod(type).Invoke(null, null)!;
+
+    private static CheckedConverter<TEnum> Create<TEnum>() where TEnum : struct, Enum
+    {
+        var isFlags = typeof(TEnum).IsDefined(typeof(FlagsAttribute), inherit: false);
+        return new((_, text) => isFlags || !text.Contains(',') ? null : WireReaders.OneOf(typeof(TEnum)));
+    }
 }
 
 /// <summary>Refuses what a database could not store, wherever it is in the input.</summary>

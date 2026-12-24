@@ -115,6 +115,12 @@ public sealed class IllegalCodeTests
     [InlineData("RYK009", "[Module(\"shop\")]", "[Module(\"other\")] public static partial class OtherModule; [Module(\"shop\")]")]
     [InlineData("RYK009", "public interface IClockFace;", "public interface IClockFace; public sealed partial class More(DbContextOptions<More> options) : ModuleDbContext(options);")]
     [InlineData("RYK010", "[Feature(Verb.Post, \"/carts/{id}/items\"), Public]", "[Feature(Verb.Get, \"/carts/{id}/items\"), Public]")]
+    // OpenAPI describes the defaults of a body as JSON, which has no way to write these.
+    [InlineData("RYK010", "IReadOnlyList<Note>? Notes);", "IReadOnlyList<Note>? Notes, DateOnly Last = default);")]
+    [InlineData("RYK010", "IReadOnlyList<Note>? Notes);", "IReadOnlyList<Note>? Notes, double Most = double.PositiveInfinity);")]
+    [InlineData("RYK010", "IReadOnlyList<Note>? Notes);", "IReadOnlyList<Note>? Notes, Part? Part = null); public sealed record Part(float Size = float.NaN);")]
+    // A request could not set it.
+    [InlineData("RYK010", "record Query(CartId Id);", "record Query(CartId Id) { public int? Page { get; init; } }")]
     [InlineData("RYK010", "\"/carts/{id}/items\"", "\"/carts/{cart}/items\"")]
     [InlineData("RYK010", "\"/carts/{id}/items\"", "\"/carts/{id/items\"")]
     [InlineData("RYK010", "\"/carts/{id}/items\"", "\"carts/{id}/items\"")]
@@ -192,6 +198,8 @@ public sealed class IllegalCodeTests
     [InlineData("int? Limit) : Cart(Id)\n    {", "int? Limit) : Cart(Id)\n    {\n        public int Size => Items.Count;\n        public int? Limit { get; init; } = Limit is < 0 ? null : Limit;\n        public int? Most { get => Limit; init => Limit = value; }")]
     [InlineData("cart => cart.Limit > Least", "cart => cart.Rank == Rank.Low || cart.Rank != Rank.High && Rank.High > Rank.Low", "public interface IClockFace;", "public interface IClockFace; public enum Rank { Low, High }", "int? Limit) : Cart(Id)", "int? Limit, Rank Rank) : Cart(Id)", "new Open(id, [], [], null)", "new Open(id, [], [], null, Rank.Low)")]
     [InlineData("public interface IClockFace;", "public interface IClockFace; static class Fine { static Decision<Cart.Open> Add(Cart.Open cart, Item item) { var next = cart.Add(item); next = next.Then(one => one.Add(item)); _ = cart.Add(item); return next; } }")]
+    [InlineData("[Feature(Verb.Get, \"/carts/{id}\"), Public]", "[Feature]", "record Query(CartId Id);", "record Query(CartId Id) { public int? Page { get; init; } }")]
+    [InlineData("record Query(CartId Id);", "record Query(CartId Id, int Page = 1, DateOnly Day = default, double Most = double.PositiveInfinity, float Least = -1.5e-7f, decimal? Rate = 0.10m, Verb? Verb = Ryoiki.Verb.Post, string Text = \"\\\"\\n\") { public int Skip => Page * 10; }")]
     [InlineData("Every = \"01:00:00\"", "Every = \"1.12:30\"", "After = \"1.00:00:00\"", "After = \"23:59:59.5\"")]
     [InlineData("record Shipped(CartId CartId);", "record Shipped(CartId CartId, Uri Link, Version Version, Half Half, char Letter, KeyValuePair<string, int> Pair, ReadOnlyMemory<byte> Bytes, System.Text.Json.JsonElement Json, Spot Spot, Place Place, Marker Marker, Tuple<int, int> Two, NonEmpty<Spot> Spots) { public string? Extra { get; init; } public string Text { get; } = Link.ToString(); }", "public interface IClockFace;", "public interface IClockFace; public readonly record struct Spot(int X, int Y); public sealed record Marker; public sealed class Place(string city) { public string City { get; } = city; public int Length => City.Length; [System.Text.Json.Serialization.JsonIgnore] public int Cache = 0; }")]
     public async Task What_looks_similar_but_is_fine_compiles(params string[] changes) => Assert.Empty(await Compiler.Errors(Change(changes)));

@@ -90,7 +90,8 @@ method that returns the specification, that is used instead, and it can ask for 
 `Handle` takes the message, loaded aggregates, services and a `CancellationToken`, in any order. It returns a `Decision`,
 a tuple of them, a `Result`, a plain value, or nothing. Any of them may be a `Task`.
 
-1. The request is read into the message, collecting every problem into one 400 response.
+1. The request is read into the message, collecting every problem into one 400 response. What it leaves out gets the default
+   of its parameter, if there is one.
 2. `Validate(message)`, if present, returns more `Violation`s for rules across fields.
 3. Policies about the user or the message run, then aggregates load, then policies about a loaded state run.
 4. `Handle` runs. A returned decision is saved: updated if that very aggregate was loaded, otherwise added. So a feature can
@@ -98,6 +99,17 @@ a tuple of them, a `Result`, a plain value, or nothing. Any of them may be a `Ta
 5. Everything commits once.
 6. `Respond(state)`, if present, creates the response. After a tuple it takes every new state, in the same order. Without
    one the endpoint answers 204.
+
+A value means the same in the route, the query string and the body, and there is one way to write it:
+
+| Type | Written as |
+|---|---|
+| Numbers | `1234.5`, without separators for thousands. `NaN` and infinity are refused, because JSON cannot hold them |
+| `DateTimeOffset` | `2027-01-31T12:00:00Z` or `2027-01-31T12:00:00+01:00`. Without an offset it would depend on the server's time zone. In a query string `+` stands for a space, so write `%2B` there |
+| `DateOnly`, `TimeOnly`, `TimeSpan` | `2027-01-31`, `12:30`, `1.00:00:00` for a day. `30` alone would be 30 days and is refused |
+| Enums | One name, in any case. Several only in a body, and only for `[Flags]` |
+
+The message of a feature with a route can only be set through its parameters (RYK010).
 
 A feature with a route says who may call it: one or more `[Require<TPolicy>]`, which must all agree, or `[Public]`. A
 policy about a state is asked about every aggregate loaded in that state. Leaving out both does not compile (RYK012).
