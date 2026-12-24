@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -41,13 +42,17 @@ public static class FeatureEndpoints
         where TResponse : notnull
     {
         var hasBody = verb is "POST" or "PUT" or "PATCH";
+        object[] attributes = [.. declarations.SelectMany(Attributes)];
+        var caching = attributes.OfType<ResponseCacheAttribute>().LastOrDefault() is { } attribute
+            ? new ResponseCaching(attribute, endpoints.ServiceProvider, $"{module}.{feature}")
+            : null;
         var endpoint = endpoints.MapMethods(route, [verb], async http =>
         {
             var reader = await RequestReader.Create(http, hasBody);
             var result = read(reader, out var message)
                 ? await handle(http.RequestServices, message, http.RequestAborted)
                 : new Error.Validation(reader.Violations);
-            await Write(http, result);
+            await Write(http, result, caching);
         });
 
         endpoint.WithName($"{module}.{feature}").WithTags(module);
@@ -60,7 +65,7 @@ public static class FeatureEndpoints
         FeatureDescriptions.Describe<TMessage, TResponse>(endpoint, hasBody);
 
         // The last one of a kind counts, so an attribute replaces what is said above, and that of a feature the one of its module.
-        endpoint.WithMetadata([.. declarations.SelectMany(Attributes)]);
+        endpoint.WithMetadata(attributes);
     }
 
     /// <summary>Some attributes of ASP.NET Core only go on methods.</summary>
@@ -72,7 +77,7 @@ public static class FeatureEndpoints
             .Where(attribute => attribute.GetType().Assembly != typeof(FeatureAttribute).Assembly);
     }
 
-    private static Task Write<TResponse>(HttpContext http, Result<TResponse> result) where TResponse : notnull
+    private static Task Write<TResponse>(HttpContext http, Result<TResponse> result, ResponseCaching? caching) where TResponse : notnull
     {
         if (result.TryGetValue(out Error? error))
         {
@@ -87,6 +92,8 @@ public static class FeatureEndpoints
             return http.Response.WriteAsJsonAsync(problem, problem.GetType(), options: null, "application/problem+json", http.RequestAborted);
         }
 
+        // Not for errors, which may be over a moment later.
+        caching?.Write(http);
         if (result.TryGetValue(out TResponse? response) && response is not Success)
         {
             return http.Response.WriteAsJsonAsync(response, http.RequestAborted);

@@ -98,9 +98,11 @@ Nothing has been published yet. Until 1.0, any version may break.
 - OpenAPI describes the lengths, bounds and patterns of values.
 - Code fixes for RYK002 and RYK012, and a link from every rule to its documentation.
 - The sample has a web interface, a catalog module, and starts with one command through Aspire.
+- `docs/wolverine.md` compares Ryoiki with Wolverine, including what is still missing.
 
 ### Fixed
 
+- `[ResponseCache]` on a feature did nothing, because ASP.NET Core only reads it in controllers. Its headers are written now.
 - Generic types in OpenAPI, such as a `Page<Item>` in two features, shared a name that did not say which `Item` it was about.
 - A state could not have a property named `Position` or `ParentId`, although only the rows of entities have such columns (RYK008).
 - `Min` and `Max` of a `[Value]` were compared as `double`. A `long` or `decimal` slightly above its maximum passed, and a `float`

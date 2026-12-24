@@ -41,6 +41,9 @@ public static partial class Reserve
 One on the feature counts more than the same one on the module, and both count more than what Ryoiki says itself, such as the tag
 with the module's name. The host needs the matching middleware, such as `UseRateLimiter()`.
 
+`[ResponseCache]` writes its headers without any middleware, but not on errors. `[OutputCache]` keeps answers on the server, and
+needs `UseOutputCache()`.
+
 They only protect the endpoint. A feature called from code through its `Handler` never meets them, but it does meet its policies.
 So `[Authorize]` comes on top of a `[Require<TPolicy>]` and does not replace it. Use it for a login challenge, with a 401, or an
 authentication scheme. Next to `[Public]` it is an error (RYK012), because ASP.NET Core would let everyone in.
