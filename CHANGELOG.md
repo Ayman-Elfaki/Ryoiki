@@ -77,6 +77,8 @@ Nothing has been published yet. Until 1.0, any version may break.
 
 ### Fixed
 
+- One decision in a list that the database refused, for example because of a constraint, ended the whole job. It was the first
+  again in the next run, so what came after it was never reached. It is logged and skipped now, and an outage still ends the run.
 - A route constraint with escaped braces, such as `{code:regex(^\d{{3}}$)}`, was refused as malformed.
 - Names like `@event` broke generated code in a `[Load]` and in the methods and keys of a workflow.
 - Two decisions about the same aggregate in one list were both saved, and the second silently undid the first. Only the first

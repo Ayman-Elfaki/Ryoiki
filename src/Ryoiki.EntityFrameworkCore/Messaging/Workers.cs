@@ -29,7 +29,7 @@ internal sealed class PumpWorker<TDb, TPump>(
         while (options.Enabled && !stoppingToken.IsCancellationRequested)
         {
             // Taken before the run, so a commit during it is not missed.
-            var signal = WorkSignal.For(typeof(TDb)).Next;
+            Task? signal = WorkSignal.For(typeof(TDb)).Next;
             try
             {
                 if (await pump.RunOnce(stoppingToken) > 0)
@@ -40,10 +40,12 @@ internal sealed class PumpWorker<TDb, TPump>(
             catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
                 logger.LogError(exception, "The {Pump} of {Database} failed and will try again.", typeof(TPump).Name, typeof(TDb).Name);
-                signal = Task.Delay(Timeout.Infinite, stoppingToken);
+                signal = null;
             }
 
-            await Task.WhenAny(signal, Task.Delay(options.PollInterval, clock, stoppingToken));
+            // After a failure only time helps, not more work.
+            var poll = Task.Delay(options.PollInterval, clock, stoppingToken);
+            await Task.WhenAny(signal ?? poll, poll);
         }
     }
 }

@@ -120,6 +120,29 @@ public static partial class Remind
     }
 }
 
+[Id]
+public readonly partial record struct TimerId;
+
+[Event("boards.timer_set")]
+public sealed partial record TimerSet(TimerId TimerId);
+
+/// <summary>Stays in one state while it is set again, and when its time is over.</summary>
+[Workflow]
+public closed partial record Timer(TimerId Id)
+{
+    [On]
+    public static Decision<Running> Begin(TimerSet set) => new Running(set.TimerId, 1);
+
+    public sealed partial record Running(TimerId Id, int Times) : Timer(Id)
+    {
+        [On]
+        public Decision<Running> Again(TimerSet set) => this with { Times = Times + 1 };
+
+        [On(After = "00:10:00")]
+        public Decision<Running> Ring() => this with { Times = 0 };
+    }
+}
+
 /// <summary>What the batch job decides. Each test supplies its own.</summary>
 public sealed record BatchPlan(Func<IReadOnlyList<Board.Open>, IJobScheduler, IEnumerable<Decision<Board.Open>>> Decide);
 
