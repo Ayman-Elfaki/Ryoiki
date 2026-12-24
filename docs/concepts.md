@@ -402,8 +402,30 @@ A job must finish within its lease (`WorkerOptions.LeaseDuration`, one minute by
 `CancellationToken` is cancelled and it is tried again later, maybe by another worker. The same goes for an event, whose
 handlers share one lease. A handler that used it up goes last the next time, so that the others get their turn.
 
-**Pass the token on.** The jobs of a module run one after another on a host, and so do its events. Work that hangs and does not
-listen to the token holds up everything behind it, until the host is restarted. It is logged as a warning. Work that is
+The jobs of a module run one after another on a host. For work that takes long, or that depends on something slow, name a queue:
+
+```csharp
+[Job("send-campaign", Queue = "messaging")]
+```
+
+A queue runs beside the other jobs of its module, and beside its events. By default it also runs one job after another. The host
+can change that, and the rest of `WorkerOptions` that concerns a single job:
+
+```csharp
+ryoiki.ConfigureWorkers(workers => workers.Queue("messaging", queue =>
+{
+    queue.Parallelism = 4;
+    queue.LeaseDuration = TimeSpan.FromMinutes(5);
+}))
+```
+
+With a `Parallelism` above 1 the jobs of a queue overlap and end in any order, so use it only for jobs that do not depend on each
+other. That is for each host and each module with such jobs. A host claims only as many jobs as it can start at once, so others can take the
+rest. The queue belongs to the job, not to what is stored: when a job moves to another queue, what was queued before goes along, and
+no migration is needed. Events have no queues, because their order matters. A handler that is slow should queue a job.
+
+**Pass the token on.** Work that hangs and does not
+listen to the token holds up everything behind it in its queue, until the host is restarted. It is logged as a warning. Work that is
 only slow, and ignores the token, can still finish.
 
 A job that takes its worker down with it is given up after 16 attempts, like one that fails.

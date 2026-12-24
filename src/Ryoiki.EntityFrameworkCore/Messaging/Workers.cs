@@ -49,3 +49,26 @@ internal sealed class PumpWorker<TDb, TPump>(
         }
     }
 }
+
+/// <summary>Runs the jobs of one queue beside all other work.</summary>
+internal sealed class QueueWorker<TDb>(JobRunner<TDb> runner, WorkerOptions options) : BackgroundService
+    where TDb : ModuleDbContext
+{
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) => options.Enabled ? runner.Serve(stoppingToken) : Task.CompletedTask;
+}
+
+/// <summary>Options for a queue that no job is in, for example because of a typing error, would do nothing without a word.</summary>
+internal sealed class QueueNames(WorkerOptions options, IEnumerable<JobDefinition> jobs, ILogger<QueueNames> logger) : IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        foreach (var queue in options.Queues.Except(jobs.Select(job => job.Queue ?? "")))
+        {
+            logger.LogWarning("ConfigureWorkers sets options for the queue {Queue}, but no job is in it.", queue);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}

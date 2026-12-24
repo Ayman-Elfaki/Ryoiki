@@ -40,7 +40,9 @@ public static class RyoikiBuilderExtensions
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class ModuleRegistration
 {
-    public static void AddModuleDatabase<TDb>(this IServiceCollection services, string module) where TDb : ModuleDbContext
+    /// <param name="queues">The queues that jobs of the module name.</param>
+    public static void AddModuleDatabase<TDb>(this IServiceCollection services, string module, params string[] queues)
+        where TDb : ModuleDbContext
     {
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton(new WorkerOptions());
@@ -58,6 +60,15 @@ public static class ModuleRegistration
 
         AddPump<TDb, OutboxDispatcher<TDb>>(services);
         AddPump<TDb, JobRunner<TDb>>(services);
+        foreach (var queue in queues)
+        {
+            services.AddKeyedSingleton(queue, (provider, _) => ActivatorUtilities.CreateInstance<JobRunner<TDb>>(provider, queue));
+            services.AddSingleton<IModulePump>(provider => provider.GetRequiredKeyedService<JobRunner<TDb>>(queue));
+            services.AddSingleton<IHostedService>(provider => new QueueWorker<TDb>(
+                provider.GetRequiredKeyedService<JobRunner<TDb>>(queue), provider.GetRequiredService<WorkerOptions>()));
+        }
+
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, QueueNames>());
     }
 
     private static void AddPump<TDb, TPump>(IServiceCollection services)

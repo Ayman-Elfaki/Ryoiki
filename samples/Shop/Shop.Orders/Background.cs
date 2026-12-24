@@ -40,8 +40,11 @@ public static partial class FollowPriceChange
         RepriceDrafts.Enqueue(jobs, new RepriceDrafts.Args(changed.Sku, changed.Price), clock.GetUtcNow());
 }
 
-/// <summary>Finds only drafts that still have another price. A full batch means there may be more, so it runs again.</summary>
-[Job("reprice-drafts")]
+/// <summary>
+/// Finds only drafts that still have another price. A full batch means there may be more, so it runs again. There may be very
+/// many, and payments must not wait for them, so it has a queue of its own.
+/// </summary>
+[Job("reprice-drafts", Queue = "bulk")]
 public static partial class RepriceDrafts
 {
     private const int Batch = 100;

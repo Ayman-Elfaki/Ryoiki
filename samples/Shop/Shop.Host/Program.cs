@@ -28,6 +28,9 @@ builder.Services.AddRyoiki(ryoiki => ryoiki
     {
         workers.KeepDone = TimeSpan.FromDays(7);
         workers.MaxAttempts = builder.Configuration.GetValue("Workers:MaxAttempts", workers.MaxAttempts);
+
+        // Still one at a time: of two new prices for a product, the later one has to win.
+        workers.Queue("bulk", bulk => bulk.LeaseDuration = TimeSpan.FromMinutes(5));
     }));
 
 // Whatever is registered after AddRyoiki replaces its default.

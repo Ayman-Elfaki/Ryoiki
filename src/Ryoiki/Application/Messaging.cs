@@ -40,12 +40,14 @@ public interface IEventTransport
 }
 
 /// <summary>Background work known to a module. Registered by generated code.</summary>
+/// <param name="Queue">See <see cref="JobAttribute.Queue"/>.</param>
 public sealed record JobDefinition(
     string Module,
     string Name,
     string? Cron,
     TimeSpan? Every,
-    Func<IServiceProvider, string?, CancellationToken, Task<Delivery>> Run);
+    Func<IServiceProvider, string?, CancellationToken, Task<Delivery>> Run,
+    string? Queue = null);
 
 /// <summary>Queues background work in the current unit of work, so it is scheduled only if the commit succeeds.</summary>
 public interface IJobScheduler

@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Npgsql;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
 using Ryoiki.EntityFrameworkCore;
@@ -325,16 +326,21 @@ internal sealed class BoardApp : IAsyncDisposable
 
     public static async Task<BoardApp> Start(
         Postgres postgres, BatchPlan? plan = null, Action<DbContextOptionsBuilder>? options = null,
-        Action<NpgsqlDbContextOptionsBuilder>? database = null)
+        Action<NpgsqlDbContextOptionsBuilder>? database = null, HoldPlan? hold = null, Action<WorkerOptions>? workers = null)
     {
         var connection = await postgres.CreateDatabase();
-        var services = new ServiceCollection().AddLogging().AddSingleton(plan ?? new BatchPlan((_, _) => []));
+        var services = new ServiceCollection().AddLogging().AddSingleton(plan ?? new BatchPlan((_, _) => []))
+            .AddSingleton(hold ?? new HoldPlan((_, _) => Task.CompletedTask));
         BoardsModule.ConfigureServices(services);
         new RyoikiBuilder(services).UseDatabase((builder, _) =>
         {
             builder.UseNpgsql(connection, database);
             options?.Invoke(builder);
-        }).ConfigureWorkers(options => options.Enabled = false);
+        }).ConfigureWorkers(options =>
+        {
+            options.Enabled = false;
+            workers?.Invoke(options);
+        });
         var app = new BoardApp(connection, services.BuildServiceProvider());
         await app.In(async provider =>
         {
@@ -343,6 +349,26 @@ internal sealed class BoardApp : IAsyncDisposable
         });
         return app;
     }
+
+    /// <summary>Everything that is due, by hand.</summary>
+    public Task<int> RunDueWork() => _services.RunDueWork(TestContext.Current.CancellationToken);
+
+    /// <summary>Starts the workers, as a host does.</summary>
+    public async Task Start()
+    {
+        foreach (var worker in _services.GetServices<IHostedService>())
+        {
+            await worker.StartAsync(TestContext.Current.CancellationToken);
+        }
+    }
+
+    public Task Stop() => Task.WhenAll(_services.GetServices<IHostedService>().Select(worker => worker.StopAsync(CancellationToken.None)));
+
+    public Task Enqueue(Action<IJobScheduler> enqueue) => In(async services =>
+    {
+        enqueue(services.GetRequiredKeyedService<IJobScheduler>("boards"));
+        return await services.GetRequiredKeyedService<IUnitOfWork>("boards").Commit(TestContext.Current.CancellationToken);
+    });
 
     public async Task<T> In<T>(Func<IServiceProvider, Task<T>> work)
     {
