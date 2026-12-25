@@ -34,6 +34,9 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
     /// <summary>What happened to child entities since the last commit.</summary>
     internal ChildRows Children => field ??= new ChildRows(this);
 
+    /// <summary>What a <see cref="CompiledQuery{TQuery}"/> depends on besides the model.</summary>
+    internal object QueryOptions => field ??= CompiledQuery.OptionsOf(this);
+
     protected abstract void ConfigureRows(ModelBuilder builder);
 
     /// <summary>The workflows that are deleted some time after they have ended.</summary>
@@ -77,6 +80,29 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
     /// </summary>
     private async Task Save(CancellationToken cancellationToken)
     {
+        // With entities of the application's own in the model, everything stays as EF Core does it: anyone can change them, even
+        // right before they are saved. Only generated code changes rows, so it is known where to look, and once is enough.
+        var tracker = ChangeTracker;
+        if (!tracker.AutoDetectChangesEnabled || HasOthers(Model))
+        {
+            await SaveDetected(cancellationToken);
+            return;
+        }
+
+        Children.DetectChanges();
+        tracker.AutoDetectChangesEnabled = false;
+        try
+        {
+            await SaveDetected(cancellationToken);
+        }
+        finally
+        {
+            tracker.AutoDetectChangesEnabled = true;
+        }
+    }
+
+    private async Task SaveDetected(CancellationToken cancellationToken)
+    {
         // Inside a transaction of the caller nothing is committed yet, and only the caller can try again.
         var strategy = Database.CreateExecutionStrategy();
         if (Database.CurrentTransaction is not null || Database.GetEnlistedTransaction() is not null || Transaction.Current is not null)
@@ -88,14 +114,14 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
             return;
         }
 
-        if (_changes.Count == 0 && (!strategy.RetriesOnFailure || !ChangeTracker.HasChanges()))
+        // Something that nobody else can have saved. An inbox row would not do: another worker may handle the same event.
+        var queued = strategy.RetriesOnFailure || _changes.Count > 0 ? ChangeTracker.GetEntriesForState<QueueRow>(added: true).FirstOrDefault()?.Entity : null;
+        if (_changes.Count == 0 && (!strategy.RetriesOnFailure || (queued is null && !ChangeTracker.HasChanges())))
         {
             await SaveChangesAsync(cancellationToken);
             return;
         }
 
-        // Something that nobody else can have saved. An inbox row would not do: another worker may handle the same event.
-        var queued = ChangeTracker.Entries<QueueRow>().FirstOrDefault(entry => entry.State == EntityState.Added)?.Entity;
         var marker = queued is not null || !strategy.RetriesOnFailure ? null : new WorkKey
         {
             Scope = CommitScope,
@@ -279,7 +305,14 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
     private string? Context => this.GetService<IDbContextOptions>().FindExtension<CoreOptionsExtension>()?.ApplicationServiceProvider
         ?.GetService<WorkContext>()?.Store();
 
-    private IEnumerable<EntityEntry<JobRow>> AddedJobs() => ChangeTracker.Entries<JobRow>().Where(entry => entry.State == EntityState.Added);
+    private IEnumerable<EntityEntry<JobRow>> AddedJobs() => ChangeTracker.GetEntriesForState<JobRow>(added: true);
+
+    /// <summary>Whether the model has entities that are neither generated nor Ryoiki's own.</summary>
+    private static bool HasOthers(IModel model) => model.GetOrAddRuntimeAnnotationValue(
+        "Ryoiki:HasOthers",
+        static model => model!.GetEntityTypes().Any(entity =>
+            !entity.ClrType.IsAssignableTo(typeof(IRow)) && entity.ClrType.Assembly != typeof(ModuleDbContext).Assembly),
+        model);
 
     /// <summary>
     /// A version 7 GUID that also sorts in the order of this unit of work. Everything one decision raises has the same

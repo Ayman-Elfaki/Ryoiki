@@ -1,7 +1,9 @@
 using System.ComponentModel;
+using System.Linq.Expressions;
 using System.Transactions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
+using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.Extensions.Logging;
 using IsolationLevel = System.Data.IsolationLevel;
 
@@ -17,13 +19,15 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
     where TRow : class, IAggregateRow
     where TMapper : IRowMapper<TAggregate, TId, TRow>
 {
+    private static readonly CompiledQuery<Func<TDb, TId, CancellationToken, Task<TRow?>>> ById = new(CompileById);
+
     /// <summary>The version that each loaded instance shows. The row itself moves on when something else commits it.</summary>
     private readonly Dictionary<TAggregate, long> _versions = new(ReferenceEqualityComparer.Instance);
 
     /// <inheritdoc cref="IWorkflowStore{TWorkflow,TId}.Trigger"/>
     public string? Trigger { get; set; }
 
-    private IQueryable<TRow> Rows => TMapper.Include(db.Set<TRow>()).AsTracking();
+    private IQueryable<TRow> Rows => RowsOf(db);
 
     public async Task<TAggregate?> Find(TId id, CancellationToken cancellationToken) =>
         await FindRow(id, cancellationToken) is { } row ? ToDomain(row) : null;
@@ -90,6 +94,7 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
         var id = accepted.State.State.Id;
         var row = Loaded(id)?.Entity ?? throw new InvalidOperationException(
             $"{typeof(TAggregate).Name} {id} was not loaded in this unit of work, so it cannot be removed.");
+        db.Children.Touches(row);
         TMapper.Release(row, db.Children);
         db.Set<TRow>().Remove(row);
         Publish(accepted.Events, clock.GetUtcNow());
@@ -128,7 +133,7 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
             $"{typeof(TAggregate).Name} {aggregate.Id} was not loaded in this unit of work, so its version is not known.");
 
     protected Task<TRow?> FindRow(TId id, CancellationToken cancellationToken) =>
-        AtOnce(token => Rows.SingleOrDefaultAsync(TMapper.HasId(id), token), cancellationToken);
+        AtOnce(token => ById.For(db)(db, id, token), cancellationToken);
 
     /// <summary>
     /// Lets several queries see the same moment. Otherwise someone could save between them, and the children would belong to
@@ -167,7 +172,30 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
             },
             cancellationToken);
 
-        IEnumerable<object> Tracked() => db.ChangeTracker.Entries().Select(entry => entry.Entity);
+        IEnumerable<object> Tracked() => db.ChangeTracker
+            .GetEntriesForState(added: true, modified: true, deleted: true, unchanged: true).Select(entry => entry.Entity);
+    }
+
+    private static IQueryable<TRow> RowsOf(DbContext db) => TMapper.Include(db.Set<TRow>()).AsTracking();
+
+    /// <summary>Written by hand, because an expression cannot call the mapper.</summary>
+    private static Func<TDb, TId, CancellationToken, Task<TRow?>> CompileById(ModuleDbContext first)
+    {
+        var db = Expression.Parameter(typeof(TDb), "db");
+        var id = Expression.Parameter(typeof(TId), "id");
+        var token = Expression.Parameter(typeof(CancellationToken), "token");
+        var key = TMapper.Id;
+        var rows = new AnyDatabase(Expression.Call(db, nameof(DbContext.Set), [typeof(TRow)])).Visit(RowsOf(first).Expression);
+        var row = Expression.Call(
+            typeof(Queryable), nameof(Queryable.SingleOrDefault), [typeof(TRow)], rows,
+            Expression.Quote(Expression.Lambda<Func<TRow, bool>>(Expression.Equal(key.Body, id), key.Parameters)));
+        return EF.CompileAsyncQuery(Expression.Lambda<Func<TDb, TId, CancellationToken, TRow?>>(row, db, id, token));
+    }
+
+    /// <summary>Takes the database that a query was written with out of it.</summary>
+    private sealed class AnyDatabase(Expression rows) : ExpressionVisitor
+    {
+        protected override Expression VisitExtension(Expression node) => node is EntityQueryRootExpression ? rows : base.VisitExtension(node);
     }
 
     private static PropertyEntry<TRow, long> Version(EntityEntry<TRow> row) => row.Property<long>(nameof(IAggregateRow.Version));
@@ -175,7 +203,7 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
     private TAggregate ToDomain(TRow row)
     {
         var aggregate = TMapper.ToDomain(row);
-        _versions[aggregate] = Version(db.Entry(row)).OriginalValue;
+        _versions[aggregate] = Version(db.Children.Undetected(() => db.Entry(row))).OriginalValue;
         return aggregate;
     }
 
@@ -195,7 +223,8 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
         var now = clock.GetUtcNow();
         var previous = row.State;
         var isNew = row.Version == 0;
-        var deadlines = row is IWorkflowRow && !isNew ? Deadlines(TMapper.ToDomain(row)) : [];
+        var deadlines = TMapper.HasDeadlines && row is IWorkflowRow && !isNew ? Deadlines(TMapper.ToDomain(row)) : [];
+        db.Children.Touches(row);
         TMapper.Apply(row, decision.State, db.Children);
         if (row is IStampedRow stamped)
         {

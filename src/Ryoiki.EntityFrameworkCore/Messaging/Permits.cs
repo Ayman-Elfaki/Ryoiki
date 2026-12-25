@@ -5,6 +5,10 @@ namespace Ryoiki.EntityFrameworkCore;
 /// <summary>Counts what starts in a queue with a <see cref="RateLimit"/>, for all hosts together.</summary>
 internal sealed class Permits(TimeProvider clock)
 {
+    private static readonly CompiledQuery<Func<ModuleDbContext, string, CancellationToken, Task<WorkLimit?>>> ByName = new(
+        static _ => EF.CompileAsyncQuery((ModuleDbContext db, string name, CancellationToken token) =>
+            db.Set<WorkLimit>().AsNoTracking().FirstOrDefault(row => row.Name == name)));
+
     /// <summary>As ticks, because several jobs can find out at the same time.</summary>
     private long _until;
 
@@ -21,7 +25,7 @@ internal sealed class Permits(TimeProvider clock)
         while (true)
         {
             var now = clock.GetUtcNow();
-            if (await db.Set<WorkLimit>().AsNoTracking().FirstOrDefaultAsync(row => row.Name == name, cancellationToken) is not { } used)
+            if (await ByName.For(db)(db, name, cancellationToken) is not { } used)
             {
                 await db.TryAdd(new WorkLimit { Name = name, Since = now }, cancellationToken);
                 continue;

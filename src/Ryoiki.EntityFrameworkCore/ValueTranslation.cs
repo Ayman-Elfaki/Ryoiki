@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -14,17 +15,19 @@ internal sealed class ValueTranslation : IQueryExpressionInterceptor
     /// <summary>One for all, because EF Core keeps a set of its services per interceptor.</summary>
     public static readonly ValueTranslation Instance = new();
 
+    private static readonly ConcurrentDictionary<Type, Type?> Primitives = new();
+
     public Expression QueryCompilationStarting(Expression queryExpression, QueryExpressionEventData eventData) =>
         new Visitor().Visit(queryExpression);
 
     /// <summary>What a value object or an ID is stored as, or null if the type is neither.</summary>
-    public static Type? Primitive(Type type) => type.GetInterfaces().Where(contract => contract.IsGenericType)
+    public static Type? Primitive(Type type) => Primitives.GetOrAdd(type, static type => type.GetInterfaces().Where(contract => contract.IsGenericType)
         .Select(contract => contract.GetGenericTypeDefinition() switch
         {
             var definition when definition == typeof(IValue<,>) => contract.GetGenericArguments()[1],
             var definition when definition == typeof(IId<>) => typeof(Guid),
             _ => null,
-        }).FirstOrDefault(primitive => primitive is not null);
+        }).FirstOrDefault(primitive => primitive is not null));
 
     private sealed class Visitor : ExpressionVisitor
     {

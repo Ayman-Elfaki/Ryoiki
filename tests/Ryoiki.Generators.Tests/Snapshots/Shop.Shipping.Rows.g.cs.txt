@@ -33,8 +33,6 @@ internal sealed class ShippingRowMapper : global::Ryoiki.EntityFrameworkCore.IRo
 {
     public static global::System.Linq.Expressions.Expression<global::System.Func<ShippingRow, global::Shop.CartId>> Id => row => row.Id;
 
-    public static global::System.Linq.Expressions.Expression<global::System.Func<ShippingRow, bool>> HasId(global::Shop.CartId id) => row => row.Id == id;
-
     public static ShippingRow Create(global::Shop.CartId id) => new() { Id = id };
 
     public static global::System.Linq.IQueryable<ShippingRow> Include(global::System.Linq.IQueryable<ShippingRow> rows) =>

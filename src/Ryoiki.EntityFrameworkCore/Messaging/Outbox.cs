@@ -166,6 +166,10 @@ public sealed class InProcessTransport(
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class Inbox
 {
+    private static readonly CompiledQuery<Func<ModuleDbContext, Guid, string, CancellationToken, Task<InboxRow?>>> ByEvent = new(
+        static _ => EF.CompileAsyncQuery((ModuleDbContext db, Guid id, string handler, CancellationToken token) =>
+            db.Set<InboxRow>().AsNoTracking().FirstOrDefault(row => row.EventId == id && row.Handler == handler)));
+
     /// <summary>Runs the handler unless it already processed this event, and commits its changes with the proof.</summary>
     /// <param name="wrap">
     /// Puts behaviors around the handler and the commit. They are not asked about an event that is already handled, which comes
@@ -218,8 +222,7 @@ public static class Inbox
 
     internal static async Task<Delivery?> Known(ModuleDbContext db, EventEnvelope envelope, string handler, CancellationToken cancellationToken)
     {
-        var row = await db.Set<InboxRow>().AsNoTracking()
-            .FirstOrDefaultAsync(row => row.EventId == envelope.Id && row.Handler == handler, cancellationToken);
+        var row = await ByEvent.For(db)(db, envelope.Id, handler, cancellationToken);
         if (row is null)
         {
             return null;

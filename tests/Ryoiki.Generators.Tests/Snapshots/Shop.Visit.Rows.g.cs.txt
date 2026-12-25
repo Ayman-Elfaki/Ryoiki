@@ -52,8 +52,6 @@ internal sealed class VisitRowMapper : global::Ryoiki.EntityFrameworkCore.IRowMa
 {
     public static global::System.Linq.Expressions.Expression<global::System.Func<VisitRow, global::Shop.CartId>> Id => row => row.Id;
 
-    public static global::System.Linq.Expressions.Expression<global::System.Func<VisitRow, bool>> HasId(global::Shop.CartId id) => row => row.Id == id;
-
     public static VisitRow Create(global::Shop.CartId id) => new() { Id = id };
 
     public static global::System.Linq.IQueryable<VisitRow> Include(global::System.Linq.IQueryable<VisitRow> rows) =>
@@ -85,6 +83,8 @@ internal sealed class VisitRowMapper : global::Ryoiki.EntityFrameworkCore.IRowMa
                 break;
         }
     }
+
+    public static bool HasDeadlines => false;
 
     public static global::System.Collections.Generic.IReadOnlyList<global::Ryoiki.EntityFrameworkCore.StateTimeout> Timeouts(global::Shop.Visit aggregate) => aggregate switch
     {

@@ -77,7 +77,7 @@ internal sealed class BenchHost : IAsyncDisposable
     /// <summary>What was handled in this process before this host.</summary>
     public int Offset { get; set; }
 
-    public static async Task<BenchHost> Create(bool hasDatabase = true, Action<WorkerOptions>? workers = null)
+    public static async Task<BenchHost> Create(bool hasDatabase = true, Action<WorkerOptions>? workers = null, bool retries = false)
     {
         var connection = hasDatabase ? await Server.CreateDatabase() : "Host=nowhere";
         var builder = WebApplication.CreateSlimBuilder();
@@ -86,7 +86,7 @@ internal sealed class BenchHost : IAsyncDisposable
         BenchModule.ConfigureServices(builder.Services);
         BenchHost? host = null;
         new RyoikiBuilder(builder.Services)
-            .UseDatabase((options, _) => options.UseNpgsql(connection).AddInterceptors(host!.Sql))
+            .UseDatabase((options, _) => options.UseNpgsql(connection, npgsql => (retries ? npgsql.EnableRetryOnFailure() : npgsql).CommandTimeout(30)).AddInterceptors(host!.Sql))
             .ConfigureWorkers(options =>
             {
                 options.Enabled = false;

@@ -23,6 +23,12 @@ public sealed class ChildRows
     /// <summary>The lists that already match their entities.</summary>
     private readonly HashSet<object> _synced = new(ReferenceEqualityComparer.Instance);
 
+    /// <summary>The rows that may have changed, each after its parent.</summary>
+    private readonly List<IRow> _touched = [];
+
+    /// <summary>How many rows EF Core knew when they were last counted. It only decides what is faster, so it need not be exact.</summary>
+    private int? _tracked;
+
     internal ChildRows(ModuleDbContext db)
     {
         _db = db;
@@ -71,6 +77,39 @@ public sealed class ChildRows
         }
     }
 
+    internal void Touches(IRow row) => _touched.Add(row);
+
+    /// <summary>
+    /// Has EF Core look for changes. It would look at everything it tracks, for each of many decisions that commit one by one. But for a
+    /// single row it also looks at the parent with all of its children, so with many of them everything at once is faster.
+    /// </summary>
+    internal void DetectChanges()
+    {
+        var tracker = _db.ChangeTracker;
+        var effort = (long)_touched.Count * _touched.Count;
+        if (!(effort < _tracked))
+        {
+            // Something may have been loaded since then.
+            _tracked = tracker.GetEntriesForState(added: true, modified: true, deleted: true, unchanged: true).Count();
+        }
+
+        if (_moved.Count > 0 || effort >= _tracked)
+        {
+            tracker.DetectChanges();
+            return;
+        }
+
+        Undetected(() =>
+        {
+            foreach (var row in _touched)
+            {
+                _db.Entry((object)row).DetectChanges();
+            }
+
+            return true;
+        });
+    }
+
     internal void Synced(object rows) => _synced.Add(rows);
 
     /// <summary>Whether every row has left its old parent can only be known when all decisions are staged.</summary>
@@ -87,6 +126,7 @@ public sealed class ChildRows
         _moved.Clear();
         _created.Clear();
         _synced.Clear();
+        _touched.Clear();
     }
 
     private object? FormerList<TRow>(EntityEntry<TRow> entry) where TRow : class
