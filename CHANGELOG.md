@@ -82,7 +82,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 - A 409 from `[Load]` no longer names the state of the aggregate. The log does.
 - A `[Load]` parameter that may be null, such as `[Load] Order.Draft? order`, is null if there is none. It used to answer 404 all the same.
 - `IAggregateStore` has new methods `Save`, `Guard`, `IsAt` and `Remove`, and `ICurrentUser` a new method `Claims`. Own implementations need
-  them. `IModulePump` is in the package and namespace `Ryoiki` now. `IRowMapper.Timeouts` takes the state instead of its name.
+  them. `IModulePump` and `QueueStatus` are in the package and namespace `Ryoiki` now. `IRowMapper.Timeouts` takes the state instead of its name.
 - Attributes of ASP.NET Core on a feature, its `Handle` method or its module, such as `[Authorize]`, `[EnableRateLimiting]` or
   `[RequestSizeLimit]`, take effect. They compiled and did nothing. `[Public]` next to `[Authorize]` is an error (RYK012).
 

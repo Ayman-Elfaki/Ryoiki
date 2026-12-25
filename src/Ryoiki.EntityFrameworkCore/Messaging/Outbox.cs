@@ -29,27 +29,10 @@ public sealed class OutboxDispatcher<TDb>(
         HasSecret = row.Secret is not null,
     };
 
-    /// <summary>All events of a module share it, because what happened to one thing can be told by several events. No job has this name.</summary>
-    private const string AllEvents = "*events";
+    /// <summary>All events of a module share a scope, because what happened to one thing can be told by several events. No job has this name.</summary>
+    private static readonly KeyRules AllEvents = new("*events", null, null, null);
 
-    private protected override string? LockScope(TDb db, OutboxRow row) => row.Key is null ? null : AllEvents;
-
-    private protected override IQueryable<OutboxRow> InTurn(TDb db, IQueryable<OutboxRow> rows, DateTimeOffset now, bool alone)
-    {
-        var events = db.Set<OutboxRow>();
-        return rows.Where(row => row.Key == null || !events.Any(other =>
-            other.Key == row.Key && other.DoneAt == null && other.DeadAt == null
-            && (other.Attempts > 0 || other.DueAt <= now)
-            && (other.CreatedAt < row.CreatedAt || (other.CreatedAt == row.CreatedAt && other.Id.CompareTo(row.Id) < 0))
-            && (alone || other.DueAt > now || other.LeaseUntil > now
-                || other.DueAt > row.DueAt || (other.DueAt == row.DueAt && other.Id.CompareTo(row.Id) > 0))));
-    }
-
-    private protected override IQueryable<OutboxRow> Unlocked(TDb db, IQueryable<OutboxRow> rows, DateTimeOffset now)
-    {
-        var locks = db.Set<WorkLock>();
-        return rows.Where(row => row.Key == null || !locks.Any(held => held.Scope == AllEvents && held.Key == row.Key && held.LeaseUntil > now));
-    }
+    private protected override KeyRules Keys(TDb db) => AllEvents;
 
     protected override async Task<int> DeleteDone(TDb db, DateTimeOffset before, int max, CancellationToken cancellationToken) =>
         Math.Max(

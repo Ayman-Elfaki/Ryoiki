@@ -62,21 +62,8 @@ public abstract class LeasedQueue<TDb, TRow>(
     /// <summary>The event that tells others that a row is dead. Saved together with that.</summary>
     private protected virtual IEvent? GaveUp(TDb db, TRow row, Failure failure) => null;
 
-    /// <summary>
-    /// What the key of a row is unique in, if work with the same key must not overlap. Null if this row has none, or if that does not
-    /// matter.
-    /// </summary>
-    private protected virtual string? LockScope(TDb db, TRow row) => null;
-
-    /// <summary>Without those that come after other open work with the same key that has already started or is due.</summary>
-    /// <param name="alone">
-    /// Whether that also goes for earlier work that would be claimed together with them and run before them. A worker that runs one after
-    /// another takes both.
-    /// </param>
-    private protected virtual IQueryable<TRow> InTurn(TDb db, IQueryable<TRow> rows, DateTimeOffset now, bool alone) => rows;
-
-    /// <summary>Without those whose key is locked.</summary>
-    private protected virtual IQueryable<TRow> Unlocked(TDb db, IQueryable<TRow> rows, DateTimeOffset now) => rows;
+    /// <summary>What the keys of the rows mean. Nothing if not set.</summary>
+    private protected virtual KeyRules Keys(TDb db) => KeyRules.None;
 
     /// <summary>How long a row may run.</summary>
     private protected virtual TimeSpan LeaseOf(TDb db, TRow row) => _settings.LeaseDuration;
@@ -448,6 +435,41 @@ public abstract class LeasedQueue<TDb, TRow>(
         var ids = rows.Select(row => row.Id).ToArray();
         var tokens = rows.Select(row => row.LeaseToken).Distinct().ToArray();
         return db.Set<TRow>().Where(row => ids.Contains(row.Id) && row.LeaseToken != null && tokens.Contains(row.LeaseToken));
+    }
+
+    /// <summary>What the key of a row is locked in, if work with the same key must not overlap. Null if this row has none, or if that does not matter.</summary>
+    private string? LockScope(TDb db, TRow row)
+    {
+        // The name of a job can have any length. One that is too long is only not found when rows are claimed.
+        var keys = Keys(db);
+        return row.Key is null || keys.Locked?.Contains(row.Name) == false ? null : keys.Scope ?? JobKey.Of(row.Name);
+    }
+
+    /// <summary>Without those that come after other open work with the same key that has already started or is due.</summary>
+    /// <param name="alone">
+    /// Whether that also goes for earlier work that would be claimed together with them and run before them. A worker that runs one after
+    /// another takes both.
+    /// </param>
+    private IQueryable<TRow> InTurn(TDb db, IQueryable<TRow> rows, DateTimeOffset now, bool alone)
+    {
+        // What is null is not in the SQL at all, so events are only compared by their key.
+        var (_, _, ordered, batched) = Keys(db);
+        var all = db.Set<TRow>();
+        return ordered is [] ? rows : rows.Where(row => row.Key == null || (ordered != null && !ordered.Contains(row.Name)) || !all.Any(other =>
+            (ordered == null || other.Name == row.Name) && other.Key == row.Key && other.DoneAt == null && other.DeadAt == null
+            && (other.Attempts > 0 || other.DueAt <= now)
+            && (other.CreatedAt < row.CreatedAt || (other.CreatedAt == row.CreatedAt && other.Id.CompareTo(row.Id) < 0))
+            && (alone || (batched != null && batched.Contains(row.Name)) || other.DueAt > now || other.LeaseUntil > now
+                || other.DueAt > row.DueAt || (other.DueAt == row.DueAt && other.Id.CompareTo(row.Id) > 0))));
+    }
+
+    /// <summary>Without those whose key is locked.</summary>
+    private IQueryable<TRow> Unlocked(TDb db, IQueryable<TRow> rows, DateTimeOffset now)
+    {
+        var (scope, locked, _, _) = Keys(db);
+        var locks = db.Set<WorkLock>();
+        return locked is [] ? rows : rows.Where(row => row.Key == null || (locked != null && !locked.Contains(row.Name)) || !locks.Any(held =>
+            held.Scope == (scope ?? row.Name) && held.Key == row.Key && held.LeaseUntil > now));
     }
 
     /// <summary>

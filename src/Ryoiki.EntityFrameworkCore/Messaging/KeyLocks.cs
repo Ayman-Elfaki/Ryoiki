@@ -3,6 +3,16 @@ using Microsoft.Extensions.Logging;
 
 namespace Ryoiki.EntityFrameworkCore;
 
+/// <summary>What the keys of a queue mean. Each list has the names of the work that it is about, and is null if it is about all of it.</summary>
+/// <param name="Scope">What keys are unique in, or null if that is the name of the work.</param>
+/// <param name="Locked">Work that must not overlap if it has the same key.</param>
+/// <param name="Ordered">Work that also runs in order then.</param>
+/// <param name="Batched">Ordered work of which several run at once, so that none may be claimed together with an earlier one. Null if there is none.</param>
+internal sealed record KeyRules(string? Scope, string[]? Locked, string[]? Ordered, string[]? Batched)
+{
+    public static KeyRules None { get; } = new(null, [], [], null);
+}
+
 /// <summary>Locks that all hosts see, and that end by themselves if their host dies.</summary>
 internal sealed class KeyLocks(ILogger logger)
 {
