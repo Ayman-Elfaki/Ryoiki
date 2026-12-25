@@ -41,6 +41,20 @@ internal static class Symbols
         type is { IsAbstract: false, BaseType: { Name: "ModuleDbContext", ContainingNamespace: var ns } }
         && ns.ToDisplayString() == "Ryoiki.EntityFrameworkCore";
 
+    /// <summary>Whether it is a class that the generator has made for a table.</summary>
+    public static bool IsRow(this ITypeSymbol type)
+    {
+        foreach (var contract in type.AllInterfaces)
+        {
+            if (contract.Name == "IRow" && contract.ContainingNamespace.ToDisplayString() == "Ryoiki.EntityFrameworkCore")
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static bool IsAggregate(this ITypeSymbol type) => type.Has("AggregateAttribute") || type.Has("WorkflowAttribute");
 
     /// <summary>The aggregate that a state belongs to, or the aggregate itself.</summary>

@@ -36,6 +36,14 @@ flowchart TB
 That is an EF Core `DbContext`. Each module has one. You do not list the tables, because the generator knows the aggregates of the project. `OnRowsConfigured` is for
 what it cannot know, such as an index.
 
+If there is more to say, write a class for each row instead, as in any project with EF Core. This one is from the [restaurant](../../samples/Restaurant/README.md):
+
+<div class="code-label">You write</div>
+
+[!code-csharp[](~/generated/waitlist-configuration.cs)]
+
+Nobody has to register it. The generator finds it and applies it after its own mapping.
+
 ## The rows
 
 <div class="code-label generated">Ryoiki generates, for <code>Order</code></div>

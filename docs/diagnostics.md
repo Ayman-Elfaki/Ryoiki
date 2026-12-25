@@ -53,6 +53,8 @@ Among others, it reports:
 - a message or response with two properties whose names differ only in case, such as `UserID` and `UserId`;
 - a feature, handler, job, aggregate, policy or `[Service]` that is generic, private or named like a keyword, or whose message or
   response is private, because generated code could not name it;
+- an `IEntityTypeConfiguration` of a generated row that is private, generic, a record or a struct, has no public or internal constructor without
+  parameters, or configures several entities, because generated code could not apply it;
 - a behavior, on the feature, handler, job or workflow or its module, that is private or whose constraints the message or response does not meet;
 - a behavior attribute whose behaviors are all for something else, such as one with an outcome of `Delivery` on a feature, because it would never run;
 - a `Validate` that is there twice, does not take the message once, returns anything but violations, or takes a `[Load]`, an `IJobScheduler`, an `IUnitOfWork`

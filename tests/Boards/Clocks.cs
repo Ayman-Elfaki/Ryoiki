@@ -1,3 +1,5 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Ryoiki;
 
 namespace Boards;
@@ -15,6 +17,17 @@ public closed partial record Clock(ClockId Id)
     public static Decision<Stopped> Stop(ClockId id, DateTime at, DateTime? maybe, Stamp stamp, DateTime wall) => new Stopped(id, at, maybe, stamp, wall);
 
     public sealed partial record Stopped(ClockId Id, DateTime At, DateTime? Maybe, Stamp Stamp, DateTime Wall) : Clock(Id);
+}
+
+internal sealed class ClockConfiguration : IEntityTypeConfiguration<ClockRow>
+{
+    public void Configure(EntityTypeBuilder<ClockRow> clock)
+    {
+        clock.Property(row => row.Wall).HasColumnType("timestamp");
+
+        // The database class has another name for it, and the last word.
+        clock.Property(row => row.Maybe).HasColumnName("perhaps").HasComment("May be missing.");
+    }
 }
 
 [Id]

@@ -53,7 +53,7 @@ Each attribute has its own way through the generator:
 | `[Aggregate]` | `X.Aggregate.g.cs`, `X.Rows.g.cs` | Equality, and the table with both directions of the mapping |
 | `[Workflow]` | The same, and `X.Workflow.g.cs` | What to do with each event and each timeout |
 | `[Feature]`, `[On]`, `[Job]` | `X.Handler.g.cs` | Load, check, call `Handle`, save, answer |
-| The database class | `X.Database.g.cs` | The tables, and `Reads` |
+| The database class | `X.Database.g.cs` | The tables, your configurations of rows, and `Reads` |
 | `[Module]` | `X.Module.g.cs` | Registration of everything in the project |
 | `[assembly: RyoikiHost]` | `Ryoiki.Host.g.cs` | Registration of every module |
 
@@ -62,6 +62,7 @@ The first ones look at a single type. A module needs to know about all of them, 
 ```mermaid
 flowchart TD
     A["Aggregates"] --> DB["Database"]
+    C["Configurations of rows"] --> DB
     A --> MOD["Module"]
     H["Features, handlers, jobs"] --> MOD
     S["Services"] --> MOD

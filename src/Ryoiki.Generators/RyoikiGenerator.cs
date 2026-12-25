@@ -73,11 +73,14 @@ public sealed class RyoikiGenerator : IIncrementalGenerator
         context.RegisterSourceOutput(handlers.SelectMany(static (all, _) => all).Combine(module), static (output, pair) =>
             Add(output, pair.Left.Type.HintName("Handler"), HandlerEmitter.Emit(pair.Left, pair.Right)));
 
-        context.RegisterSourceOutput(module.Combine(aggregates), static (output, pair) =>
+        // Only the database needs them. As a part of the module they would make every handler anew.
+        var configurations = Configurations(context);
+        context.RegisterSourceOutput(module.Combine(aggregates).Combine(configurations), static (output, all) =>
         {
-            if (pair.Left.Database is { } database)
+            var ((module, aggregates), configurations) = all;
+            if (module.Database is { } database)
             {
-                Add(output, database.HintName("Database"), PersistenceEmitter.Database(database, pair.Left.Name, pair.Right));
+                Add(output, database.HintName("Database"), PersistenceEmitter.Database(database, module.Name, aggregates, configurations));
             }
         });
 
@@ -124,6 +127,17 @@ public sealed class RyoikiGenerator : IIncrementalGenerator
                 module?.Behaviors ?? default, module?.Policies ?? default);
         }).WithTrackingName(ModelStep);
     }
+
+    /// <summary>The classes that configure rows, always in the same order.</summary>
+    private static IncrementalValueProvider<EquatableArray<string>> Configurations(IncrementalGeneratorInitializationContext context) =>
+        context.SyntaxProvider.CreateSyntaxProvider(
+            static (node, _) => node is ClassDeclarationSyntax { BaseList: not null },
+            static (syntax, token) => syntax.SemanticModel.GetDeclaredSymbol((ClassDeclarationSyntax)syntax.Node, token) is INamedTypeSymbol type
+                ? RowConfiguration.Parse(type)
+                : null)
+            .Where(static name => name is not null).Collect()
+            .Select(static (names, _) => names.Select(name => name!).Distinct().OrderBy(name => name, StringComparer.Ordinal).ToEquatable())
+            .WithTrackingName(ModelStep);
 
     private static ServiceModel? Service(INamedTypeSymbol type, AttributeData attribute) => type.IsStatic || type.IsAbstract
         ? null

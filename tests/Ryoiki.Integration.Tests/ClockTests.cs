@@ -11,6 +11,17 @@ public sealed class ClockTests(Postgres postgres)
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
+    [Fact]
+    public async Task The_database_class_has_the_last_word_about_a_row()
+    {
+        await using var app = await BoardApp.Start(postgres);
+        Assert.Equal("maybe_at: May be missing.", await app.Scalar<string>(
+            """
+            SELECT string_agg(attname || ': ' || col_description(attrelid, attnum), ', ') FROM pg_attribute
+            WHERE attrelid = 'boards.clocks'::regclass AND col_description(attrelid, attnum) IS NOT NULL
+            """));
+    }
+
     [Theory]
     [InlineData(DateTimeKind.Unspecified)]
     [InlineData(DateTimeKind.Utc)]

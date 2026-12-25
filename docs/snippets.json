@@ -40,6 +40,7 @@
   {"name": "place-order-full", "generated": "Shop.Orders.Features.PlaceOrder.Handler", "raw": true},
   {"name": "merge-orders", "source": "samples/Shop/Shop.Orders/Features/Orders.cs", "from": ["[Feature(Verb.Post, \"/orders/{id}/merge\")"]},
   {"name": "orders-module", "source": "samples/Shop/Shop.Orders/OrdersModule.cs", "from": ["[Module(\"orders\")"]},
+  {"name": "waitlist-configuration", "source": "samples/Restaurant/Restaurant.Reservations/Persistence.cs", "from": ["internal sealed class WaitlistEntryConfiguration"]},
   {"name": "catalog-db", "source": "samples/Shop/Shop.Catalog/CatalogModule.cs", "from": ["public sealed partial class CatalogDb"]},
   {"name": "host", "generated": "Ryoiki.Host"},
   {"name": "orders-module-generated", "generated": "Shop.Orders.OrdersModule.Module"},

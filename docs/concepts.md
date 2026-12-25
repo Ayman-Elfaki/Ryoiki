@@ -79,7 +79,7 @@ copies the new state onto the row that was loaded, so EF Core updates only colum
   directly in a list that is itself the property of a state, in a generic record where the items are of a type parameter, and in
   a collection type that does not say whether its items may be null, such as a class deriving from `List<string>`.
 - Instants are stored in UTC, also inside a `[Value]`. Prefer `DateTimeOffset`. A `DateTime` that does not say what it is counts
-  as UTC. For the time on a clock, choose a column type in `OnRowsConfigured`, such as `timestamp`. Then nothing is converted.
+  as UTC. For the time on a clock, choose a [column type](#configuring-rows), such as `timestamp`. Then nothing is converted.
 - An aggregate with several lists of entities is loaded with several queries, in a short transaction of its own (repeatable
   read), so that all of them see the same moment.
 - `OrdersDb.Reads` exposes the rows, untracked, for queries. Enum columns hold names there too, so SQL compares and sorts them
@@ -91,7 +91,27 @@ copies the new state onto the row that was loaded, so EF Core updates only colum
   that a rule depends on, such as when an order was placed, belongs in the state. If you add it to an aggregate that has rows already,
   the migration would give them a time in the year 1. Write `defaultValueSql: "now()"` into it instead, or something better you know.
 - `ToPage` reads long lists in [pages](#pages).
-- Override `OnRowsConfigured` in your database class to add indexes, choose column names and the like.
+- Override `OnRowsConfigured` in your database class to add indexes, choose column names and the like, or write a
+  [configuration class](#configuring-rows) for each row.
+
+### Configuring rows
+
+The usual `IEntityTypeConfiguration` of EF Core works for the rows, and you need not register it:
+
+```csharp
+internal sealed class CouponConfiguration : IEntityTypeConfiguration<CouponRow>
+{
+    public void Configure(EntityTypeBuilder<CouponRow> coupon) => coupon.HasIndex(row => row.Code).IsUnique();
+}
+```
+
+- The generated mapping comes first, then these classes in the order of their names, then `OnRowsConfigured`. The last one wins.
+- They are internal, like the rows, and have a constructor without parameters. Generated code creates them, so anything else does not compile
+  (RYK010). One class configures one row. An abstract base class can say what several have in common.
+- What needs the database class itself, such as a [filter by tenant](#rows-that-not-everyone-may-see), belongs in `OnRowsConfigured`. So does
+  what is not about a single row, such as a sequence.
+- A configuration of an entity of your own is not applied, because it may be for another `DbContext`. Do that in `OnRowsConfigured`, with
+  `builder.ApplyConfiguration(new …())`.
 
 ### Pages
 
@@ -497,8 +517,8 @@ Other modules can only be reached through events.
 Not checked are:
 
 - what you read through `Reads`, or asked another module;
-- aggregates that match a specification only since it was loaded. If something must be unique, add a unique index in
-  `OnRowsConfigured`;
+- aggregates that match a specification only since it was loaded. If something must be unique, add a unique index when
+  [configuring the row](#configuring-rows);
 - plain lists of decisions. Each commits on its own, so such a handler can load a list but not a single aggregate next to it.
 
 The check locks the aggregate's row until the commit, so handlers that load the same one briefly wait for each other. Load
@@ -541,6 +561,8 @@ same time (`btree_gist` is an extension of PostgreSQL):
 ALTER TABLE sales.reservations ADD CONSTRAINT rooms_overlap
     EXCLUDE USING gist (room WITH =, tstzrange(starts_at, ends_at) WITH &&) WHERE (state <> 'Cancelled');
 ```
+
+In a [configuration class](#configuring-rows) there is `HasConflict` for both as well, on the index and on the row.
 
 Unique and exclusion constraints are a `Conflict` in any case. Any other, such as a check or a foreign key, only if it has a code.
 Without one nobody expected it, and it is a 500.

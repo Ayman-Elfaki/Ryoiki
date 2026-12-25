@@ -45,7 +45,7 @@ of it if there is none.
 
 For that the constraint must *not* have a name in `HasConflict`. A conflict with a code of its own is an answer for the caller, and Ryoiki does
 not start over. The other constraint has one: only one party can sit at a table, and `table.occupied` tells the staff that the guests before
-have not left yet. Both are in [`ReservationsDb`](Restaurant.Reservations/ReservationsModule.cs).
+have not left yet. [`ReservationConfiguration`](Restaurant.Reservations/Persistence.cs) explains both.
 
 A walk-in is a reservation that begins as seated. So the same constraint protects guests who have reserved from those who have not.
 
@@ -54,6 +54,7 @@ A walk-in is a reservation that begins as seated. So the same constraint protect
 | What | Example |
 |---|---|
 | A rule about two aggregates, kept by the database | `NoOverlaps`, and `BookTable` in [Reservations](Restaurant.Reservations/Features/Reservations.cs) |
+| A class for the indexes of each table, `IEntityTypeConfiguration` | [Persistence](Restaurant.Reservations/Persistence.cs). Nobody has to register them |
 | A deadline that is part of the state, `[On(At = …)]` | `Attendance` in [Background](Restaurant.Reservations/Background.cs) |
 | A deadline that loses a race, `[OnError(…, Reaction.Skip)]` | `LapseHold` and `MissVisit` in [Background](Restaurant.Reservations/Background.cs): the guest was faster, so there is nothing to do |
 | A deadline that gets more time | `GuestKeptWaiting` in [Background](Restaurant.Reservations/Background.cs): others are still at the table, so nobody is missed yet |

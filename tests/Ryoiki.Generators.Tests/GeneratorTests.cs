@@ -54,6 +54,50 @@ public sealed class GeneratorTests
     }
 
     [Fact]
+    public async Task A_row_is_configured_by_every_class_that_is_about_it()
+    {
+        var compilation = Compiler.Compile(Sources.Everything + """
+
+            internal abstract class Named<TRow> : IEntityTypeConfiguration<TRow> where TRow : class, IAggregateRow
+            {
+                public void Configure(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<TRow> row) => row.HasIndex(r => r.State);
+            }
+
+            internal class AnyRow<TRow> : Named<TRow> where TRow : class, IAggregateRow;
+
+            internal sealed partial class VisitStates : Named<VisitRow>;
+
+            internal sealed partial class VisitStates : IEntityTypeConfiguration<VisitRow>;
+
+            internal static class Nested
+            {
+                public sealed class CartStates(int unused = 1) : AnyRow<CartRow>
+                {
+                    public int Unused => unused;
+                }
+            }
+
+            // It may belong to another database.
+            internal sealed class Stranger
+            {
+                public int Id { get; set; }
+            }
+
+            internal sealed class StrangerConfiguration(string table) : IEntityTypeConfiguration<Stranger>
+            {
+                public void Configure(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<Stranger> row) => row.ToTable(table);
+            }
+            """);
+        Assert.Empty(await Compiler.Errors(compilation));
+
+        var database = Compiler.Generate(compilation).SyntaxTrees.Single(tree => tree.FilePath.EndsWith("ShopDb.Database.g.cs", StringComparison.Ordinal)).ToString();
+        Assert.Equal(
+            ["global::Shop.CartItemsConfiguration", "global::Shop.Nested.CartStates", "global::Shop.VisitStates"],
+            database.Split('\n').Where(line => line.Contains("ApplyConfiguration", StringComparison.Ordinal))
+                .Select(line => line.Trim().Replace("builder.ApplyConfiguration(new ", "", StringComparison.Ordinal).Replace("());", "", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public async Task A_policy_covers_every_aggregate_it_is_about()
     {
         var compilation = Compiler.Compile(Sources.Everything + """
