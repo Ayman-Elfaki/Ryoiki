@@ -1,0 +1,28 @@
+<BbBadge Variant="Variant">@Text</BbBadge>
+
+@code {
+    [Parameter, EditorRequired]
+    public required string State { get; set; }
+
+    /// <summary>Why a reservation was released, which says more than that it was.</summary>
+    [Parameter]
+    public ReleaseReason? Reason { get; set; }
+
+    private string Text => Reason switch
+    {
+        ReleaseReason.Cancelled => "Cancelled",
+        ReleaseReason.Lapsed => "Not confirmed",
+        ReleaseReason.Missed => "Did not come",
+        _ => State.Length > 0 ? char.ToUpperInvariant(State[0]) + State[1..] : State,
+    };
+
+    private BadgeVariant Variant => State switch
+    {
+        "Confirmed" or "done" => BadgeVariant.SoftSuccess,
+        "Seated" or "Offered" => BadgeVariant.SoftInfo,
+        "Held" or "Waiting" or "retry" or "skipped" => BadgeVariant.SoftWarning,
+        "dead" => BadgeVariant.SoftDestructive,
+        "Released" when Reason is ReleaseReason.Missed => BadgeVariant.SoftDestructive,
+        _ => BadgeVariant.Secondary,
+    };
+}

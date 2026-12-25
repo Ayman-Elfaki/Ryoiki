@@ -16,7 +16,7 @@ $tutorial = 'samples/Notes'
 $emitting = 'samples/Shop/Shop.Host', $tutorial
 
 # Pages of the site that live elsewhere in the repository.
-$elsewhere = @{ 'CHANGELOG.md' = 'changelog.md'; 'samples/Shop/README.md' = 'shop.md' }
+$elsewhere = @{ 'CHANGELOG.md' = 'changelog.md'; 'samples/Shop/README.md' = 'shop.md'; 'samples/Restaurant/README.md' = 'restaurant.md' }
 
 function Invoke-Checked([string] $What, [scriptblock] $Command) {
     & $Command

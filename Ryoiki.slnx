@@ -64,13 +64,25 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Boards/Boards.csproj" />
+    <Project Path="tests/Restaurant.Tests/Restaurant.Tests.csproj" />
     <Project Path="tests/Ryoiki.Tests/Ryoiki.Tests.csproj" />
     <Project Path="tests/Ryoiki.Generators.Tests/Ryoiki.Generators.Tests.csproj" />
     <Project Path="tests/Ryoiki.Integration.Tests/Ryoiki.Integration.Tests.csproj" />
   </Folder>
   <Folder Name="/samples/">
+    <File Path="samples/Restaurant/README.md" />
     <File Path="samples/Shop/README.md" />
     <Project Path="samples/Notes/Notes.csproj" />
+    <Project Path="samples/Restaurant/Restaurant.AppHost/Restaurant.AppHost.csproj" />
+    <Project Path="samples/Restaurant/Restaurant.ServiceDefaults/Restaurant.ServiceDefaults.csproj" />
+    <Project Path="samples/Restaurant/Restaurant.Web/Restaurant.Web.csproj" />
+    <Project Path="samples/Restaurant/Restaurant.Floor.Contracts/Restaurant.Floor.Contracts.csproj" />
+    <Project Path="samples/Restaurant/Restaurant.Floor/Restaurant.Floor.csproj" />
+    <Project Path="samples/Restaurant/Restaurant.Guests.Contracts/Restaurant.Guests.Contracts.csproj" />
+    <Project Path="samples/Restaurant/Restaurant.Guests/Restaurant.Guests.csproj" />
+    <Project Path="samples/Restaurant/Restaurant.Reservations.Contracts/Restaurant.Reservations.Contracts.csproj" />
+    <Project Path="samples/Restaurant/Restaurant.Reservations/Restaurant.Reservations.csproj" />
+    <Project Path="samples/Restaurant/Restaurant.Host/Restaurant.Host.csproj" />
     <Project Path="samples/Shop/Shop.AppHost/Shop.AppHost.csproj" />
     <Project Path="samples/Shop/Shop.ServiceDefaults/Shop.ServiceDefaults.csproj" />
     <Project Path="samples/Shop/Shop.Web/Shop.Web.csproj" />

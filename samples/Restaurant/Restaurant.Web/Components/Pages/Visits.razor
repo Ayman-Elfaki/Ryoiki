@@ -1,0 +1,239 @@
+@page "/visits"
+@inherits RestaurantPage
+
+<PageTitle>My visits · Irori</PageTitle>
+
+<h1>Visits of @Session.Current.Name</h1>
+
+@if (Problem is { } problem)
+{
+    <Refusal Problem="problem" Hint="Visits belong to someone, so this needs a signed-in user." />
+}
+else if (_visits is null)
+{
+    <BbSpinner />
+}
+else
+{
+    @if (_profile is { IsWelcome: false })
+    {
+        <BbAlert Variant="AlertVariant.Warning">
+            <strong>You did not come three times</strong>
+            <p class="muted">Until someone from the staff forgives you, you cannot reserve a table. Sam can do that on the Floor page.</p>
+        </BbAlert>
+    }
+
+    <div class="split">
+        <section>
+            @if (_visits.Items.Count == 0)
+            {
+                <BbEmpty Title="No visits yet" Description="Book a table, or join the waitlist of an evening." />
+            }
+            else
+            {
+                <div class="scroll">
+                    <table class="grid">
+                        <thead><tr><th>When</th><th>People</th><th>State</th><th><span class="hidden">Actions</span></th></tr></thead>
+                        <tbody>
+                            @foreach (var visit in _visits.Items)
+                            {
+                                <tr @key="visit.Id" class="@(visit.Id == _selected ? "selected" : null)">
+                                    <td>@visit.StartsAt.Day(), @visit.StartsAt.Time()</td>
+                                    <td>@visit.Party.Value</td>
+                                    <td><StateBadge State="@visit.State" Reason="visit.Reason" /> @if (visit.State == "Held") { <span class="muted">until @visit.HeldUntil?.Time()</span> }</td>
+                                    <td>
+                                        <div class="actions">
+                                            @if (visit.State == "Held")
+                                            {
+                                                <BbButton Size="ButtonSize.Small" Disabled="IsBusy" OnClick="@(() => Post(visit, "confirm", "See you then."))">Confirm</BbButton>
+                                            }
+                                            @if (visit.State is "Held" or "Confirmed")
+                                            {
+                                                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Disabled="IsBusy" OnClick="@(() => Post(visit, "cancel", "Cancelled."))">Cancel</BbButton>
+                                            }
+                                            <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" AriaLabel="@($"Details of {visit.StartsAt.Day()} {visit.StartsAt.Time()}")" OnClick="() => Select(visit)">Details</BbButton>
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <Pager Previous="_visits.Previous" Next="_visits.Next" Turn="Turn" />
+            }
+
+            @if (_visits.Items.FirstOrDefault(visit => visit.Id == _selected) is { } selected)
+            {
+                <h2>@selected.StartsAt.Day(), @selected.StartsAt.Time()</h2>
+                @if (selected.State == "Confirmed")
+                {
+                    <div class="inline">
+                        <BbLabel For="move">Move it to</BbLabel>
+                        <Evenings Id="move" First="_today" Value="_moveTo" ValueChanged="ChooseEvening" />
+                        <BbLabel For="move-time">at</BbLabel>
+                        <BbNativeSelect TValue="string" Id="move-time" Class="amount" @bind-Value="_moveAt">
+                            <option value="">–</option>
+                            @foreach (var time in _times) { <option value="@time.StartsAt.Time()" disabled="@(!time.IsFree)">@time.StartsAt.Time()</option> }
+                        </BbNativeSelect>
+                        <BbButton Variant="ButtonVariant.Outline" Disabled="@(IsBusy || string.IsNullOrEmpty(_moveAt))" OnClick="() => Move(selected)">Move</BbButton>
+                    </div>
+                }
+                <h2>What the restaurant waited for</h2>
+                @if (_steps.Count == 0)
+                {
+                    <p class="muted">Nothing yet, or it was deleted a month after the end.</p>
+                }
+                <ul class="plain">
+                    @foreach (var step in _steps)
+                    {
+                        <li>@step.State <span class="muted">@step.At.Day() @step.At.Time(), @step.Cause</span></li>
+                    }
+                </ul>
+            }
+
+            @if (_waitlist.Count > 0)
+            {
+                <h2>Waitlist</h2>
+                <div class="scroll">
+                    <table class="grid">
+                        <thead><tr><th>Evening</th><th>People</th><th>Between</th><th>State</th><th><span class="hidden">Actions</span></th></tr></thead>
+                        <tbody>
+                            @foreach (var entry in _waitlist)
+                            {
+                                <tr @key="entry.Id">
+                                    <td>@entry.Evening.Day()</td>
+                                    <td>@entry.Party.Value</td>
+                                    <td>@if (entry is { From: { } from, Until: { } until }) { @($"{from.Time()} and {until.Time()}") }</td>
+                                    <td><StateBadge State="@entry.State" /></td>
+                                    <td>@if (entry.State == "Waiting") { <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Disabled="IsBusy" OnClick="() => Leave(entry)">Leave</BbButton> }</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </section>
+
+        <aside>
+            @if (_profile is { IsWelcome: true } profile)
+            {
+                <h2><label for="wishes">Wishes</label></h2>
+                <form class="inline" @onsubmit="Save">
+                    <BbInput Id="wishes" Class="choice" Placeholder="A high chair, no nuts" UpdateTiming="UpdateTiming.Immediate" Value="@(_wishes ?? profile.Wishes)" ValueChanged="@(value => _wishes = value ?? "")" />
+                    <BbButton Type="ButtonType.Submit" Variant="ButtonVariant.Outline" Disabled="@(IsBusy || _wishes is null)">Save</BbButton>
+                </form>
+                @if (profile.Missed > 0)
+                {
+                    <p class="muted">Missed so far: @profile.Missed of 3.</p>
+                }
+            }
+            <h2>Messages</h2>
+            @if (_messages.Count == 0)
+            {
+                <p class="muted">None yet.</p>
+            }
+            <ul class="plain log">
+                @foreach (var message in _messages)
+                {
+                    <li @key="message.Id">@message.Text <span class="muted">@message.At.Day() @message.At.Time()</span></li>
+                }
+            </ul>
+        </aside>
+    </div>
+}
+
+<Behind>
+    <Part Name="[Load(IfMatch = …)]" File="Restaurant.Reservations/Features/Reservations.cs">Moving a visit sends the version you see. If someone has moved it on the phone meanwhile, the answer is a 412.</Part>
+    <Part Name="remind-guest" File="Restaurant.Reservations/Background.cs">A unique job a day before the visit. Moving the visit queues it again, and cancelling removes it.</Part>
+    <Part Name="[Workflow(History = true)]" File="Restaurant.Reservations/Background.cs">Holding, expecting, over. Each step is saved with the event or deadline that caused it.</Part>
+    <Part Name="[On]" File="Restaurant.Guests/Background.cs">The guests module writes the messages. It only knows the events of the reservations, not their code.</Part>
+    <Part Name="Change&lt;T&gt;" File="Restaurant.Guests/Features/Guests.cs">Saving wishes sends nothing else, and what is missing stays as it is. An empty field sends <code>null</code> and removes them.</Part>
+</Behind>
+
+@code {
+    private DateOnly _today;
+    private Page<ReservationItem>? _visits;
+    private Cursor? _cursor;
+    private object? _owner;
+    private ReservationId? _selected;
+    private IReadOnlyList<WorkflowStep> _steps = [];
+    private IReadOnlyList<TimeItem> _times = [];
+    private DateOnly _moveTo;
+    private string? _moveAt = "";
+    private IReadOnlyList<WaitlistItem> _waitlist = [];
+    private IReadOnlyList<MessageItem> _messages = [];
+    private GuestProfile? _profile;
+    private string? _wishes;
+
+    protected override async Task Load()
+    {
+        if (_owner != (object)Session.Current)
+        {
+            (_owner, _cursor, _selected, _wishes) = (Session.Current, null, null, null);
+        }
+
+        _today = (await Now()).Date();
+        var reply = await Restaurant.Get(_cursor is null ? "/reservations?size=10" : $"/reservations?size=10&cursor={_cursor}");
+        Problem = reply.Problem;
+        _visits = reply.Ok ? reply.Read<Page<ReservationItem>>() : null;
+        if (_visits is null)
+        {
+            return;
+        }
+
+        _waitlist = await Restaurant.Get("/waitlist") is { Ok: true } waitlist ? waitlist.Read<Waitlist>().Entries : [];
+        _messages = await Restaurant.Get("/guests/me/messages") is { Ok: true } messages ? messages.Read<Page<MessageItem>>().Items : [];
+        _profile = await Restaurant.Get("/guests/me") is { Ok: true } profile ? profile.Read<GuestProfile>() : null;
+        await LoadSelected();
+    }
+
+    private async Task LoadSelected()
+    {
+        if (_visits?.Items.FirstOrDefault(visit => visit.Id == _selected) is not { } selected)
+        {
+            return;
+        }
+
+        _steps = await Restaurant.Get($"/reservations/{selected.Id}/steps") is { Ok: true } steps ? steps.Read<StepList>().Steps : [];
+        _times = selected.State == "Confirmed" && await Restaurant.Get($"/times?evening={_moveTo.Iso()}&party={selected.Party.Value}") is { Ok: true } times
+            ? times.Read<FreeTimes>().Times
+            : [];
+    }
+
+    private Task Turn(Cursor? cursor)
+    {
+        _cursor = cursor;
+        return Refresh();
+    }
+
+    private Task Select(ReservationItem visit)
+    {
+        (_selected, _moveAt) = (_selected == visit.Id ? null : visit.Id, "");
+        _moveTo = visit.StartsAt.Date() < _today ? _today : visit.StartsAt.Date();
+        return Refresh();
+    }
+
+    private Task ChooseEvening(DateOnly evening)
+    {
+        (_moveTo, _moveAt) = (evening, "");
+        return Refresh();
+    }
+
+    private Task Post(ReservationItem visit, string what, string done) => Do(() => Restaurant.Post($"/reservations/{visit.Id}/{what}"), done);
+
+    private Task Move(ReservationItem visit)
+    {
+        var startsAt = _times.Single(time => time.StartsAt.Time() == _moveAt).StartsAt;
+        return Do(() => Restaurant.Put($"/reservations/{visit.Id}/time", new { startsAt }, visit.Version), "The visit is moved.");
+    }
+
+    private Task Leave(WaitlistItem entry) => Do(() => Restaurant.Delete($"/waitlist/{entry.Id}"), "You are not on the list any more.");
+
+    private async Task Save()
+    {
+        if ((await Do(() => Restaurant.Patch("/guests/me", new { wishes = string.IsNullOrWhiteSpace(_wishes) ? null : _wishes }), "Saved.")).Ok)
+        {
+            _wishes = null;
+        }
+    }
+}

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <UseRyoiki>true</UseRyoiki>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Restaurant.Floor/Restaurant.Floor.csproj" />
+    <ProjectReference Include="../Restaurant.Guests/Restaurant.Guests.csproj" />
+    <ProjectReference Include="../Restaurant.Reservations/Restaurant.Reservations.csproj" />
+    <ProjectReference Include="../Restaurant.ServiceDefaults/Restaurant.ServiceDefaults.csproj" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

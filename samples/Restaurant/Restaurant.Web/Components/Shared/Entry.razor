@@ -1,0 +1,22 @@
+@* A labelled form field. Its content gets the ID that the label points to. *@
+<BbField Class="entry" IsInvalid="Error is not null">
+    <BbFieldLabel For="@_id">@Label</BbFieldLabel>
+    @ChildContent(_id)
+    @if (Error is not null)
+    {
+        <BbFieldError>@Error</BbFieldError>
+    }
+</BbField>
+
+@code {
+    private readonly string _id = $"entry-{Guid.NewGuid():N}";
+
+    [Parameter, EditorRequired]
+    public required string Label { get; set; }
+
+    [Parameter]
+    public string? Error { get; set; }
+
+    [Parameter, EditorRequired]
+    public required RenderFragment<string> ChildContent { get; set; }
+}

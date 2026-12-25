@@ -112,6 +112,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 - OpenAPI describes the lengths, bounds and patterns of values.
 - Code fixes for RYK002 and RYK012, and a link from every rule to its documentation.
 - The sample has a web interface, a catalog module, and starts with one command through Aspire.
+- A second sample, a restaurant: an exclusion constraint that never promises a table twice, holds that lapse, a waitlist and reminders.
 - `Ryoiki.Testing` can `Track` which events and jobs an action causes, let time pass step by step with `RunUntil`, put something else
   in the place of a handler or job, and clear the queues. See `docs/testing.md`.
 - `docs/wolverine.md` compares Ryoiki with Wolverine: the terms, the tests for each scenario, and what is missing and why.

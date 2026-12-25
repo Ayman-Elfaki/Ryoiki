@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <UseRyoiki>true</UseRyoiki>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../../../src/Ryoiki.AspNetCore/Ryoiki.AspNetCore.csproj" />
+    <ProjectReference Include="../../../src/Ryoiki.EntityFrameworkCore/Ryoiki.EntityFrameworkCore.csproj" />
+    <ProjectReference Include="../Restaurant.Reservations.Contracts/Restaurant.Reservations.Contracts.csproj" />
+    <ProjectReference Include="../Restaurant.Floor.Contracts/Restaurant.Floor.Contracts.csproj" />
+    <ProjectReference Include="../Restaurant.Guests.Contracts/Restaurant.Guests.Contracts.csproj" />
+  </ItemGroup>
+</Project>

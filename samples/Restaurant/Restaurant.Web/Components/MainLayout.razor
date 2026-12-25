@@ -1,0 +1,45 @@
+@inherits LayoutComponentBase
+@inject Session Session
+
+<header class="top">
+    <a class="brand" href="/">Irori</a>
+    <nav aria-label="Main">
+        <NavLink href="/" Match="NavLinkMatch.All">Book</NavLink>
+        <NavLink href="/visits">My visits</NavLink>
+        <NavLink href="/floor">Floor</NavLink>
+        <NavLink href="/operations">Operations</NavLink>
+    </nav>
+    <div class="who">
+        <BbLabel For="persona">Signed in as</BbLabel>
+        <BbNativeSelect TValue="string" Id="persona" Value="@Session.Current.Name" ValueChanged="Switch">
+            @foreach (var persona in Persona.All)
+            {
+                <option value="@persona.Name">@persona.Name, @persona.Description</option>
+            }
+        </BbNativeSelect>
+        <BbDarkModeToggle />
+    </div>
+</header>
+
+<main>
+    <ErrorBoundary @ref="_boundary">
+        <ChildContent>@Body</ChildContent>
+        <ErrorContent>
+            <BbAlert Variant="AlertVariant.Danger">
+                <p>This page failed. The log of the web app says why.</p>
+                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" OnClick="() => _boundary?.Recover()">Show it again</BbButton>
+            </BbAlert>
+        </ErrorContent>
+    </ErrorBoundary>
+</main>
+
+<BbToastProvider />
+<BbPortalHost />
+
+@code {
+    private ErrorBoundary? _boundary;
+
+    protected override void OnParametersSet() => _boundary?.Recover();
+
+    private Task Switch(string? name) => Session.SwitchTo(Persona.All.Single(persona => persona.Name == name));
+}

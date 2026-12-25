@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <PackageReference Include="BlazorBlueprint.Components" />
+    <ProjectReference Include="../Restaurant.Floor.Contracts/Restaurant.Floor.Contracts.csproj" />
+    <ProjectReference Include="../Restaurant.Guests.Contracts/Restaurant.Guests.Contracts.csproj" />
+    <ProjectReference Include="../Restaurant.Reservations.Contracts/Restaurant.Reservations.Contracts.csproj" />
+    <ProjectReference Include="../Restaurant.ServiceDefaults/Restaurant.ServiceDefaults.csproj" />
+  </ItemGroup>
+</Project>

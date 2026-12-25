@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <base href="/" />
+    <link rel="stylesheet" href="@Assets["theme.css"]" />
+    <link rel="stylesheet" href="_content/BlazorBlueprint.Components/blazorblueprint.css" />
+    <link rel="stylesheet" href="@Assets["app.css"]" />
+    <HeadOutlet @rendermode="Interactive" />
+    <script src="_content/BlazorBlueprint.Components/js/theme-init.js"></script>
+</head>
+<body>
+    <Routes @rendermode="Interactive" />
+    <script src="_framework/blazor.web.js"></script>
+</body>
+</html>
+
+@code {
+    // Not prerendered: the page belongs to a circuit that knows who is signed in, and would otherwise load twice.
+    private static readonly InteractiveServerRenderMode Interactive = new(prerender: false);
+}

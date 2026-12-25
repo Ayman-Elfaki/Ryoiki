@@ -1,0 +1,15 @@
+<div>
+    <dt><code>@Name</code></dt>
+    <dd>@ChildContent <span class="file">@File</span></dd>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public required string Name { get; set; }
+
+    [Parameter, EditorRequired]
+    public required string File { get; set; }
+
+    [Parameter, EditorRequired]
+    public required RenderFragment ChildContent { get; set; }
+}
