@@ -8,11 +8,51 @@
     <File Path="CHANGELOG.md" />
     <File Path="LICENSE" />
     <File Path=".github/workflows/ci.yml" />
+    <File Path=".github/workflows/docs.yml" />
+    <File Path="eng/docs.ps1" />
+    <File Path="eng/test-packages.ps1" />
   </Folder>
   <Folder Name="/docs/">
     <File Path="docs/concepts.md" />
     <File Path="docs/diagnostics.md" />
+    <File Path="docs/docfx.json" />
     <File Path="docs/extending.md" />
+    <File Path="docs/index.md" />
+    <File Path="docs/snippets.json" />
+    <File Path="docs/testing.md" />
+    <File Path="docs/toc.yml" />
+    <File Path="docs/wolverine.md" />
+  </Folder>
+  <Folder Name="/docs/start/">
+    <File Path="docs/start/big-picture.md" />
+    <File Path="docs/start/getting-started.md" />
+    <File Path="docs/start/toc.yml" />
+  </Folder>
+  <Folder Name="/docs/guide/">
+    <File Path="docs/guide/aggregates.md" />
+    <File Path="docs/guide/consistency.md" />
+    <File Path="docs/guide/decisions.md" />
+    <File Path="docs/guide/events.md" />
+    <File Path="docs/guide/failures.md" />
+    <File Path="docs/guide/features.md" />
+    <File Path="docs/guide/jobs.md" />
+    <File Path="docs/guide/loading.md" />
+    <File Path="docs/guide/modules.md" />
+    <File Path="docs/guide/observability.md" />
+    <File Path="docs/guide/persistence.md" />
+    <File Path="docs/guide/testing.md" />
+    <File Path="docs/guide/toc.yml" />
+    <File Path="docs/guide/values.md" />
+    <File Path="docs/guide/workflows.md" />
+  </Folder>
+  <Folder Name="/docs/internals/">
+    <File Path="docs/internals/generated-files.md" />
+    <File Path="docs/internals/generator.md" />
+    <File Path="docs/internals/illegal-code.md" />
+    <File Path="docs/internals/toc.yml" />
+  </Folder>
+  <Folder Name="/docs/reference/">
+    <File Path="docs/reference/toc.yml" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Ryoiki/Ryoiki.csproj" />
@@ -30,6 +70,7 @@
   </Folder>
   <Folder Name="/samples/">
     <File Path="samples/Shop/README.md" />
+    <Project Path="samples/Notes/Notes.csproj" />
     <Project Path="samples/Shop/Shop.AppHost/Shop.AppHost.csproj" />
     <Project Path="samples/Shop/Shop.ServiceDefaults/Shop.ServiceDefaults.csproj" />
     <Project Path="samples/Shop/Shop.Web/Shop.Web.csproj" />

@@ -5,6 +5,10 @@
     "dotnet-ef": {
       "version": "11.0.1",
       "commands": ["dotnet-ef"]
+    },
+    "docfx": {
+      "version": "2.82.0",
+      "commands": ["docfx"]
     }
   }
 }

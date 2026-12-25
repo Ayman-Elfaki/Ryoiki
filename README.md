@@ -103,12 +103,16 @@ returning a `Decision` is a factory, and an instance one is a transition.
 
 ## Read on
 
+The [documentation](https://ayman-elfaki.github.io/Ryoiki/) explains Ryoiki from the beginning, with diagrams and the code that it generates.
+Start with [Getting started](https://ayman-elfaki.github.io/Ryoiki/start/getting-started.html). To look something up:
+
 - [Concepts](docs/concepts.md): how each part behaves and why.
 - [Diagnostics](docs/diagnostics.md): what each RYK error means and how to fix it.
 - [Extending](docs/extending.md): behaviors, replaceable services and your own generators.
 - [Testing](docs/testing.md): events, jobs and time in tests.
 - [Ryoiki and Wolverine](docs/wolverine.md): the terms side by side, what is tested where, and what is missing.
 - [samples/Shop](samples/Shop/README.md): a shop that uses nearly every feature, with a web interface to watch them work.
+- [samples/Notes](samples/Notes/Program.cs): the small application from Getting started.
 
 ## Working on this repository
 

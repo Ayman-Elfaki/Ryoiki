@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <UseRyoiki>true</UseRyoiki>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Ryoiki.AspNetCore/Ryoiki.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Ryoiki.EntityFrameworkCore/Ryoiki.EntityFrameworkCore.csproj" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+  </ItemGroup>
+</Project>

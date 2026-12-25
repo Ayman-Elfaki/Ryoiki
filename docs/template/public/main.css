@@ -1,0 +1,64 @@
+/* On top of the modern template of DocFX. The colour has a contrast of at least 4.5 on both backgrounds. */
+:root,
+[data-bs-theme="light"] {
+  --bs-link-color: #b23c0a;
+  --bs-link-color-rgb: 178, 60, 10;
+  --bs-link-hover-color: #862c06;
+  --bs-link-hover-color-rgb: 134, 44, 6;
+  --bs-primary: #b23c0a;
+  --bs-primary-rgb: 178, 60, 10;
+}
+
+[data-bs-theme="dark"] {
+  --bs-link-color: #fb923c;
+  --bs-link-color-rgb: 251, 146, 60;
+  --bs-link-hover-color: #fdba74;
+  --bs-link-hover-color-rgb: 253, 186, 116;
+  --bs-primary: #fb923c;
+  --bs-primary-rgb: 251, 146, 60;
+}
+
+#logo {
+  height: 32px;
+  width: 32px;
+  margin-right: 0.5rem;
+}
+
+/* "You write" and "Ryoiki generates" above a block of code. */
+article .code-label {
+  margin: 1.5rem 0 0.25rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--bs-secondary-color);
+}
+
+article .code-label + pre {
+  margin-top: 0;
+}
+
+article .code-label.generated + pre {
+  border-left: 3px solid var(--bs-primary);
+}
+
+article details {
+  margin: 1rem 0;
+  border: 1px solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius);
+  padding: 0.5rem 1rem;
+}
+
+article details > summary {
+  cursor: pointer;
+}
+
+article details > pre {
+  max-height: 32rem;
+  overflow: auto;
+}
+
+article pre.mermaid,
+article .mermaid {
+  text-align: center;
+  overflow-x: auto;
+}
