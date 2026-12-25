@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
@@ -45,12 +46,22 @@ public sealed class JsonColumnConverter<T>() : ValueConverter<T, string>(value =
 public sealed class JsonColumnComparer<T>() : ValueComparer<T>(
     (left, right) => Same(left, right), value => Hash(value), value => value)
 {
-    private static bool Same(T? left, T? right) =>
-        left is null || right is null
-            ? left is null && right is null
-            : JsonColumnConverter<T>.Write(left) == JsonColumnConverter<T>.Write(right);
+    /// <summary>Two of these are equal if they share their array, which says nothing about what is in it.</summary>
+    private static readonly bool IsArray = typeof(T) is { IsGenericType: true } type && type.GetGenericTypeDefinition() == typeof(ImmutableArray<>);
 
-    private static int Hash(T value) => JsonColumnConverter<T>.Write(value).GetHashCode(StringComparison.Ordinal);
+    /// <summary>Most values are the very same as when they were loaded, and need not be written to see that.</summary>
+    private static bool Same(T? left, T? right) =>
+        IsMissing(left) || IsMissing(right)
+            ? IsMissing(left) && IsMissing(right)
+            : IsSame(left!, right!) || JsonColumnConverter<T>.Write(left!) == JsonColumnConverter<T>.Write(right!);
+
+    private static bool IsSame(T left, T right) =>
+        IsArray ? EqualityComparer<T>.Default.Equals(left, right) : !typeof(T).IsValueType && ReferenceEquals(left, right);
+
+    /// <summary>A new row starts with an array that is not even empty, and that nobody can write.</summary>
+    private static bool IsMissing(T? value) => value is null || (IsArray && EqualityComparer<T>.Default.Equals(value, default));
+
+    private static int Hash(T value) => IsMissing(value) ? 0 : JsonColumnConverter<T>.Write(value).GetHashCode(StringComparison.Ordinal);
 }
 
 /// <summary>

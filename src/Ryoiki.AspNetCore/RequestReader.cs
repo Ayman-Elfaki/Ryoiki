@@ -115,6 +115,9 @@ public sealed class RequestReader
     /// <summary>Whether an input that is there several times is a list.</summary>
     private readonly bool _isList;
 
+    /// <summary>What the object has, and what of it more than once. Read once, because every input looks for its name.</summary>
+    private Dictionary<string, (JsonElement Value, bool IsRepeated)>? _properties;
+
     private IFormCollection? _form;
     private byte[]? _raw;
 
@@ -394,33 +397,30 @@ public sealed class RequestReader
             return new WireNode(path, null, text, _violations);
         }
 
-        if (_json is { ValueKind: JsonValueKind.Object } json)
+        if (_json is { ValueKind: JsonValueKind.Object } json && (_properties ??= PropertiesOf(json)).TryGetValue(name, out var found))
         {
-            JsonElement? found = null;
-            var isRepeated = false;
-            foreach (var property in json.EnumerateObject())
-            {
-                if (string.Equals(NameOf(property), name, StringComparison.OrdinalIgnoreCase))
-                {
-                    isRepeated = found is not null;
-                    found ??= property.Value;
-                    if (isRepeated)
-                    {
-                        break;
-                    }
-                }
-            }
-
-            if (found is not null)
-            {
-                return new WireNode(path, found, default, _violations, isRepeated);
-            }
+            return new WireNode(path, found.Value, default, _violations, found.IsRepeated);
         }
 
         // A form sends every field, also those that nobody has filled in.
         return _form is not null && _form.TryGetValue(name, out var field)
             ? new WireNode(path, null, HasText(field) ? field : default, _violations)
             : new WireNode(path, null, _query?[name] ?? default, _violations);
+    }
+
+    /// <summary>By name in any casing. The first one counts, as long as nobody asks for one that is repeated.</summary>
+    private static Dictionary<string, (JsonElement Value, bool IsRepeated)> PropertiesOf(JsonElement json)
+    {
+        var properties = new Dictionary<string, (JsonElement Value, bool IsRepeated)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var property in json.EnumerateObject())
+        {
+            if (NameOf(property) is { } name && !properties.TryAdd(name, (property.Value, false)))
+            {
+                properties[name] = (properties[name].Value, true);
+            }
+        }
+
+        return properties;
     }
 
     private static bool HasText(StringValues text) => text.Any(part => !string.IsNullOrEmpty(part));

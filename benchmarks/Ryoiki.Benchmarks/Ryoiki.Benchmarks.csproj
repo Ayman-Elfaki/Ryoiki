@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <UseRyoiki>true</UseRyoiki>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="BenchmarkDotNet" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+    <ProjectReference Include="../../src/Ryoiki.AspNetCore/Ryoiki.AspNetCore.csproj" />
+    <ProjectReference Include="../../src/Ryoiki.EntityFrameworkCore/Ryoiki.EntityFrameworkCore.csproj" />
+  </ItemGroup>
+</Project>

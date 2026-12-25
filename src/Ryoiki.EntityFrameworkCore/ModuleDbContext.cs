@@ -25,6 +25,9 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
 
     private int _queued;
 
+    /// <summary>Whether the next commit has something for the workers. Each time they look costs them several queries.</summary>
+    private bool _hasWork;
+
     /// <summary>The module's name, also its database schema.</summary>
     protected internal abstract string Module { get; }
 
@@ -43,7 +46,12 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
             Children.Finish();
             await Save(cancellationToken);
             Children.Clear();
-            WorkSignal.For(GetType()).Set();
+            if (_hasWork)
+            {
+                _hasWork = false;
+                WorkSignal.For(GetType()).Set();
+            }
+
             return Result.Ok;
         }
         catch (DbUpdateConcurrencyException)
@@ -164,6 +172,7 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
     {
         Children.Clear();
         _changes.Clear();
+        _hasWork = false;
 
         // At any other time children wait, because they may still move. Now they go with their parent, or the next load would
         // find them as they were.
@@ -181,6 +190,7 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
     {
         Children.Clear();
         _changes.Clear();
+        _hasWork = false;
         ChangeTracker.Clear();
     }
 
@@ -207,6 +217,7 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
     /// <param name="context">What it takes along, if that is not what this scope knows.</param>
     internal void Publish(IEvent @event, DateTimeOffset at, string? traceParent = null, string? context = null)
     {
+        _hasWork = true;
         var (payload, secret) = Secrets.Write(@event);
         Set<OutboxRow>().Add(new OutboxRow
         {
@@ -225,6 +236,7 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
 
     internal void Schedule(string job, object? args, DateTimeOffset due, DateTimeOffset at, string? key = null, DateTimeOffset? expires = null)
     {
+        _hasWork = true;
         var (data, secret) = args is null ? (null, null) : Secrets.Write(args);
         Set<JobRow>().Add(new JobRow
         {
@@ -248,6 +260,7 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
             entry.State = EntityState.Detached;
         }
 
+        _hasWork = true;
         _changes.Add(new(job, key, at));
     }
 
@@ -258,6 +271,7 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
             (row.DueAt, row.ExpiresAt) = (due, expires);
         }
 
+        _hasWork = true;
         _changes.Add(new(job, key, at, due, expires));
     }
 

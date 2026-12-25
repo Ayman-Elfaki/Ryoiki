@@ -755,8 +755,10 @@ public abstract class LeasedQueue<TDb, TRow>(
             && (row.LeaseUntil == null || row.LeaseUntil <= now));
 
         // Only here and not in the update, because not every database lets an update look at other rows of its table. Whose turn it is
-        // is decided right before the start.
-        var ids = await Unlocked(db, InTurn(db, available, now, alone: _settings.Parallelism > 1), now).OrderBy(row => row.DueAt).ThenBy(row => row.Id)
+        // is decided right before the start. The first two columns are always null here, but with them the order is that of the index, so
+        // the database need not sort everything that waits.
+        var ids = await Unlocked(db, InTurn(db, available, now, alone: _settings.Parallelism > 1), now)
+            .OrderBy(row => row.DoneAt).ThenBy(row => row.DeadAt).ThenBy(row => row.DueAt).ThenBy(row => row.Id)
             .Select(row => row.Id).Take(max).ToListAsync(cancellationToken);
         if (ids.Count == 0)
         {

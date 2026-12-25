@@ -69,6 +69,11 @@
     <Project Path="tests/Ryoiki.Generators.Tests/Ryoiki.Generators.Tests.csproj" />
     <Project Path="tests/Ryoiki.Integration.Tests/Ryoiki.Integration.Tests.csproj" />
   </Folder>
+  <Folder Name="/benchmarks/">
+    <File Path="benchmarks/README.md" />
+    <Project Path="benchmarks/Ryoiki.Benchmarks/Ryoiki.Benchmarks.csproj" />
+    <Project Path="benchmarks/Ryoiki.Generators.Benchmarks/Ryoiki.Generators.Benchmarks.csproj" />
+  </Folder>
   <Folder Name="/samples/">
     <File Path="samples/Restaurant/README.md" />
     <File Path="samples/Shop/README.md" />

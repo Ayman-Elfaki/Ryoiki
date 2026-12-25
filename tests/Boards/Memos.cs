@@ -41,6 +41,23 @@ public closed partial record Memo(MemoId Id)
     public sealed partial record Written(MemoId Id, Moment At, Detail Detail, string Text) : Memo(Id);
 }
 
+[Id]
+public readonly partial record struct TrayId;
+
+/// <summary>Has a list of values in every state, so its column is never null.</summary>
+[Aggregate]
+public closed partial record Tray(TrayId Id, ImmutableArray<string> Things)
+{
+    public static Decision<Filled> Fill(TrayId id, params ImmutableArray<string> things) => new Filled(id, things, 0);
+
+    public sealed partial record Filled(TrayId Id, ImmutableArray<string> Things, int Moves) : Tray(Id, Things)
+    {
+        public Decision<Filled> Put(string thing) => this with { Things = Things.Add(thing) };
+
+        public Decision<Filled> Copy() => this with { Things = [.. Things], Moves = Moves + 1 };
+    }
+}
+
 [Specification]
 public sealed partial record Saying(string Text)
 {
