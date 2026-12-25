@@ -24,6 +24,9 @@ public interface IWorkContext
     /// </summary>
     TId? CausedBy<TId>() where TId : struct, IId<TId>;
 
+    /// <summary>The event handler or job that this scope runs. Null in a request.</summary>
+    WorkInfo? Work { get; }
+
     /// <summary>A short text of your own, such as the tenant. Null if there is none, and to remove it.</summary>
     string? this[string name] { get; set; }
 }
@@ -46,7 +49,6 @@ public sealed class WorkContext(IServiceProvider services) : IWorkContext
     private string? _correlationId;
     private Guid? _user;
 
-    /// <summary>What runs in this scope. Null in a request.</summary>
     public WorkInfo? Work { get; private set; }
 
     public string CorrelationId
@@ -126,20 +128,17 @@ public sealed class WorkContext(IServiceProvider services) : IWorkContext
     private static Content? Read(string? stored) => stored is null ? null : JsonSerializer.Deserialize<Content>(stored, StoredJson.Options);
 
     /// <summary>Asked each time, because a request can start before anyone is signed in. In the background only what was stored counts.</summary>
-    private Guid? User()
-    {
-        if (Work is not null || services.GetService<ICurrentUser>() is not { IsAuthenticated: true } user)
-        {
-            return _user;
-        }
+    private Guid? User() => Work is not null || services.GetService<ICurrentUser>() is not { IsAuthenticated: true } user ? _user : IdOf(user);
 
+    /// <summary>The ID of someone who is signed in, or null if their identity is not an ID, such as that of a machine.</summary>
+    public static Guid? IdOf(ICurrentUser user)
+    {
         try
         {
             return user.Id<Identity>().Value;
         }
         catch (AccessDeniedException)
         {
-            // Signed in with an identity that is not an ID, such as a machine.
             return null;
         }
     }

@@ -9,14 +9,14 @@ namespace Boards;
 public sealed class WatchedAttribute : Attribute;
 
 /// <summary>Notes that it is around the other one, or in it.</summary>
-[Behavior(typeof(Note<>))]
+[Behavior(typeof(Note<,>))]
 [AttributeUsage(AttributeTargets.Class)]
 public sealed class NotedAttribute : Attribute;
 
 /// <summary>What becomes of whatever is watched. Each test supplies its own.</summary>
 public sealed class WatchPlan
 {
-    public Func<object?, WorkInfo, NextWork, IServiceProvider, Task<Delivery>> Around { get; init; } = (_, _, next, _) => next();
+    public Func<object?, WorkInfo, Next<Delivery>, IServiceProvider, Task<Delivery>> Around { get; init; } = (_, _, next, _) => next();
 
     public Action<string> Note { get; init; } = _ => { };
 
@@ -24,29 +24,29 @@ public sealed class WatchPlan
     public Func<string, IServiceProvider, Task<Result>> Run { get; init; } = (_, _) => Task.FromResult(Result.Ok);
 }
 
-public sealed class Watch<TMessage>(WatchPlan plan, IServiceProvider services) : IWorkBehavior<TMessage>
+public sealed class Watch<TMessage>(WatchPlan plan, IWorkContext context, IServiceProvider services) : IBehavior<TMessage, Delivery>
 {
-    public Task<Delivery> Handle(TMessage message, WorkInfo work, NextWork next, CancellationToken cancellationToken) =>
-        plan.Around(message, work, next, services);
+    public Task<Delivery> Handle(TMessage message, Next<Delivery> next, CancellationToken cancellationToken) =>
+        plan.Around(message, context.Work!, next, services);
 }
 
-public sealed class WatchFeature<TMessage, TResponse>(WatchPlan plan) : IBehavior<TMessage, TResponse> where TResponse : notnull
+public sealed class WatchFeature<TMessage, TResponse>(WatchPlan plan) : IBehavior<TMessage, Result<TResponse>> where TResponse : notnull
 {
-    public Task<Result<TResponse>> Handle(TMessage message, Next<TResponse> next, CancellationToken cancellationToken)
+    public Task<Result<TResponse>> Handle(TMessage message, Next<Result<TResponse>> next, CancellationToken cancellationToken)
     {
         plan.Note($"feature {message}");
         return next();
     }
 }
 
-public sealed class Note<TMessage>(WatchPlan plan) : IWorkBehavior<TMessage>
+public sealed class Note<TMessage, TOutcome>(WatchPlan plan) : IBehavior<TMessage, TOutcome> where TOutcome : IOutcome
 {
-    public async Task<Delivery> Handle(TMessage message, WorkInfo work, NextWork next, CancellationToken cancellationToken)
+    public async Task<TOutcome> Handle(TMessage message, Next<TOutcome> next, CancellationToken cancellationToken)
     {
         plan.Note("in");
-        var delivery = await next();
-        plan.Note("out");
-        return delivery;
+        var outcome = await next();
+        plan.Note(outcome.Succeeded ? "out" : "failed");
+        return outcome;
     }
 }
 
@@ -65,6 +65,13 @@ public static partial class Observe
     static Task<Result> Handle(Noticed noticed, WatchPlan plan, IServiceProvider services) => plan.Run("observe", services);
 
     static WatchLost GaveUp(Failure failure) => new("observe");
+}
+
+/// <summary>Has the same behavior around it as the handler.</summary>
+[Feature, Noted]
+public static partial class LookAround
+{
+    static Task<Result> Handle(WatchPlan plan, IServiceProvider services) => plan.Run("look", services);
 }
 
 /// <summary>Handles the same event without anything around it.</summary>

@@ -151,17 +151,12 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         }
 
         foreach (var name in type.TypeKind is TypeKind.Class or TypeKind.Struct && !(IsMessage(type) && type.Name != "Args")
-            ? new[] { "IfMatchAttribute", "HeaderAttribute", "CookieAttribute", "RawBodyAttribute" } : [])
+            ? new[] { "HeaderAttribute", "CookieAttribute", "RawBodyAttribute" } : [])
         {
             foreach (var match in DomainParser.Marked(type, name))
             {
                 Report(match, $"{type.Name}.{match.Name} has a [{name.Replace("Attribute", "")}], but only the Command or Query of a feature is read from a request");
             }
-        }
-
-        foreach (var name in new[] { "IdempotentAttribute", "ValidateOnlyAttribute", "FormAttribute", "StreamedAttribute" }.Where(name => type.Has(name) && !type.Has("FeatureAttribute")))
-        {
-            Report(type, $"{type.Name} has [{name.Replace("Attribute", "")}], but that is for features. Nothing else answers a request");
         }
 
         // These names identify work in the database, so two of the same would silently pass for one.
@@ -171,7 +166,7 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         }
         else if (handler?.Kind == HandlerKind.Job)
         {
-            found.Names.Add(($"job named {handler.JobName}", type));
+            found.Names.Add(($"job named {handler.Job!.Name}", type));
         }
         else if (handler?.Feature?.Route is not null)
         {
@@ -214,11 +209,6 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         if (type.Attribute("OnAttribute")?.NamedArguments.FirstOrDefault(argument => argument.Key != "EveryHost") is { Key: not null } option)
         {
             Report(type, $"{type.Name} sets {option.Key} in its [On], but that is for the methods of a workflow. An event handler of its own runs once for each event, right away");
-        }
-
-        if (type.Has("RetryOnConflictAttribute") && !type.Has("FeatureAttribute"))
-        {
-            Report(type, $"{type.Name} has a [RetryOnConflict], but that is for features. {(type.Has("OnAttribute") || type.Has("JobAttribute") ? "In the background everything that fails is tried again" : "Nothing would ever ask it here")}");
         }
 
         if (type.Has("WorkflowAttribute"))

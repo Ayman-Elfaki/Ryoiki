@@ -12,7 +12,7 @@ partial class AddItem
 
         public async global::System.Threading.Tasks.Task<global::Ryoiki.Result<global::Ryoiki.Success>> Handle(global::Shop.AddItem.Command message, global::System.Threading.CancellationToken cancellationToken = default)
         {
-            global::Ryoiki.Next<global::Ryoiki.Success> run = () => Execute(message, cancellationToken);
+            global::Ryoiki.Next<global::Ryoiki.Result<global::Ryoiki.Success>> run = () => Execute(message, cancellationToken);
             return await global::Ryoiki.FeatureRuntime.Run("shop", "AddItem", global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop"), run);
         }
 

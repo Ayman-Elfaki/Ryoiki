@@ -15,7 +15,7 @@ namespace Shop.Auditing;
 /// recorded.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class)]
-[Behavior(typeof(AuditBehavior<,>)), Behavior(typeof(AuditWork<>))]
+[Behavior(typeof(AuditBehavior<,>))]
 public sealed class AuditedAttribute : Attribute;
 
 /// <summary>Whoever is signed in, for a plugin that does not know what the shop calls its users.</summary>
@@ -42,35 +42,25 @@ public sealed class AuditLog
     }
 }
 
-public sealed class AuditBehavior<TMessage, TResponse>(AuditLog log, IWorkContext context) : IBehavior<TMessage, TResponse>
-    where TResponse : notnull
+/// <summary>Around features as well as event handlers, jobs and workflows.</summary>
+public sealed class AuditBehavior<TMessage, TOutcome>(AuditLog log, IWorkContext context) : IBehavior<TMessage, TOutcome>
+    where TOutcome : IOutcome
 {
-    public async Task<Result<TResponse>> Handle(TMessage message, Next<TResponse> next, CancellationToken cancellationToken)
+    public async Task<TOutcome> Handle(TMessage message, Next<TOutcome> next, CancellationToken cancellationToken)
     {
-        var result = await next();
-
-        // A message is nested in its feature, and is called Query if the feature only reads.
-        if (typeof(TMessage) is { Name: not "Query", DeclaringType.Name: var feature })
+        var outcome = await next();
+        var actor = context.CausedBy<ActorId>();
+        var name = outcome is Delivery
+            // What nobody caused, such as the regular orders of new stock, would only fill the log.
+            ? actor is null ? null : context.Work?.Name
+            // A message is nested in its feature, and is called Query if the feature only reads.
+            : typeof(TMessage) is { Name: not "Query", DeclaringType.Name: var feature } ? feature : null;
+        if (name is not null)
         {
-            log.Add(new AuditEntry(feature, message?.ToString() ?? "", result.Succeeded, context.CausedBy<ActorId>()));
+            log.Add(new AuditEntry(name, message?.ToString() ?? "", outcome.Succeeded, actor));
         }
 
-        return result;
-    }
-}
-
-/// <summary>What nobody caused, such as the regular orders of new stock, would only fill the log.</summary>
-public sealed class AuditWork<TMessage>(AuditLog log, IWorkContext context) : IWorkBehavior<TMessage>
-{
-    public async Task<Delivery> Handle(TMessage message, WorkInfo work, NextWork next, CancellationToken cancellationToken)
-    {
-        var delivery = await next();
-        if (context.CausedBy<ActorId>() is { } actor)
-        {
-            log.Add(new AuditEntry(work.Name, message?.ToString() ?? "", delivery is Delivery.Done, actor));
-        }
-
-        return delivery;
+        return outcome;
     }
 }
 

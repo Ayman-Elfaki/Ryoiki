@@ -36,7 +36,7 @@ internal static class ModuleEmitter
                 code.Line("global::Ryoiki.WorkContext.AddTo(services);");
                 if (context.Database is { } database)
                 {
-                    var queues = handlers.Select(handler => handler.Queue).OfType<string>().Distinct().OrderBy(queue => queue, StringComparer.Ordinal);
+                    var queues = handlers.Select(handler => handler.Job?.Queue).OfType<string>().Distinct().OrderBy(queue => queue, StringComparer.Ordinal);
                     code.Line($"{Ef}.ModuleRegistration.AddModuleDatabase<{database.FullName}>({string.Join(", ", queues.Select(queue => queue.Literal()).Prepend(name).Prepend("services"))});");
                     code.Line($"services.AddScoped<{database.FullName}.Reads>();");
                     foreach (var aggregate in Sorted(aggregates, aggregate => aggregate.Type.FullName))
@@ -169,24 +169,24 @@ internal static class ModuleEmitter
                     handler.EveryHost ? null : Inbox(database), OnError(handler.OnError), GaveUp());
                 break;
             default:
-                Job(code, module, handler.JobName, handler.Cron, handler.EveryTicks, $"{type}.Run", handler.Queue, handler.Message is null ? null : $"ArgsType = typeof({handler.Message})", TimeZone(), Key(), Unique(), ExpiresAfter(), Timeout(), Batch(), OnError(handler.OnError), GaveUp());
+                var job = handler.Job!;
+                Job(code, module, job.Name, job.Cron, job.EveryTicks, $"{type}.Run", job.Queue, [.. Options(job, type, handler.Message), OnError(handler.OnError), GaveUp()]);
                 break;
         }
 
-        string? TimeZone() => handler.TimeZone is null ? null : $"TimeZone = {handler.TimeZone.Literal()}";
-
-        string? Key() => handler.Key is null ? null : $"Key = static args => global::Ryoiki.JobKey.Of((({handler.Message})args).{handler.Key.Property})";
-
-        string? Unique() => handler.Key?.IsUnique == true ? "Unique = true" : null;
-
-        string? ExpiresAfter() => handler.ExpiresAfterTicks == 0 ? null : $"ExpiresAfter = global::System.TimeSpan.FromTicks({handler.ExpiresAfterTicks}L)";
-
-        string? Timeout() => handler.TimeoutTicks == 0 ? null : $"Timeout = global::System.TimeSpan.FromTicks({handler.TimeoutTicks}L)";
-
-        string? Batch() => handler.Batch == 0 ? null : $"Batch = new({handler.Batch}, {type}.RunBatch)";
-
         string? GaveUp() => handler.GaveUp is null ? null : $"GaveUp = {type}.OnGaveUp";
     }
+
+    private static string?[] Options(JobModel job, string type, string? message) =>
+    [
+        message is null ? null : $"ArgsType = typeof({message})",
+        job.TimeZone is null ? null : $"TimeZone = {job.TimeZone.Literal()}",
+        job.Key is null ? null : $"Key = static args => global::Ryoiki.JobKey.Of((({message})args).{job.Key.Property})",
+        job.Key?.IsUnique == true ? "Unique = true" : null,
+        job.ExpiresAfterTicks == 0 ? null : $"ExpiresAfter = global::System.TimeSpan.FromTicks({job.ExpiresAfterTicks}L)",
+        job.TimeoutTicks == 0 ? null : $"Timeout = global::System.TimeSpan.FromTicks({job.TimeoutTicks}L)",
+        job.Batch == 0 ? null : $"Batch = new({job.Batch}, {type}.RunBatch)",
+    ];
 
     private static void Workflow(CodeWriter code, AggregateModel workflow, string module, TypeDeclaration? database)
     {

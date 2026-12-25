@@ -313,7 +313,7 @@ public static partial class ReceiveHook
 | `[Header("X-Tenant")]` | A header, and nothing else. A list takes several values, separated by commas or in several headers |
 | `[Cookie("theme")]` | A cookie |
 | `IFormFile`, `IReadOnlyList<IFormFile>` | Uploaded files. Everything else then comes from the fields of the same form |
-| `[Form]` on the feature | A form without files |
+| `Form = true` in `[Feature]` | A form without files |
 | `[RawBody]` on a `byte[]`, a `string` or a `Stream` | The body as it was sent. A `string` is decoded as the `Content-Type` says, or else as UTF-8 |
 | `Change<T>` | A property that the request may leave out, which is something else than null |
 
@@ -325,7 +325,7 @@ public static partial class ReceiveHook
 - `[RequestSizeLimit]` limits how much can be sent. Except for a `Stream`, the whole body is read before the policies are asked, and before
   anyone knows who the caller is allowed to be. Files wait on the disk of the server if they are large.
 - A `Handle` that takes a `Stream` reads it while it arrives. The transaction is only opened for the commit, so a slow client does not hold one.
-  It can be read only once, so neither `[Idempotent]` nor `[RetryOnConflict]` goes with it.
+  It can be read only once, so neither `Idempotent` nor `RetryOnConflict` goes with it.
 
 `Change<T>` makes a feature that understands [JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396):
 
@@ -359,7 +359,7 @@ It reads its message from the body like a `Post`, and never commits, like a `Get
 304.
 
 - `QUERY` is new. Try out whether every proxy in front of the host lets it through. A page of another site needs a CORS policy that names it.
-- No browser sends a form with it, so `[Form]` and files do not go with it.
+- No browser sends a form with it, so `Form` and files do not go with it.
 - `[OutputCache]` does nothing here, because ASP.NET Core only keeps the answers to `GET` and `HEAD`.
 
 ### More than 200 and 204
@@ -379,11 +379,11 @@ Escape what goes into it with `Uri.EscapeDataString` unless it is an ID or a num
 static Accepted Respond(Order.Placed order) => new($"/orders/{order.Id}/fulfilment");
 ```
 
-`[Streamed]` sends the items of an `IAsyncEnumerable<T>` as soon as they are there, one JSON value in each line. With
-`[Streamed(StreamFormat.ServerSentEvents)]` they are events for the `EventSource` of a browser. Without the attribute they are one JSON array.
+`Stream = StreamFormat.JsonLines` sends the items of an `IAsyncEnumerable<T>` as soon as they are there, one JSON value in each line. With
+`StreamFormat.ServerSentEvents` they are events for the `EventSource` of a browser. Without `Stream` they are one JSON array.
 
 ```csharp
-[Feature(Verb.Get, "/orders/export"), Require<Staff>, Streamed]
+[Feature(Verb.Get, "/orders/export", Stream = StreamFormat.JsonLines), Require<Staff>]
 public static partial class ExportOrders
 {
     static IAsyncEnumerable<Item> Handle(OrdersDb.Reads reads) =>
@@ -403,10 +403,10 @@ public static partial class ExportOrders
 
 ### Requests that come twice
 
-A client that gets no answer does not know whether its request was carried out. `[Idempotent]` lets it ask again:
+A client that gets no answer does not know whether its request was carried out. `Idempotent` lets it ask again:
 
 ```csharp
-[Feature(Verb.Post, "/payments"), Require<SignedIn>, Idempotent]
+[Feature(Verb.Post, "/payments", Idempotent = true), Require<SignedIn>]
 ```
 
 It sends an `Idempotency-Key` header with a value of its own choice, such as a new GUID, and the same one when it repeats the request. The
@@ -421,37 +421,37 @@ about the user and the message are asked.
 - If the same request comes twice at the same moment, `Handle` may run twice. Only one of them commits, and both get its answer. So what
   `Handle` does outside the database can happen twice.
 - `Respond` runs before the commit here, because its response is saved with it. The response has to be something that JSON can read again.
-- Responses are kept in `work_keys` for a day. `[Idempotent(KeepFor = "7.00:00:00")]` changes that. They may hold personal data, so do not
+- Responses are kept in `work_keys` for a day. `KeepFor = "7.00:00:00"` changes that. They may hold personal data, so do not
   keep them longer than you need. If a release changes the type of the response so that an old one cannot be read, a repeated request gets a
   409 with the code `idempotency.response_lost`.
 - Code that calls the feature through its `Handler` sends no key, so nothing is looked up or saved.
 
 ### ETags
 
-A client can say in headers what it has already seen. Mark the version in the response with `[ETag]`, and the one in the message with
-`[IfMatch]`:
+A client can say in headers what it has already seen. Mark the version in the response with `[ETag]`, and name the one in the
+message with `IfMatch`:
 
 ```csharp
 public sealed record Response(string Title, [ETag] long Version);
 
-public sealed record Command(TicketId Id, string Title, [IfMatch] long? Version);
+public sealed record Command(TicketId Id, string Title, long? Version);
 
-static Decision<Ticket.Open> Handle(Command command, [Load(Version = nameof(Command.Version))] Ticket.Open ticket) => …
+static Decision<Ticket.Open> Handle(Command command, [Load(IfMatch = nameof(Command.Version))] Ticket.Open ticket) => …
 ```
 
 - A `Get` feature sends `ETag: "5"`. If the client asks again with `If-None-Match: "5"`, it gets a 304 without a body. That saves traffic, not
   the query. The property has to change whenever anything in the response does. The version of an aggregate does not, if the response also
   shows something else.
-- `[IfMatch]` reads the version from `If-Match` instead of the body. If the aggregate has another one by now, the answer is a 412 and not
+- `[Load(IfMatch = …)]` is `[Load(Version = …)]` with the version from the `If-Match` header instead of the body. If the aggregate has another one by now, the answer is a 412 and not
   a 409. Everything else is as with any [version that a caller has seen](#the-version-that-a-caller-has-seen).
 - `If-Match: *` means any version. It is a 400 if the property is a `long`, or if the aggregate may be missing.
 - A weak tag (`W/"5"`) is never the same for `If-Match`. A proxy that compresses responses may make tags weak.
 - A decision does not know its new version yet, so a feature that writes cannot return it.
-- With `[RetryOnConflict]` the version is compared again. Without it, someone who is faster in the very moment of the commit causes a 409.
+- With `RetryOnConflict` the version is compared again. Without it, someone who is faster in the very moment of the commit causes a 409.
 
 ### Only asking
 
-`[ValidateOnly]` lets a form ask whether a request would be accepted, with `?validateOnly=true`. The request is read, `Validate` and the
+`[Feature(…, ValidateOnly = true)]` lets a form ask whether a request would be accepted, with `?validateOnly=true`. The request is read, `Validate` and the
 policies run, and the aggregates are loaded, with their version. The answer is 204, or the error that the real request would get. What `Handle` and
 the constraints of the database would say is not known, and [behaviors](extending.md) do not run, so do not use them to keep someone out.
 From code call `Handler.Check(message)`.
@@ -507,10 +507,10 @@ what the decision needs, and use `Reads` for anything that may be slightly out o
 The caller of a feature gets the `Conflict` and decides what to do. If the answer is always "the same again", let the feature do it:
 
 ```csharp
-[Feature(Verb.Put, "/products/{id}/price"), Require<Staff>, RetryOnConflict]
+[Feature(Verb.Put, "/products/{id}/price", RetryOnConflict = 3), Require<Staff>]
 ```
 
-It then runs again from loading on, up to three more times unless you give another number. Policies about the state are asked
+It then runs again from loading on, up to three more times. Policies about the state are asked
 again, `Validate` and the others are not.
 
 - `Handle` runs again as a whole. What it does outside the database, such as sending an email, happens again as well.
@@ -758,15 +758,15 @@ dead instead of skipped, and raises its `GaveUp` event. A job that never started
 
 ### Pause a schedule
 
-`ISchedules`, one for each module, lists its recurring jobs and stops them for a while, on all hosts and also after a restart:
+`IOperations`, one for each module, lists its recurring jobs and stops them for a while, on all hosts and also after a restart:
 
 ```csharp
-var schedules = all.Single(schedules => schedules.Module == "billing"); // IEnumerable<ISchedules> all
+var billing = all.Single(operations => operations.Module == "billing"); // IEnumerable<IOperations> all
 
-await schedules.List();                 // when each one runs next, and when it last succeeded
-await schedules.Pause("send-invoices");
-await schedules.Resume("send-invoices");
-await schedules.Trigger("send-invoices"); // now, and again at its usual time
+await billing.Schedules();              // when each one runs next, and when it last succeeded
+await billing.Pause("send-invoices");
+await billing.Resume("send-invoices");
+await billing.Trigger("send-invoices"); // now, and again at its usual time
 ```
 
 While a job is paused its runs are skipped, and they are not made up for later. `Trigger` works then as well. It is refused while a
@@ -906,17 +906,15 @@ An event handler does not have this problem, because it records what it did in t
 
 ## Dead work
 
-What was given up stays, with its data, until someone deals with it. `IDeadWork` does that, one for the events and one for the
-jobs of each module:
+What was given up stays, with its data, until someone deals with it. `IOperations` does that as well, for the events and the jobs of
+a module:
 
 ```csharp
-var jobs = work.Single(work => work is { Module: "billing", Type: WorkType.Job }); // IEnumerable<IDeadWork> work
-
-await jobs.Groups(new());                                          // what failed, why and how often
-await jobs.List(new() { Name = "charge-card" }, cursor, size: 50); // one page of it
-await jobs.Retry(new DeadFilter { Kind = "bank.closed" });         // again, with all attempts
-await jobs.Retry(id, """{ "Invoice": "0199…", "Amount": 10 }""");  // with corrected arguments
-await jobs.Discard(new() { Until = lastMonth });                   // deletes it
+await billing.DeadGroups(WorkType.Job, new());                                    // what failed, why and how often
+await billing.Dead(WorkType.Job, new() { Name = "charge-card" }, cursor);         // one page of it
+await billing.Retry(WorkType.Job, new DeadFilter { Kind = "bank.closed" });       // again, with all attempts
+await billing.Retry(WorkType.Job, id, """{ "Invoice": "0199…", "Amount": 10 }"""); // with corrected arguments
+await billing.Discard(WorkType.Job, new() { Until = lastMonth });                 // deletes it
 ```
 
 - A `DeadFilter` goes by name, cause, time and ID, and all that is set has to fit. `Retry` and `Discard` refuse an empty one. To
@@ -931,6 +929,7 @@ await jobs.Discard(new() { Until = lastMonth });                   // deletes it
 - Work with a [secret](#secrets) has lost it, which `LacksSecret` says. `Retry` with a filter leaves it dead, and is refused if there is nothing
   else. `Retry` with a payload has to contain the secret again.
 - Discarding tells nobody. A workflow whose timeout is discarded waits for it forever.
+- `Queues` counts the work of each queue that is not done, and says until when it is paused.
 
 The same over HTTP, for a tool or a page of your own:
 

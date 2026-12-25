@@ -212,13 +212,13 @@ public sealed class GeneratorTests
         var compilation = Compiler.Compile("""
             [Behavior(typeof(Outer<>))] public sealed class OuterAttribute : Attribute;
             [Behavior(typeof(Inner<>))] public sealed class InnerAttribute : Attribute;
-            public sealed class Outer<T> : IWorkBehavior<T>
+            public sealed class Outer<T> : IBehavior<T, Delivery>
             {
-                public Task<Delivery> Handle(T message, WorkInfo work, NextWork next, CancellationToken token) => next();
+                public Task<Delivery> Handle(T message, Next<Delivery> next, CancellationToken token) => next();
             }
-            public sealed class Inner<T> : IWorkBehavior<T>
+            public sealed class Inner<T> : IBehavior<T, Delivery>
             {
-                public Task<Delivery> Handle(T message, WorkInfo work, NextWork next, CancellationToken token) => next();
+                public Task<Delivery> Handle(T message, Next<Delivery> next, CancellationToken token) => next();
             }
             [Module("mine"), Outer] public static partial class MyModule;
             [Event("mine.done")] public sealed partial record Done(int Number);
@@ -230,6 +230,43 @@ public sealed class GeneratorTests
         var (inner, outer) = (code.IndexOf("global::Inner<global::Done>", StringComparison.Ordinal), code.IndexOf("global::Outer<global::Done>", StringComparison.Ordinal));
         Assert.True(inner > 0 && inner < outer, code);
         Assert.Contains("return Wrap(() => ", code, StringComparison.Ordinal);
+    }
+
+    /// <summary>On a module each is only around what it is for, which its interface says.</summary>
+    [Fact]
+    public async Task Behaviors_of_the_module_are_only_around_what_they_are_for()
+    {
+        var compilation = Compiler.Compile("""
+            [Behavior(typeof(Any<,>)), Behavior(typeof(Asked<,>)), Behavior(typeof(Worked<>))] public sealed class AllAttribute : Attribute;
+            public sealed class Any<T, TOutcome> : IBehavior<T, TOutcome> where TOutcome : IOutcome
+            {
+                public Task<TOutcome> Handle(T message, Next<TOutcome> next, CancellationToken token) => next();
+            }
+            public sealed class Asked<T, TResponse> : IBehavior<T, Result<TResponse>> where TResponse : notnull
+            {
+                public Task<Result<TResponse>> Handle(T message, Next<Result<TResponse>> next, CancellationToken token) => next();
+            }
+            public sealed class Worked<T> : IBehavior<T, Delivery>
+            {
+                public Task<Delivery> Handle(T message, Next<Delivery> next, CancellationToken token) => next();
+            }
+            [Module("mine"), All] public static partial class MyModule;
+            [Event("mine.done")] public sealed partial record Done(int Number);
+            [On] public static partial class Follow { static void Handle(Done done) { } }
+            [Feature] public static partial class Ask { static int Handle() => 1; }
+            """);
+        Assert.Empty(await Compiler.Errors(compilation));
+
+        var trees = Compiler.Generate(compilation).SyntaxTrees;
+        var (follow, ask) = (Code("Follow"), Code("Ask"));
+        Assert.Contains("global::Any<global::Done, global::Ryoiki.Delivery>", follow, StringComparison.Ordinal);
+        Assert.Contains("global::Worked<global::Done>", follow, StringComparison.Ordinal);
+        Assert.DoesNotContain("Asked", follow, StringComparison.Ordinal);
+        Assert.Contains("global::Any<global::Ryoiki.Success, global::Ryoiki.Result<int>>", ask, StringComparison.Ordinal);
+        Assert.Contains("global::Asked<global::Ryoiki.Success, int>", ask, StringComparison.Ordinal);
+        Assert.DoesNotContain("Worked", ask, StringComparison.Ordinal);
+
+        string Code(string type) => trees.Single(tree => tree.FilePath.EndsWith($"{type}.Handler.g.cs", StringComparison.Ordinal)).ToString();
     }
 
     [Fact]

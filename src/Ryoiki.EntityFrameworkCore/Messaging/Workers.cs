@@ -82,7 +82,7 @@ internal sealed class QueueNames(WorkerOptions options, IEnumerable<JobDefinitio
 /// <summary>
 /// Reads how full the queues are for whoever collects metrics. A gauge that asks by itself could not wait for the database.
 /// </summary>
-internal sealed class QueueGauges(IEnumerable<IModulePump> pumps, WorkerOptions options, TimeProvider clock, ILogger<QueueGauges> logger)
+internal sealed class QueueGauges(IEnumerable<IOperations> modules, WorkerOptions options, TimeProvider clock, ILogger<QueueGauges> logger)
     : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(30);
@@ -93,9 +93,12 @@ internal sealed class QueueGauges(IEnumerable<IModulePump> pumps, WorkerOptions 
         {
             try
             {
-                foreach (var pump in Telemetry.CountsQueues ? pumps : [])
+                foreach (var module in Telemetry.CountsQueues ? modules : [])
                 {
-                    Telemetry.Count(await pump.GetStatus(TimeSpan.Zero, stoppingToken));
+                    foreach (var status in await module.Queues(TimeSpan.Zero, stoppingToken))
+                    {
+                        Telemetry.Count(status);
+                    }
                 }
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !stoppingToken.IsCancellationRequested)

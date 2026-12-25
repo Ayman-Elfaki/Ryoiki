@@ -30,7 +30,7 @@ Each name in the first column leads to a page of Wolverine. In the last column, 
 | Headers of an envelope | `IWorkContext` |
 | `Saga`, `MarkCompleted` | `[Workflow]`, and a state that nothing leads out of |
 | `TimeoutMessage`, a static `NotFound` | `[On(After = …)]`, `[On(IfMissing = …)]` |
-| `[DeduplicatedWithResponse]`, `[Deduplicated]` | `[Idempotent]` for a request, `UniqueFor` for a job |
+| `[DeduplicatedWithResponse]`, `[Deduplicated]` | `[Feature(…, Idempotent = true)]` for a request, `UniqueFor` for a job |
 | `CreationResponse`, `AcceptResponse` | `Created<T>`, `Accepted<T>` |
 | `TrackActivity()`, `PlayScheduledMessagesAsync` | `Track`, `RunUntil` |
 
@@ -78,7 +78,7 @@ What is different although it looks the same:
 | [Scheduled messages][w-messaging-message-bus] | `ScheduledJobCompliance` | Jobs with a due time | `SchedulingTests` |
 | [Cancel and reschedule][w-messaging-scheduled-cancellation] | `ScheduledMessageCancellationCompliance` | `[Job(Key = …)]` with `Cancel` and `Reschedule`, in the transaction of the decision | `SchedulingTests` |
 | [Expiration][w-messaging-expiration] | `discarding_expired_envelopes` | `[Job(ExpiresAfter = …)]`. Not for events, which must not get lost | `SchedulingTests` |
-| [Recurring messages][w-messaging-recurring] | `RecurringMessageCompliance`, `recurring_every_second_and_skip_while_running` | `[Job(Cron = …, TimeZone = …)]`, `[Job(Every = …)]`, `ISchedules` to pause, resume and trigger. Runs never overlap | `MessagingTests`, `CronTests`, `ScheduleTests` |
+| [Recurring messages][w-messaging-recurring] | `RecurringMessageCompliance`, `recurring_every_second_and_skip_while_running` | `[Job(Cron = …, TimeZone = …)]`, `[Job(Every = …)]`, `IOperations` to pause, resume and trigger. Runs never overlap | `MessagingTests`, `CronTests`, `ScheduleTests` |
 | [Order within a group][w-messaging-partitioning] | `DurablePartitionedSlotExpansionCompliance` | `Key` of a job or event, on all hosts and also across retries | `OrderTests` |
 | [Work for one host at a time][w-messaging-exclusive-node-processing] | `exclusive_listeners` | `Key`, or the one lane that events and queues have on each host | `OrderTests`, `MessagingTests` |
 | [Headers][w-messaging-header-propagation], correlation, user name | `correlation_id_from_request_through_to_message_context` | The trace, `IWorkContext` | `MessagingTests`, `SurroundingsTests`, `ContextTests` |
@@ -99,7 +99,7 @@ What is different although it looks the same:
 | Chaos | `DurabilityChaosRig` | Connections are cut while two hosts work | `DurabilityTests` |
 | Duplicates [of one message][w-tutorials-idempotency] | `efcore_eager_idempotency_rides_the_handler_transaction` | The inbox | `MessagingTests`, `DurabilityTests` |
 | Duplicates [of one intention][w-durability-idempotency] | `DeduplicationStoreCompliance` | `[Job(Unique = true)]`, `[Job(UniqueFor = …)]` | `SchedulingTests`. For requests see [HTTP](#http) |
-| [Dead letters][w-durability-dead-letter-storage] ([tutorial][w-tutorials-dead-letter-queues]): list, replay, discard, groups | `DeadLetterAdminCompliance`, `DeadLetterFailureGroupCompliance` | `IDeadWork` and `MapRyoikiOperations`: list, group, retry, correct, discard. `KeepDead` | `DeadWorkTests`, `OperationsTests` |
+| [Dead letters][w-durability-dead-letter-storage] ([tutorial][w-tutorials-dead-letter-queues]): list, replay, discard, groups | `DeadLetterAdminCompliance`, `DeadLetterFailureGroupCompliance` | `IOperations` and `MapRyoikiOperations`: list, group, retry, correct, discard. `KeepDead` | `DeadWorkTests`, `OperationsTests` |
 | Dead letters: archive, tags, history of replays | `DeadLetterAdminCompliance` | None | They can be filtered by name, cause and time. What was retried begins anew, with all its attempts |
 | Dead letters: remove secrets before they are stored | `dead_letter_interceptor` | `[Secret]` on a property of an event or of `Args`. It is gone from the database as soon as the work is over, not only if it is dead, and so are the messages of its failures | `SecretTests` |
 | [`Fault<T>`][w-handlers-error-handling] when a message is given up | `DurableFaultPublishingCompliance` | `GaveUp` returns an event, saved together with the end of the work | `FailureTests`, `DurabilityTests` |
@@ -115,7 +115,7 @@ What is different although it looks the same:
 |---|---|---|---|
 | [EF Core][w-durability-efcore], [transactional middleware][w-durability-efcore-transactional-middleware], [outbox][w-durability-efcore-outbox-and-inbox] | `transaction_middleware_mode_tests` | Every handler that returns a decision commits once | `PersistenceTests`, `BoardTests` |
 | Isolation of transactions | `transaction_isolation_level_5207` | What is loaded is one moment, and the commit checks that it still holds | `ClockTests`, `PersistenceTests` |
-| [Optimistic concurrency][w-tutorials-concurrency] | `Optimistic_concurrency_with_ef_core` | Every aggregate has a version; what was loaded is checked too. `[RetryOnConflict]` | `PersistenceTests`, `HttpTests`, `FailureTests`. Constraints of the database: `ConflictTests` |
+| [Optimistic concurrency][w-tutorials-concurrency] | `Optimistic_concurrency_with_ef_core` | Every aggregate has a version; what was loaded is checked too. `[Feature(RetryOnConflict = …)]` | `PersistenceTests`, `HttpTests`, `FailureTests`. Constraints of the database: `ConflictTests` |
 | Writes without loading | `set_based_operations_and_transaction_mode` | None | They go around versions, rules and events |
 | [Operations][w-durability-efcore-operations] | `using_storage_return_types_and_entity_attributes` | `[Load]`, `Decision`, `Remove` | `PersistenceTests`, `SlideTests` |
 | [Domain events][w-durability-efcore-domain-events] | `lightweight_domain_events_are_atomic_5262` | A decision holds its events | `MessagingTests`, `CoreTests` |
@@ -150,7 +150,7 @@ What is different although it looks the same:
 | Unions as responses | `union_responses` | An `Error` is every other outcome, with its status | `HttpTests`. For one status with several shapes, list them with `[JsonDerivedType]` |
 | [Query strings][w-http-querystring], [`[AsParameters]`][w-http-as-parameters] | `strict_query_string_binding` | The message, always strict | `DataTests` |
 | [Validation][w-http-validation], [problem details][w-http-problemdetails] | `problem_details_usage_in_http_middleware` | `Error`, `IErrorMapper` | `HttpTests`, `DataTests` |
-| [Exceptions][w-http-exception-handling] | `OnExceptionTests` | `Error`, and the exception handler of ASP.NET Core | `HttpTests`. Trying again after a conflict: `[RetryOnConflict]`, `FailureTests` |
+| [Exceptions][w-http-exception-handling] | `OnExceptionTests` | `Error`, and the exception handler of ASP.NET Core | `HttpTests`. Trying again after a conflict: `[Feature(RetryOnConflict = …)]`, `FailureTests` |
 | [Authorization][w-http-security] | `authorize_method_convention_6582` | `[Require<TPolicy>]`, and `[Authorize]` on top of it | `HttpTests`, `EndpointTests` |
 | [Antiforgery][w-http-antiforgery] | `AntiforgeryMetadataTests` | Every form, by ASP.NET Core | `RequestShapeTests` |
 | [Rate limiting][w-http-rate-limiting] | `RateLimitingTests` | `[EnableRateLimiting]`, `[DisableRateLimiting]` | `EndpointTests` |
@@ -158,12 +158,12 @@ What is different although it looks the same:
 | [Response caching][w-http-caching] | `response_cache` | `[ResponseCache]` | `EndpointTests` |
 | [Metadata, OpenAPI][w-http-metadata] | `open_api_generation` | Generated; attributes of ASP.NET Core replace it | `EndpointTests`, `DataTests` |
 | [Paging][w-http-paging] | `paging_6281` | `ToPage` with a cursor | `PagingTests` |
-| [Idempotency keys][w-http-deduplication] | `logical_deduplication_on_http_endpoints` | `[Idempotent]`, always with the first answer, like `[DeduplicatedWithResponse]`. A repeat during the first request also gets it, not a 409. It is not marked as a repeat, and its body is always kept | `IdempotencyTests` |
-| [Conditional requests][w-http-conditional-requests] | `conditional_requests_6273` | `[ETag]`, `[IfMatch]` with `[Load(Version = …)]`. A missing `If-Match` that is required is a 400, not a 428. A response after a write has no new `ETag` | `PreconditionTests`, `ThemeTests`, `CatalogTests` |
-| [Only validating][w-http-validate-only] | `validate_only_requests_6283` | `[ValidateOnly]`, for each feature. There is no switch for all, because behaviors do not run | `PreconditionTests` |
-| [Headers][w-http-headers], [cookies][w-http-parameter-binding], [forms][w-http-forms], [files][w-http-files], [raw bodies][w-http-raw-body] | `header_binding`, `strict_header_binding`, `binding_gaps_6276`, `using_form_parameters` | `[Header]`, `[Cookie]`, `[Form]`, `IFormFile`, `[RawBody]`. What cannot be read is always a 400, never left out. A large upload is a `[RawBody] Stream`; the parts of a multipart form cannot be streamed | `RequestShapeTests` |
+| [Idempotency keys][w-http-deduplication] | `logical_deduplication_on_http_endpoints` | `[Feature(…, Idempotent = true)]`, always with the first answer, like `[DeduplicatedWithResponse]`. A repeat during the first request also gets it, not a 409. It is not marked as a repeat, and its body is always kept | `IdempotencyTests` |
+| [Conditional requests][w-http-conditional-requests] | `conditional_requests_6273` | `[ETag]`, `[Load(IfMatch = …)]`. A missing `If-Match` that is required is a 400, not a 428. A response after a write has no new `ETag` | `PreconditionTests`, `ThemeTests`, `CatalogTests` |
+| [Only validating][w-http-validate-only] | `validate_only_requests_6283` | `[Feature(…, ValidateOnly = true)]`, for each feature. There is no switch for all, because behaviors do not run | `PreconditionTests` |
+| [Headers][w-http-headers], [cookies][w-http-parameter-binding], [forms][w-http-forms], [files][w-http-files], [raw bodies][w-http-raw-body] | `header_binding`, `strict_header_binding`, `binding_gaps_6276`, `using_form_parameters` | `[Header]`, `[Cookie]`, `[Feature(…, Form = true)]`, `IFormFile`, `[RawBody]`. What cannot be read is always a 400, never left out. A large upload is a `[RawBody] Stream`; the parts of a multipart form cannot be streamed | `RequestShapeTests` |
 | [Claims as parameters][w-http-parameter-binding], `BindAsync` | `binding_gaps_6276` | `ICurrentUser`. A type of your own is a `[Value]` | `CatalogTests`, `ContextTests`, `DataTests` |
-| [Streaming][w-http-streaming] | `streaming_handler_support`, `server_sent_events_keep_alive_6548` | `[Streamed]`, as JSON lines or server-sent events | `ResponseShapeTests` |
+| [Streaming][w-http-streaming] | `streaming_handler_support`, `server_sent_events_keep_alive_6548` | `[Feature(…, Stream = …)]`, as JSON lines or server-sent events | `ResponseShapeTests` |
 | Status codes, `Location`, [long operations][w-http-operation-status], [sagas][w-http-sagas] | `using_create_response…`, `operation_status_saga_storage_6284` | `Created<T>`, `Accepted<T>`. The status of a long operation is a feature that reads its workflow, and `KeepEnded` deletes that | `ResponseShapeTests`, `MessagingTests`, `WorkflowTests` |
 | [Merge patch][w-http-patch] | `patch_requests_6277` | `Change<T>`, for each property. JSON Patch (RFC 6902) is not supported | `RequestShapeTests` |
 | [Messages from an endpoint][w-http-messaging], [as a mediator][w-http-mediator] | `end_to_end` | A feature raises events and enqueues jobs like any other handler | `HttpTests`, `MessagingTests` |

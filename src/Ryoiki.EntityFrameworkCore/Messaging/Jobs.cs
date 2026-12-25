@@ -22,14 +22,7 @@ public sealed class JobRunner<TDb>(
     private readonly ConcurrentDictionary<string, DateTimeOffset> _queued = new();
     private readonly Timetable _timetable = new(logger);
 
-    /// <summary>The names of the jobs with a key.</summary>
-    private string[]? _keyed;
-
-    /// <summary>Those of them that run in order. Of the others only the last one counts, so it does not wait for those before it.</summary>
-    private string[]? _ordered;
-
-    /// <summary>Those of which several run at once.</summary>
-    private string[]? _batched;
+    private KeyRules? _keys;
 
     protected override async Task<Delivery> Run(JobRow row, CancellationToken cancellationToken)
     {
@@ -49,15 +42,14 @@ public sealed class JobRunner<TDb>(
 
         try
         {
-            return Known(FailureRuntime.React(await definition.Run(scope.ServiceProvider, row.Whole, cancellationToken), definition.OnError, Rules));
+            return FailureRuntime.React(
+                await definition.Run(scope.ServiceProvider, row.Whole, cancellationToken), row.Secret is not null, definition.OnError, Rules);
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             logger.LogError(exception, "The job {Job} {Id} failed on attempt {Attempt}.", row.Name, row.Id, row.Attempts);
-            return Known(FailureRuntime.React(exception, definition.OnError, Rules));
+            return FailureRuntime.React(exception, row.Secret is not null, definition.OnError, Rules);
         }
-
-        Delivery Known(Delivery delivery) => row.Secret is null ? delivery : FailureRuntime.WithoutMessage(delivery);
     }
 
     private protected override int BatchOf(TDb db, JobRow row) => Definition(db, row)?.Batch?.Size ?? 1;
@@ -85,7 +77,7 @@ public sealed class JobRunner<TDb>(
 
         // No [OnError], because that is about a job that fails and not about one that is in the same batch.
         var delivery = await definition.Batch!.Run(scope.ServiceProvider, [.. together.Select(row => row.Whole)], cancellationToken);
-        return (together.TrueForAll(row => row.Secret is null) ? delivery : FailureRuntime.WithoutMessage(delivery), apart);
+        return (FailureRuntime.React(delivery, hasSecret: together.Exists(row => row.Secret is not null)), apart);
     }
 
     /// <summary>Why a job must not run any more although it is due. Null if it may.</summary>
@@ -182,36 +174,12 @@ public sealed class JobRunner<TDb>(
 
     private protected override TimeSpan LeaseOf(TDb db, JobRow row) => Definition(db, row)?.Timeout ?? base.LeaseOf(db, row);
 
-    private protected override string? LockScope(TDb db, JobRow row) => row.Key is not null && Keyed(db).Contains(row.Name) ? Lock(row.Name) : null;
-
-    private protected override IQueryable<JobRow> InTurn(TDb db, IQueryable<JobRow> rows, DateTimeOffset now, bool alone)
-    {
-        var ordered = _ordered ??= Names(db, job => job.Key is not null && !job.Unique);
-        var batched = _batched ??= Names(db, job => job.Batch is not null);
-        var jobs = db.Set<JobRow>();
-        return ordered is [] ? rows : rows.Where(row => row.Key == null || !ordered.Contains(row.Name) || !jobs.Any(other =>
-            other.Name == row.Name && other.Key == row.Key && other.DoneAt == null && other.DeadAt == null
-            && (other.Attempts > 0 || other.DueAt <= now)
-            && (other.CreatedAt < row.CreatedAt || (other.CreatedAt == row.CreatedAt && other.Id.CompareTo(row.Id) < 0))
-            && (alone || batched.Contains(row.Name) || other.DueAt > now || other.LeaseUntil > now
-                || other.DueAt > row.DueAt || (other.DueAt == row.DueAt && other.Id.CompareTo(row.Id) > 0))));
-    }
-
-    private protected override IQueryable<JobRow> Unlocked(TDb db, IQueryable<JobRow> rows, DateTimeOffset now)
-    {
-        var keyed = Keyed(db);
-        var locks = db.Set<WorkLock>();
-        return keyed is [] ? rows : rows.Where(row => row.Key == null || !keyed.Contains(row.Name) || !locks.Any(held =>
-            held.Scope == row.Name && held.Key == row.Key && held.LeaseUntil > now));
-    }
-
-    private string[] Keyed(TDb db) => _keyed ??= Names(db, job => job.Key is not null);
+    /// <summary>Of unique jobs only the last one counts, so it does not wait for those before it.</summary>
+    private protected override KeyRules Keys(TDb db) => _keys ??= new(
+        null, Names(db, job => job.Key is not null), Names(db, job => job.Key is not null && !job.Unique), Names(db, job => job.Batch is not null));
 
     private string[] Names(TDb db, Func<JobDefinition, bool> which) =>
         [.. definitions.Where(job => job.Module == db.Module && which(job)).Select(job => job.Name)];
-
-    /// <summary>The name of a job can have any length. One that is too long is only not found when rows are claimed.</summary>
-    private static string Lock(string name) => JobKey.Of(name);
 
     protected override async Task Prepare(TDb db, CancellationToken cancellationToken)
     {
@@ -235,18 +203,8 @@ public sealed class JobRunner<TDb>(
             var id = OccurrenceId(job.Name, occurrence);
             if (!await db.Set<JobRow>().AnyAsync(row => row.Id == id, cancellationToken))
             {
-                db.Set<JobRow>().Add(new JobRow
-                {
-                    Id = id, Name = job.Name, CreatedAt = now, DueAt = occurrence, ExpiresAt = occurrence + job.ExpiresAfter,
-                });
-                try
-                {
-                    await db.SaveChangesAsync(cancellationToken);
-                }
-                catch (DbUpdateException exception) when (ModuleDbContext.IsDuplicate(exception))
-                {
-                    db.Discard();
-                }
+                await db.TryAdd(
+                    new JobRow { Id = id, Name = job.Name, CreatedAt = now, DueAt = occurrence, ExpiresAt = occurrence + job.ExpiresAfter }, cancellationToken);
             }
 
             _queued[job.Name] = occurrence;
@@ -351,19 +309,16 @@ public static class JobRuns
     /// <param name="wrap">Puts behaviors around the job and the commit. They are not asked about one that does not run.</param>
     public static async Task<Delivery> Once(
         ModuleDbContext db, string job, string key, TimeSpan uniqueFor, TimeProvider clock, Func<Task<Delivery>> run, CancellationToken cancellationToken,
-        Func<NextWork, NextWork>? wrap = null)
+        Func<Next<Delivery>, Next<Delivery>>? wrap = null)
     {
         // The name of a job can have any length.
-        var scope = JobKey.Of($"job:{job}");
-        var proofs = db.Set<WorkKey>().Where(row => row.Scope == scope && row.Key == key);
-        if (await IsKnown())
+        var proof = new Proof(db, JobKey.Of($"job:{job}"), key, clock);
+        if (await proof.Valid.AnyAsync(cancellationToken))
         {
             return Repeated();
         }
 
-        // It would only be cleaned up later, and until then nobody could add another one.
-        var now = clock.GetUtcNow();
-        await proofs.Where(row => row.ExpiresAt <= now).ExecuteDeleteAsync(cancellationToken);
+        await proof.RemoveExpired(cancellationToken);
         return await (wrap is null ? Ran() : wrap(Ran)());
 
         Task<Delivery> Ran() => WorkRuntime.Run(db, async () =>
@@ -375,18 +330,12 @@ public static class JobRuns
             }
 
             // Not earlier, because a list of decisions commits several times before the job is done.
-            db.Set<WorkKey>().Add(new WorkKey { Scope = scope, Key = key, ExpiresAt = clock.GetUtcNow() + uniqueFor });
+            proof.Add(uniqueFor);
             var saved = await ((IUnitOfWork)db).Commit(cancellationToken);
 
             // Of two at the same time only one can add the proof.
-            return !saved.Succeeded && await IsKnown() ? Repeated() : Delivery.From(saved);
+            return !saved.Succeeded && await proof.Valid.AnyAsync(cancellationToken) ? Repeated() : Delivery.From(saved);
         });
-
-        Task<bool> IsKnown()
-        {
-            var at = clock.GetUtcNow();
-            return proofs.AnyAsync(row => row.ExpiresAt > at, cancellationToken);
-        }
 
         // Maybe by this very job, if its worker died before it could say so.
         Delivery Repeated() => WaitingJobs.Unneeded(WaitingJobs.Repeated, $"One with the same key has already run within {uniqueFor}.");

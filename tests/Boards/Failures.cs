@@ -102,7 +102,7 @@ public closed partial record Alarm(AlarmId Id)
 }
 
 /// <summary>Something else can happen between loading and saving.</summary>
-[Feature, RetryOnConflict(2)]
+[Feature(RetryOnConflict = 2)]
 public static partial class AddCardAgain
 {
     public sealed record Command(BoardId Id, string Text, long? Version = null);
@@ -115,7 +115,7 @@ public static partial class AddCardAgain
 }
 
 /// <summary>Loads by hand what it decides about, and only reads the other board.</summary>
-[Feature, RetryOnConflict]
+[Feature(RetryOnConflict = 3)]
 public static partial class CopyFirstCard
 {
     public sealed record Command(BoardId Id, BoardId From);
@@ -129,7 +129,7 @@ public static partial class CopyFirstCard
     }
 }
 
-[Feature, RetryOnConflict]
+[Feature(RetryOnConflict = 3)]
 public static partial class RentAgain
 {
     public sealed record Command(LockerId Id, OfficeId Office, string Label);

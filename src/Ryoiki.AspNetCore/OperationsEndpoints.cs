@@ -42,32 +42,28 @@ public static class OperationsEndpoints
         foreach (var type in Enum.GetValues<WorkType>())
         {
             var dead = $"{{module}}/{(type == WorkType.Event ? "events" : "jobs")}/dead";
-            MapDead("GET", dead, List);
-            MapDead("GET", $"{dead}/groups", Groups);
-            MapDead("POST", $"{dead}/retry", (http, work) => Change(http, work.Retry));
-            MapDead("POST", $"{dead}/discard", (http, work) => Change(http, work.Discard));
-            MapDead("POST", $"{dead}/{{id:guid}}/retry", RetryOne);
-
-            void MapDead<T>(string verb, string route, Func<HttpContext, IDeadWork, Task<Result<T>>> run) where T : notnull => Map(verb, route, http =>
-                http.RequestServices.GetServices<IDeadWork>().FirstOrDefault(work => work.Type == type && work.Module == (string?)http.GetRouteValue("module")) is { } found
-                    ? run(http, found)
-                    : Task.FromResult(new Result<T>(new Error.NotFound("module"))));
+            MapModule("GET", dead, (http, module) => List(http, module, type));
+            MapModule("GET", $"{dead}/groups", (http, module) => Groups(http, module, type));
+            MapModule("POST", $"{dead}/retry", (http, module) => Change(http, type, module.Retry));
+            MapModule("POST", $"{dead}/discard", (http, module) => Change(http, type, module.Discard));
+            MapModule("POST", $"{dead}/{{id:guid}}/retry", (http, module) => RetryOne(http, module, type));
         }
 
         const string schedules = "{module}/schedules";
-        MapSchedules("GET", schedules, async (http, all) => new Result<IReadOnlyList<Schedule>>(await all.List(http.RequestAborted)));
-        MapSchedules("POST", $"{schedules}/{{job}}/pause", ChangeJob((all, job, token) => all.Pause(job, token)));
-        MapSchedules("POST", $"{schedules}/{{job}}/resume", ChangeJob((all, job, token) => all.Resume(job, token)));
-        MapSchedules("POST", $"{schedules}/{{job}}/trigger", ChangeJob((all, job, token) => all.Trigger(job, token)));
+        MapModule("GET", schedules, async (http, module) => new Result<IReadOnlyList<Schedule>>(await module.Schedules(http.RequestAborted)));
+        MapJob("pause", module => module.Pause);
+        MapJob("resume", module => module.Resume);
+        MapJob("trigger", module => module.Trigger);
         return group;
 
-        void MapSchedules<T>(string verb, string route, Func<HttpContext, ISchedules, Task<Result<T>>> run) where T : notnull => Map(verb, route, http =>
-            http.RequestServices.GetServices<ISchedules>().FirstOrDefault(all => all.Module == (string?)http.GetRouteValue("module")) is { } found
+        void MapJob(string verb, Func<IOperations, Func<string, CancellationToken, Task<Result>>> change) => MapModule(
+            "POST", $"{schedules}/{{job}}/{verb}",
+            async (http, module) => (await change(module)((string)http.GetRouteValue("job")!, http.RequestAborted)).AsResult());
+
+        void MapModule<T>(string verb, string route, Func<HttpContext, IOperations, Task<Result<T>>> run) where T : notnull => Map(verb, route, http =>
+            http.RequestServices.GetServices<IOperations>().FirstOrDefault(module => module.Module == (string?)http.GetRouteValue("module")) is { } found
                 ? run(http, found)
                 : Task.FromResult(new Result<T>(new Error.NotFound("module"))));
-
-        static Func<HttpContext, ISchedules, Task<Result<Success>>> ChangeJob(Func<ISchedules, string, CancellationToken, Task<Result>> change) =>
-            async (http, all) => (await change(all, (string)http.GetRouteValue("job")!, http.RequestAborted)).AsResult();
 
         // The policy is not a filter of the group, because it has to be asked however these are mapped.
         void Map<T>(string verb, string route, Func<HttpContext, Task<Result<T>>> run) where T : notnull => group.MapMethods(route, [verb], async http =>
@@ -84,15 +80,15 @@ public static class OperationsEndpoints
     private static async Task<Result<IReadOnlyList<QueueStatus>>> Queues(HttpContext http)
     {
         List<QueueStatus> all = [];
-        foreach (var pump in http.RequestServices.GetServices<IModulePump>())
+        foreach (var module in http.RequestServices.GetServices<IOperations>())
         {
-            all.Add(await pump.GetStatus(OverdueAfter, http.RequestAborted));
+            all.AddRange(await module.Queues(OverdueAfter, http.RequestAborted));
         }
 
         return new Result<IReadOnlyList<QueueStatus>>(all);
     }
 
-    private static async Task<Result<Page<DeadItem>>> List(HttpContext http, IDeadWork work)
+    private static async Task<Result<Page<DeadItem>>> List(HttpContext http, IOperations module, WorkType type)
     {
         var reader = await RequestReader.Create(http, BodyKind.None);
         var filter = Filter(reader);
@@ -100,16 +96,16 @@ public static class OperationsEndpoints
         var size = reader.OptionalStruct<int>("size", WireReaders.Scalar);
         var withTotal = reader.OptionalStruct<bool>("withTotal", WireReaders.Scalar);
         return reader.IsValid
-            ? await work.List(filter, cursor, size ?? 20, withTotal ?? false, http.RequestAborted)
+            ? await module.Dead(type, filter, cursor, size ?? 20, withTotal ?? false, http.RequestAborted)
             : new Error.Validation(reader.Violations);
     }
 
-    private static async Task<Result<IReadOnlyList<DeadGroup>>> Groups(HttpContext http, IDeadWork work)
+    private static async Task<Result<IReadOnlyList<DeadGroup>>> Groups(HttpContext http, IOperations module, WorkType type)
     {
         var reader = await RequestReader.Create(http, BodyKind.None);
         var filter = Filter(reader);
         return reader.IsValid
-            ? await work.Groups(filter, http.RequestAborted)
+            ? await module.DeadGroups(type, filter, http.RequestAborted)
             : new Result<IReadOnlyList<DeadGroup>>(new Error.Validation(reader.Violations));
     }
 
@@ -122,22 +118,23 @@ public static class OperationsEndpoints
         Ids = reader.Optional<IReadOnlyList<Guid>>("ids", WireReaders.List<Guid>(WireReaders.Scalar)),
     };
 
-    private static async Task<Result<Changed>> Change(HttpContext http, Func<DeadFilter, CancellationToken, Task<Result<int>>> change) =>
+    private static async Task<Result<Changed>> Change(
+        HttpContext http, WorkType type, Func<WorkType, DeadFilter, CancellationToken, Task<Result<int>>> change) =>
         (await Read<DeadFilter>(http)).TryGetValue(out DeadFilter? filter, out var invalid)
-            ? (await change(filter, http.RequestAborted)).Map(count => new Changed(count))
+            ? (await change(type, filter, http.RequestAborted)).Map(count => new Changed(count))
             : invalid;
 
-    private static async Task<Result<Success>> RetryOne(HttpContext http, IDeadWork work)
+    private static async Task<Result<Success>> RetryOne(HttpContext http, IOperations module, WorkType type)
     {
         var id = Guid.Parse((string)http.GetRouteValue("id")!);
         if (!await RequestReader.HasContent(http))
         {
-            var retried = await work.Retry(new DeadFilter { Ids = [id] }, http.RequestAborted);
-            return retried.Then<Success>(count => count == 1 ? default(Success) : new Error.NotFound($"dead {work.Type.ToString().ToLowerInvariant()}"));
+            var retried = await module.Retry(type, new DeadFilter { Ids = [id] }, http.RequestAborted);
+            return retried.Then<Success>(count => count == 1 ? default(Success) : new Error.NotFound($"dead {type.ToString().ToLowerInvariant()}"));
         }
 
         return (await Read<Correction>(http)).TryGetValue(out Correction? correction, out var invalid)
-            ? (await work.Retry(id, correction.Payload.GetRawText(), http.RequestAborted)).AsResult()
+            ? (await module.Retry(type, id, correction.Payload.GetRawText(), http.RequestAborted)).AsResult()
             : invalid;
     }
 

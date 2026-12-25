@@ -22,7 +22,7 @@ public sealed class SurroundingsTests(Postgres postgres)
     private readonly Person _user = new();
     private readonly ConcurrentQueue<string> _notes = new();
 
-    private Func<object?, WorkInfo, NextWork, IServiceProvider, Task<Delivery>> _around = (_, _, next, _) => next();
+    private Func<object?, WorkInfo, Next<Delivery>, IServiceProvider, Task<Delivery>> _around = (_, _, next, _) => next();
     private Func<string, IServiceProvider, Task<Result>> _run = (_, _) => Task.FromResult(Result.Ok);
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
@@ -43,6 +43,20 @@ public sealed class SurroundingsTests(Postgres postgres)
         await Notice(app, 7);
         await app.RunDueWork();
         Assert.Equal(["True boards.Observe 1 0", "in", "observe", "out", "True 1", "overlook"], _notes);
+    }
+
+    [Fact]
+    public async Task One_behavior_can_be_around_features_and_handlers_and_learns_how_they_ended()
+    {
+        await using var app = await Start();
+        await Notice(app, 1);
+        await app.RunDueWork();
+        await app.In(services => services.GetRequiredService<LookAround.Handler>().Handle(cancellationToken: Token));
+        _run = (_, _) => Task.FromResult(No);
+        await Notice(app, 2);
+        await app.RunDueWork();
+        await app.In(services => services.GetRequiredService<LookAround.Handler>().Handle(cancellationToken: Token));
+        Assert.Equal(["in", "out", "in", "out", "in", "failed", "in", "failed"], _notes);
     }
 
     /// <summary>The event comes again for the one that failed. The other one is done with it, so nothing may be logged, sent or counted twice.</summary>
@@ -399,7 +413,7 @@ public sealed class SurroundingsTests(Postgres postgres)
             .Select(tag => $"{tag.Key["ryoiki.message.".Length..]}={(tag.Value is string[] all ? string.Join('+', all) : tag.Value)}");
     }
 
-    private Func<object?, WorkInfo, NextWork, IServiceProvider, Task<Delivery>> Counting(string name) => async (_, work, next, _) =>
+    private Func<object?, WorkInfo, Next<Delivery>, IServiceProvider, Task<Delivery>> Counting(string name) => async (_, work, next, _) =>
     {
         var delivery = await next();
         _notes.Enqueue($"{name} {work.Attempt}");

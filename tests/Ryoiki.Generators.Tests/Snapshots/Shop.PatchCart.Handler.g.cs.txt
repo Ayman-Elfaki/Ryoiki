@@ -12,7 +12,7 @@ partial class PatchCart
 
         public async global::System.Threading.Tasks.Task<global::Ryoiki.Result<global::Ryoiki.Accepted>> Handle(global::Shop.PatchCart.Command message, global::System.Threading.CancellationToken cancellationToken = default)
         {
-            global::Ryoiki.Next<global::Ryoiki.Accepted> run = () => Execute(message, cancellationToken);
+            global::Ryoiki.Next<global::Ryoiki.Result<global::Ryoiki.Accepted>> run = () => Execute(message, cancellationToken);
             return await global::Ryoiki.FeatureRuntime.Run("shop", "PatchCart", global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop"), run);
         }
 

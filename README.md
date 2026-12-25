@@ -88,7 +88,7 @@ app.MapRyoiki();
 | `[Event(name)]` | record | Something that happened, with a stable wire name |
 | `[Specification]` | record | A named rule that works in SQL and in memory |
 | `[Module(name)]` | static class | One assembly, one schema |
-| `[Feature]`, `[Feature(Verb.Get, "/route")]` | static class | A use case, with or without an endpoint |
+| `[Feature]`, `[Feature(Verb.Get, "/route")]` | static class | A use case, with or without an endpoint. Its options are `RetryOnConflict`, `Idempotent`, `ValidateOnly`, `Form` and `Stream` |
 | `[Load]`, `[Load<TSpecification>]` | parameter | Load by ID or by rule. The commit fails if it changed in the meantime |
 | `[Require<TPolicy>]`, `[Public]` | feature | Who may call it. An endpoint needs one of them |
 | `[Service]` | class | Pure domain service, or a service in the container |

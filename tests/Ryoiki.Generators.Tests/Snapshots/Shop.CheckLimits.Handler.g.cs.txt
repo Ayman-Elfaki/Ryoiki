@@ -8,11 +8,10 @@ partial class CheckLimits
     internal static async global::System.Threading.Tasks.Task<global::Ryoiki.Delivery> Run(global::System.IServiceProvider services, string? args, global::System.Threading.CancellationToken cancellationToken)
     {
 
-        global::Ryoiki.NextWork Wrap(global::Ryoiki.NextWork run)
+        global::Ryoiki.Next<global::Ryoiki.Delivery> Wrap(global::Ryoiki.Next<global::Ryoiki.Delivery> run)
         {
-            var work = global::Ryoiki.WorkRuntime.Current(services);
             var next0 = run;
-            run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.WatchedWork<global::Ryoiki.Success>>(services).Handle(default(global::Ryoiki.Success), work, next0, cancellationToken);
+            run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.WatchedWork<global::Ryoiki.Success>>(services).Handle(default(global::Ryoiki.Success), next0, cancellationToken);
             return run;
         }
 

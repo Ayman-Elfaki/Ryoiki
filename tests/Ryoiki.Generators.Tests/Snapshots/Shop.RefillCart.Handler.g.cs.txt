@@ -14,7 +14,7 @@ partial class RefillCart
 
         internal async global::System.Threading.Tasks.Task<global::Ryoiki.Result<global::Shop.RefillCart.Response>> Handle(global::Shop.RefillCart.Command message, global::Ryoiki.IdempotencyKey? request, global::System.Threading.CancellationToken cancellationToken)
         {
-            global::Ryoiki.Next<global::Shop.RefillCart.Response> run = () => Execute(message, request, cancellationToken);
+            global::Ryoiki.Next<global::Ryoiki.Result<global::Shop.RefillCart.Response>> run = () => Execute(message, request, cancellationToken);
             return await global::Ryoiki.FeatureRuntime.Run("shop", "RefillCart", global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop"), run);
         }
 
@@ -114,7 +114,7 @@ partial class RefillCart
             endpoints, "PUT", "/carts/{id}/item", "shop", "RefillCart", false,
             [typeof(global::Shop.ShopModule), typeof(global::Shop.RefillCart)], ReadRequest,
             static (services, message, cancellationToken) => global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Handler>(services).Handle(message, cancellationToken),
-            new() { ETag = static response => response.Items, Once = static (services, message, request, cancellationToken) => global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Handler>(services).Handle(message, request, cancellationToken), Check = static (services, message, cancellationToken) => global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Handler>(services).Check(message, cancellationToken) });
+            new() { ETag = static response => response.Items, IfMatch = "Version", Once = static (services, message, request, cancellationToken) => global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Handler>(services).Handle(message, request, cancellationToken), Check = static (services, message, cancellationToken) => global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<Handler>(services).Check(message, cancellationToken) });
     }
 
     private static bool ReadRequest(global::Ryoiki.AspNetCore.RequestReader reader, out global::Shop.RefillCart.Command message)

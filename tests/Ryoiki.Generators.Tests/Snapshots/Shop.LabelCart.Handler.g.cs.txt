@@ -12,7 +12,7 @@ partial class LabelCart
 
         public async global::System.Threading.Tasks.Task<global::Ryoiki.Result<global::Ryoiki.Created<string>>> Handle(global::Shop.LabelCart.Command message, global::System.Threading.CancellationToken cancellationToken = default)
         {
-            global::Ryoiki.Next<global::Ryoiki.Created<string>> run = () => Execute(message, cancellationToken);
+            global::Ryoiki.Next<global::Ryoiki.Result<global::Ryoiki.Created<string>>> run = () => Execute(message, cancellationToken);
             return await global::Ryoiki.FeatureRuntime.Run("shop", "LabelCart", global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop"), run);
         }
 

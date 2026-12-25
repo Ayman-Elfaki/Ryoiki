@@ -25,7 +25,7 @@ public closed partial record Ticket(TicketId Id)
 }
 
 /// <summary>Would sell a second one if the request came again.</summary>
-[Feature(Verb.Post, "/tickets"), Require<SignedIn>, Idempotent]
+[Feature(Verb.Post, "/tickets", Idempotent = true), Require<SignedIn>]
 public static partial class BuyTicket
 {
     public sealed record Command(string Title, int Row = 1);
@@ -42,7 +42,7 @@ public static partial class BuyTicket
 }
 
 /// <summary>Would fail if the request came again, because the ticket is used by then.</summary>
-[Feature(Verb.Post, "/tickets/{id}/use"), Require<SignedIn>, Idempotent(KeepFor = "02:00:00")]
+[Feature(Verb.Post, "/tickets/{id}/use", Idempotent = true, KeepFor = "02:00:00"), Require<SignedIn>]
 public static partial class UseTicket
 {
     public sealed record Command(TicketId Id);
@@ -55,7 +55,7 @@ public static partial class UseTicket
 }
 
 /// <summary>The same, but starts over when someone else was faster.</summary>
-[Feature(Verb.Delete, "/tickets/{id}"), Require<SignedIn>, Idempotent, RetryOnConflict]
+[Feature(Verb.Delete, "/tickets/{id}", Idempotent = true, RetryOnConflict = 3), Require<SignedIn>]
 public static partial class ReturnTicket
 {
     public sealed record Command(TicketId Id);
@@ -68,7 +68,7 @@ public static partial class ReturnTicket
 }
 
 /// <summary>Answers with a result of its own, and with two decisions.</summary>
-[Feature(Verb.Post, "/tickets/pairs"), Require<SignedIn>, Idempotent]
+[Feature(Verb.Post, "/tickets/pairs", Idempotent = true), Require<SignedIn>]
 public static partial class BuyPair
 {
     public sealed record Command(string One, string Other);
@@ -79,7 +79,7 @@ public static partial class BuyPair
     static IReadOnlyList<TicketId> Respond(Ticket.Open one, Ticket.Open other) => [one.Id, other.Id];
 }
 
-[Feature(Verb.Post, "/tickets/draws"), Require<SignedIn>, Idempotent]
+[Feature(Verb.Post, "/tickets/draws", Idempotent = true), Require<SignedIn>]
 public static partial class DrawTicket
 {
     public sealed record Command(int Most);
@@ -111,35 +111,35 @@ public static partial class Tagged
 }
 
 /// <summary>Whoever does not say what they have seen overwrites whatever is there.</summary>
-[Feature(Verb.Put, "/tickets/{id}/title"), Require<SignedIn>, ValidateOnly]
+[Feature(Verb.Put, "/tickets/{id}/title", ValidateOnly = true), Require<SignedIn>]
 public static partial class RenameTicket
 {
-    public sealed record Command(TicketId Id, string Title, [IfMatch] long? Version = null);
+    public sealed record Command(TicketId Id, string Title, long? Version = null);
 
     static IEnumerable<Violation> Validate(Command command) => command.Title.Length == 0 ? [new Violation("title", "Must not be empty.")] : [];
 
-    static Decision<Ticket.Open> Handle(Command command, [Load(Version = nameof(Command.Version))] Ticket.Open ticket) => ticket.Rename(command.Title);
+    static Decision<Ticket.Open> Handle(Command command, [Load(IfMatch = nameof(Command.Version))] Ticket.Open ticket) => ticket.Rename(command.Title);
 }
 
 /// <summary>Whoever does not say what they have seen can only create one.</summary>
 [Feature(Verb.Put, "/tickets/{id}"), Require<SignedIn>]
 public static partial class SaveTicket
 {
-    public sealed record Command(TicketId Id, string Title, [IfMatch] long? Version);
+    public sealed record Command(TicketId Id, string Title, long? Version);
 
-    static Decision<Ticket.Open> Handle(Command command, [Load(Version = nameof(Command.Version))] Ticket.Open? ticket) =>
+    static Decision<Ticket.Open> Handle(Command command, [Load(IfMatch = nameof(Command.Version))] Ticket.Open? ticket) =>
         ticket is null ? Ticket.Buy(command.Id, command.Title) : ticket.Rename(command.Title);
 }
 
 /// <summary>Everybody has to say it.</summary>
-[Feature(Verb.Post, "/tickets/{id}/swap"), Require<SignedIn>, Idempotent, ValidateOnly]
+[Feature(Verb.Post, "/tickets/{id}/swap", Idempotent = true, ValidateOnly = true), Require<SignedIn>]
 public static partial class SwapTicket
 {
-    public sealed record Command(TicketId Id, string Title, [property: IfMatch] long Version);
+    public sealed record Command(TicketId Id, string Title, long Version);
 
     public sealed record Response(string Title);
 
-    static Decision<Ticket.Open> Handle(Command command, [Load(Version = nameof(Command.Version))] Ticket.Open ticket) => ticket.Rename(command.Title);
+    static Decision<Ticket.Open> Handle(Command command, [Load(IfMatch = nameof(Command.Version))] Ticket.Open ticket) => ticket.Rename(command.Title);
 
     static Response Respond(Ticket.Open ticket) => new(ticket.Title);
 }

@@ -321,9 +321,9 @@ public sealed class OrderTests(Postgres postgres)
         await app.RunDueWork();
         Assert.Equal("Int32:1", await app.Scalar<string>("SELECT key FROM boards.outbox"));
 
-        var dead = app.Services.GetServices<IDeadWork>().Single(work => work.Type == WorkType.Event);
-        Assert.True((await dead.List(new DeadFilter(), null, 10, false, Token)).TryGetValue(out Page<DeadItem>? page));
-        Assert.True((await dead.Retry(page!.Items[0].Id, """{ "Thing": 2, "Number": 2 }""", Token)).Succeeded);
+        var dead = app.Operations;
+        Assert.True((await dead.Dead(WorkType.Event, new DeadFilter(), null, 10, false, Token)).TryGetValue(out Page<DeadItem>? page));
+        Assert.True((await dead.Retry(WorkType.Event, page!.Items[0].Id, """{ "Thing": 2, "Number": 2 }""", Token)).Succeeded);
         Assert.Equal("Int32:2", await app.Scalar<string>("SELECT key FROM boards.outbox"));
     }
 

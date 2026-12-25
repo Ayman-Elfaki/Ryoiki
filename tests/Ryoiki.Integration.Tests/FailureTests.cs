@@ -703,16 +703,7 @@ public sealed class FailureTests(Postgres postgres)
         }
     }
 
-    private static Task<IReadOnlyList<QueueStatus>> Status(BoardApp app) => app.In<IReadOnlyList<QueueStatus>>(async services =>
-    {
-        List<QueueStatus> all = [];
-        foreach (var pump in services.GetServices<IModulePump>())
-        {
-            all.Add(await pump.GetStatus(TimeSpan.FromMinutes(5), Token));
-        }
-
-        return all;
-    });
+    private static Task<IReadOnlyList<QueueStatus>> Status(BoardApp app) => app.Operations.Queues(TimeSpan.FromMinutes(5), Token);
 
     private static async Task<(long Never, long Once)> Untouched(BoardApp app) => (
         await app.Scalar<long>("SELECT count(*) FROM boards.jobs WHERE attempts = 0 AND lease_token IS NULL"),

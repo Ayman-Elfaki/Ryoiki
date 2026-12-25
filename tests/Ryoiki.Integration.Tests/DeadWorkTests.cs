@@ -27,11 +27,11 @@ public sealed class DeadWorkTests(Postgres postgres)
         await using var app = await Start();
         await Die(app, 7);
 
-        var item = Assert.Single((await List(Jobs(app), new())).Items);
+        var item = Assert.Single((await List(app, WorkType.Job, new())).Items);
         Assert.Equal(("ping", null, """{"Number":7}""", "ping.else", 1, _start, _start),
             (item.Name, item.Version, item.Payload, item.Kind, item.Attempts, item.CreatedAt, item.DeadAt));
         Assert.Equal("Gave up after 1 attempts. ping.else: No.", item.Failure);
-        Assert.Empty((await List(Events(app), new() { Name = "ping" })).Items);
+        Assert.Empty((await List(app, WorkType.Event, new() { Name = "ping" })).Items);
     }
 
     [Fact]
@@ -41,10 +41,10 @@ public sealed class DeadWorkTests(Postgres postgres)
         await Raise(app, 7);
         await app.RunDueWork();
 
-        var item = Assert.Single((await List(Events(app), new() { Name = "boards.pinged" })).Items);
+        var item = Assert.Single((await List(app, WorkType.Event, new() { Name = "boards.pinged" })).Items);
         Assert.Equal((1, """{"Number":7}""", "ping.else"), (item.Version, item.Payload, item.Kind));
         Assert.Contains("boards.SecondEcho", item.Failure);
-        Assert.Equal(["boards Event", "boards Job"], app.Services.GetServices<IDeadWork>().Select(work => $"{work.Module} {work.Type}"));
+        Assert.Equal("boards", Assert.Single(app.Services.GetServices<IOperations>()).Module);
     }
 
     [Fact]
@@ -57,7 +57,7 @@ public sealed class DeadWorkTests(Postgres postgres)
         await Die(app, 3);
         await app.Enqueue(jobs => jobs.Enqueue("unknown", null, _clock.GetUtcNow()));
         await app.RunDueWork();
-        var second = (await List(Jobs(app), new())).Items.Single(item => item.Payload == """{"Number":2}""");
+        var second = (await List(app, WorkType.Job, new())).Items.Single(item => item.Payload == """{"Number":2}""");
 
         Assert.Equal([3, 2, 1], await Numbers(app, new() { Name = "ping" }));
         Assert.Equal([2, 1], await Numbers(app, new() { Kind = "ping.else" }));
@@ -68,7 +68,7 @@ public sealed class DeadWorkTests(Postgres postgres)
         Assert.Empty(await Numbers(app, new() { Ids = [] }));
 
         // Nobody can say why, but it has to be found as well.
-        Assert.Equal("unknown", Assert.Single((await List(Jobs(app), new() { Kind = Failure.Unknown })).Items).Name);
+        Assert.Equal("unknown", Assert.Single((await List(app, WorkType.Job, new() { Kind = Failure.Unknown })).Items).Name);
     }
 
     [Fact]
@@ -84,7 +84,7 @@ public sealed class DeadWorkTests(Postgres postgres)
         Page<DeadItem> page;
         do
         {
-            page = await List(Jobs(app), new() { Name = "ping" }, cursor, size: 2);
+            page = await List(app, WorkType.Job, new() { Name = "ping" }, cursor, size: 2);
             Assert.Equal(5, page.Total);
             all.AddRange(page.Items.Select(Number));
             cursor = page.Next;
@@ -92,8 +92,8 @@ public sealed class DeadWorkTests(Postgres postgres)
         while (cursor is not null);
 
         Assert.Equal([5, 4, 3, 2, 1], all);
-        Assert.Equal([3, 2], (await List(Jobs(app), new() { Name = "ping" }, page.Previous, size: 2)).Items.Select(Number));
-        Assert.True((await Jobs(app).List(new(), Value(Cursor.Parse(Cursor.At("other", [], false).Value)), cancellationToken: Token)).TryGetValue(out Error? error));
+        Assert.Equal([3, 2], (await List(app, WorkType.Job, new() { Name = "ping" }, page.Previous, size: 2)).Items.Select(Number));
+        Assert.True((await app.Operations.Dead(WorkType.Job, new(), Value(Cursor.Parse(Cursor.At("other", [], false).Value)), cancellationToken: Token)).TryGetValue(out Error? error));
         Assert.IsType<Error.Validation>(error);
     }
 
@@ -111,17 +111,17 @@ public sealed class DeadWorkTests(Postgres postgres)
         // From before there was such a column.
         await app.Scalar<object>("UPDATE boards.jobs SET failure_kind = NULL WHERE name = 'unknown'");
 
-        var groups = Value(await Jobs(app).Groups(new(), Token));
+        var groups = Value(await app.Operations.DeadGroups(WorkType.Job, new(), Token));
         Assert.Equal(new DeadGroup("ping", "ping.else", 3, _start, _start.AddHours(1)), groups[0]);
         Assert.StartsWith("InvalidOperationException at Ryoiki.Integration.Tests.DeadWorkTests.", groups[1].Kind);
         Assert.Equal(new DeadGroup("unknown", "gave_up", 1, _start.AddHours(1), _start.AddHours(1)), groups[2]);
 
         foreach (var group in groups)
         {
-            Assert.Equal(group.Count, (await List(Jobs(app), new() { Name = group.Name, Kind = group.Kind })).Items.Count);
+            Assert.Equal(group.Count, (await List(app, WorkType.Job, new() { Name = group.Name, Kind = group.Kind })).Items.Count);
         }
 
-        Assert.Equal(2, Assert.Single(Value(await Jobs(app).Groups(new() { Until = _start.AddMinutes(1) }, Token))).Count);
+        Assert.Equal(2, Assert.Single(Value(await app.Operations.DeadGroups(WorkType.Job, new() { Until = _start.AddMinutes(1) }, Token))).Count);
     }
 
     [Fact]
@@ -135,8 +135,8 @@ public sealed class DeadWorkTests(Postgres postgres)
         Assert.Equal([2, 1], await Numbers(app, new()));
         _asked.Clear();
 
-        Assert.Equal(2, Value(await Jobs(app).Retry(new DeadFilter { Name = "ping" }, Token)));
-        Assert.Equal(0, Value(await Jobs(app).Retry(new DeadFilter { Name = "ping" }, Token)));
+        Assert.Equal(2, Value(await app.Operations.Retry(WorkType.Job, new DeadFilter { Name = "ping" }, Token)));
+        Assert.Equal(0, Value(await app.Operations.Retry(WorkType.Job, new DeadFilter { Name = "ping" }, Token)));
         Assert.Equal(2L, await app.Scalar<long>("SELECT count(*) FROM boards.jobs WHERE attempts = 0 AND dead_at IS NULL AND failure IS NULL AND failure_kind IS NULL"));
         await app.RunDueWork();
         Assert.Empty(await Numbers(app, new()));
@@ -160,10 +160,10 @@ public sealed class DeadWorkTests(Postgres postgres)
         _asked.Clear();
         _answer = (_, _) => Result.Ok;
 
-        Assert.Equal(1, Value(await Events(app).Retry(new DeadFilter { Name = "boards.pinged" }, Token)));
+        Assert.Equal(1, Value(await app.Operations.Retry(WorkType.Event, new DeadFilter { Name = "boards.pinged" }, Token)));
         await app.RunDueWork();
         Assert.Equal(["second 7"], _asked);
-        Assert.Empty((await List(Events(app), new())).Items);
+        Assert.Empty((await List(app, WorkType.Event, new())).Items);
     }
 
     [Fact]
@@ -171,7 +171,7 @@ public sealed class DeadWorkTests(Postgres postgres)
     {
         await using var app = await Start();
         await Die(app, 7);
-        Assert.Equal(1, Value(await Jobs(app).Retry(new DeadFilter { Name = "ping" }, Token)));
+        Assert.Equal(1, Value(await app.Operations.Retry(WorkType.Job, new DeadFilter { Name = "ping" }, Token)));
         await app.RunDueWork();
         Assert.Equal(2L, await app.Scalar<long>("SELECT count(*) FROM boards.outbox WHERE name = 'boards.ping_lost'"));
     }
@@ -184,16 +184,16 @@ public sealed class DeadWorkTests(Postgres postgres)
         await Raise(app, 7);
         await app.RunDueWork();
         await Enqueue(app, 3);
-        var first = (await List(Jobs(app), new())).Items.Single(item => Number(item) == 1);
+        var first = (await List(app, WorkType.Job, new())).Items.Single(item => Number(item) == 1);
 
-        Assert.Equal(1, Value(await Jobs(app).Discard(new() { Ids = [first.Id] }, Token)));
-        Assert.Equal(0, Value(await Jobs(app).Discard(new() { Ids = [first.Id] }, Token)));
+        Assert.Equal(1, Value(await app.Operations.Discard(WorkType.Job, new() { Ids = [first.Id] }, Token)));
+        Assert.Equal(0, Value(await app.Operations.Discard(WorkType.Job, new() { Ids = [first.Id] }, Token)));
         Assert.Equal([2], await Numbers(app, new()));
 
         // What is not dead is never meant, whatever the filter says.
-        Assert.Equal(1, Value(await Jobs(app).Discard(new() { Until = DateTimeOffset.MaxValue }, Token)));
+        Assert.Equal(1, Value(await app.Operations.Discard(WorkType.Job, new() { Until = DateTimeOffset.MaxValue }, Token)));
         Assert.Equal(1L, await app.Scalar<long>("SELECT count(*) FROM boards.jobs WHERE name = 'ping' AND dead_at IS NULL"));
-        Assert.Single((await List(Events(app), new() { Name = "boards.pinged" })).Items);
+        Assert.Single((await List(app, WorkType.Event, new() { Name = "boards.pinged" })).Items);
     }
 
     [Fact]
@@ -201,12 +201,12 @@ public sealed class DeadWorkTests(Postgres postgres)
     {
         await using var app = await Start();
         await Die(app, 1);
-        Assert.IsType<Error.Validation>(Error(await Jobs(app).Retry(new DeadFilter(), Token)));
-        Assert.IsType<Error.Validation>(Error(await Jobs(app).Discard(new(), Token)));
-        Assert.Equal(0, Value(await Jobs(app).Retry(new DeadFilter { Ids = [] }, Token)));
-        Assert.Equal(0, Value(await Jobs(app).Discard(new() { Ids = [] }, Token)));
-        Assert.IsType<Error.Validation>(Error(await Jobs(app).List(new() { Name = "\0" }, cancellationToken: Token)));
-        Assert.IsType<Error.Validation>(Error(await Jobs(app).Discard(new() { Kind = "\0" }, Token)));
+        Assert.IsType<Error.Validation>(Error(await app.Operations.Retry(WorkType.Job, new DeadFilter(), Token)));
+        Assert.IsType<Error.Validation>(Error(await app.Operations.Discard(WorkType.Job, new(), Token)));
+        Assert.Equal(0, Value(await app.Operations.Retry(WorkType.Job, new DeadFilter { Ids = [] }, Token)));
+        Assert.Equal(0, Value(await app.Operations.Discard(WorkType.Job, new() { Ids = [] }, Token)));
+        Assert.IsType<Error.Validation>(Error(await app.Operations.Dead(WorkType.Job, new() { Name = "\0" }, cancellationToken: Token)));
+        Assert.IsType<Error.Validation>(Error(await app.Operations.Discard(WorkType.Job, new() { Kind = "\0" }, Token)));
         Assert.Equal([1], await Numbers(app, new()));
     }
 
@@ -216,16 +216,16 @@ public sealed class DeadWorkTests(Postgres postgres)
         await using var app = await Start();
         await app.Enqueue(jobs => Greet.Enqueue(jobs, new(Value(Greeting.Parse("hello")), 1, "note"), _clock.GetUtcNow()));
         await app.RunDueWork();
-        var id = Assert.Single((await List(Jobs(app), new())).Items).Id;
+        var id = Assert.Single((await List(app, WorkType.Job, new())).Items).Id;
         _asked.Clear();
         _answer = (_, _) => Result.Ok;
 
         // Stored as if the application had written it, also where a value tidies up what it gets.
-        Assert.True((await Jobs(app).Retry(id, """{ "Times": 2, "Text": "  bye " }""", Token)).Succeeded);
+        Assert.True((await app.Operations.Retry(WorkType.Job, id, """{ "Times": 2, "Text": "  bye " }""", Token)).Succeeded);
         Assert.Equal("""{"Text":"bye","Times":2,"Note":null}""", await app.Scalar<string>("SELECT args FROM boards.jobs WHERE name = 'greet'"));
         await app.RunDueWork();
         Assert.Equal(["greet bye  2"], _asked);
-        Assert.IsType<Error.NotFound>(Error(await Jobs(app).Retry(id, """{ "Times": 2, "Text": "bye" }""", Token)));
+        Assert.IsType<Error.NotFound>(Error(await app.Operations.Retry(WorkType.Job, id, """{ "Times": 2, "Text": "bye" }""", Token)));
     }
 
     [Theory]
@@ -245,11 +245,11 @@ public sealed class DeadWorkTests(Postgres postgres)
         await using var app = await Start();
         await app.Enqueue(jobs => Greet.Enqueue(jobs, new(Value(Greeting.Parse("hello")), 1), _clock.GetUtcNow()));
         await app.RunDueWork();
-        var before = Assert.Single((await List(Jobs(app), new())).Items);
+        var before = Assert.Single((await List(app, WorkType.Job, new())).Items);
 
-        var refused = Assert.IsType<Error.Validation>(Error(await Jobs(app).Retry(before.Id, payload, Token)));
+        var refused = Assert.IsType<Error.Validation>(Error(await app.Operations.Retry(WorkType.Job, before.Id, payload, Token)));
         Assert.Equal("payload", Assert.Single(refused.Violations).Path);
-        Assert.Equal(before, Assert.Single((await List(Jobs(app), new())).Items));
+        Assert.Equal(before, Assert.Single((await List(app, WorkType.Job, new())).Items));
     }
 
     [Fact]
@@ -262,13 +262,13 @@ public sealed class DeadWorkTests(Postgres postgres)
             jobs.Enqueue("sweep", null, _clock.GetUtcNow());
         });
         await app.Scalar<object>("UPDATE boards.jobs SET dead_at = now()");
-        foreach (var item in (await List(Jobs(app), new())).Items)
+        foreach (var item in (await List(app, WorkType.Job, new())).Items)
         {
-            Assert.IsType<Error.Validation>(Error(await Jobs(app).Retry(item.Id, "{}", Token)));
+            Assert.IsType<Error.Validation>(Error(await app.Operations.Retry(WorkType.Job, item.Id, "{}", Token)));
         }
 
-        Assert.Equal(2, (await List(Jobs(app), new())).Items.Count);
-        Assert.IsType<Error.NotFound>(Error(await Jobs(app).Retry(Guid.NewGuid(), "{}", Token)));
+        Assert.Equal(2, (await List(app, WorkType.Job, new())).Items.Count);
+        Assert.IsType<Error.NotFound>(Error(await app.Operations.Retry(WorkType.Job, Guid.NewGuid(), "{}", Token)));
     }
 
     [Fact]
@@ -278,12 +278,12 @@ public sealed class DeadWorkTests(Postgres postgres)
         _answer = (by, _) => by == "second" ? new DomainError("ping.else", "No.") : Result.Ok;
         await Raise(app, 7);
         await app.RunDueWork();
-        var id = Assert.Single((await List(Events(app), new())).Items).Id;
+        var id = Assert.Single((await List(app, WorkType.Event, new())).Items).Id;
         _asked.Clear();
         _answer = (_, _) => Result.Ok;
 
-        Assert.IsType<Error.Validation>(Error(await Events(app).Retry(id, """{"Numbr":8}""", Token)));
-        Assert.True((await Events(app).Retry(id, """{"Number":8}""", Token)).Succeeded);
+        Assert.IsType<Error.Validation>(Error(await app.Operations.Retry(WorkType.Event, id, """{"Numbr":8}""", Token)));
+        Assert.True((await app.Operations.Retry(WorkType.Event, id, """{"Number":8}""", Token)).Succeeded);
         await app.RunDueWork();
         Assert.Equal(["second 8"], _asked);
     }
@@ -299,17 +299,17 @@ public sealed class DeadWorkTests(Postgres postgres)
         await app.Scalar<object>("UPDATE boards.jobs SET dead_at = now()");
         await app.Scalar<object>("UPDATE boards.outbox SET dead_at = now(), done_at = NULL WHERE name = 'boards.alarm_set'");
 
-        var timeout = Assert.Single((await List(Jobs(app), new())).Items);
-        Assert.IsType<Error.Validation>(Error(await Jobs(app).Retry(timeout.Id, """{"Id":"none"}""", Token)));
+        var timeout = Assert.Single((await List(app, WorkType.Job, new())).Items);
+        Assert.IsType<Error.Validation>(Error(await app.Operations.Retry(WorkType.Job, timeout.Id, """{"Id":"none"}""", Token)));
 
         // It would be another time on every server.
         const string at = """{ "Id": "0199a000-0000-7000-8000-000000000001", "StateVersion": 1, "At": "2027-01-01T12:00:00" }""";
-        Assert.Equal(CheckedTimes.NeedsOffset, Assert.Single(Assert.IsType<Error.Validation>(Error(await Jobs(app).Retry(timeout.Id, at, Token))).Violations).Message);
-        Assert.True((await Jobs(app).Retry(timeout.Id, timeout.Payload!, Token)).Succeeded);
+        Assert.Equal(CheckedTimes.NeedsOffset, Assert.Single(Assert.IsType<Error.Validation>(Error(await app.Operations.Retry(WorkType.Job, timeout.Id, at, Token))).Violations).Message);
+        Assert.True((await app.Operations.Retry(WorkType.Job, timeout.Id, timeout.Payload!, Token)).Succeeded);
 
-        var set = Assert.Single((await List(Events(app), new() { Name = "boards.alarm_set" })).Items);
-        Assert.IsType<Error.Validation>(Error(await Events(app).Retry(set.Id, set.Payload!.Replace($"{alarm}", $"{Guid.Empty}", StringComparison.Ordinal), Token)));
-        Assert.True((await Events(app).Retry(set.Id, set.Payload!.Replace($"{alarm}", $"{other}", StringComparison.Ordinal), Token)).Succeeded);
+        var set = Assert.Single((await List(app, WorkType.Event, new() { Name = "boards.alarm_set" })).Items);
+        Assert.IsType<Error.Validation>(Error(await app.Operations.Retry(WorkType.Event, set.Id, set.Payload!.Replace($"{alarm}", $"{Guid.Empty}", StringComparison.Ordinal), Token)));
+        Assert.True((await app.Operations.Retry(WorkType.Event, set.Id, set.Payload!.Replace($"{alarm}", $"{other}", StringComparison.Ordinal), Token)).Succeeded);
         Assert.Equal(1L, await app.Scalar<long>($"SELECT count(*) FROM boards.outbox WHERE payload LIKE '%{other}%' AND dead_at IS NULL"));
     }
 
@@ -327,7 +327,7 @@ public sealed class DeadWorkTests(Postgres postgres)
         _clock.Advance(TimeSpan.FromHours(2));
         await app.RunDueWork();
         Assert.Equal([2], await Numbers(app, new()));
-        Assert.Empty((await List(Events(app), new() { Name = "boards.pinged" })).Items);
+        Assert.Empty((await List(app, WorkType.Event, new() { Name = "boards.pinged" })).Items);
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             new RyoikiBuilder(new ServiceCollection()).ConfigureWorkers(workers => workers.KeepDead = TimeSpan.Zero));
     }
@@ -351,8 +351,8 @@ public sealed class DeadWorkTests(Postgres postgres)
         await Die(app, 1, 2);
         _answer = (_, _) => Result.Ok;
         _clock.Advance(TimeSpan.FromDays(2));
-        pause.Then = async () => Assert.Equal(1, Value(await Jobs(app).Retry(
-            new DeadFilter { Ids = [(await List(Jobs(app), new())).Items.Single(item => Number(item) == 1).Id] }, Token)));
+        pause.Then = async () => Assert.Equal(1, Value(await app.Operations.Retry(WorkType.Job, 
+            new DeadFilter { Ids = [(await List(app, WorkType.Job, new())).Items.Single(item => Number(item) == 1).Id] }, Token)));
 
         await app.RunDueWork();
         Assert.Null(pause.Then);
@@ -370,7 +370,7 @@ public sealed class DeadWorkTests(Postgres postgres)
         _asked.Clear();
         _answer = (_, _) => Result.Ok;
 
-        var counts = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(async () => Value(await Jobs(app).Retry(new DeadFilter { Name = "ping" }, Token)))));
+        var counts = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(async () => Value(await app.Operations.Retry(WorkType.Job, new DeadFilter { Name = "ping" }, Token)))));
         Assert.Equal(20, counts.Sum());
         await app.RunDueWork();
         Assert.Equal(numbers, _asked.Select(asked => int.Parse(asked.Split(' ')[1], null)).Order());
@@ -435,10 +435,6 @@ public sealed class DeadWorkTests(Postgres postgres)
             return _answer(by, number);
         }));
 
-    private static IDeadWork Jobs(BoardApp app) => app.Services.GetServices<IDeadWork>().Single(work => work.Type == WorkType.Job);
-
-    private static IDeadWork Events(BoardApp app) => app.Services.GetServices<IDeadWork>().Single(work => work.Type == WorkType.Event);
-
     private Task Enqueue(BoardApp app, params int[] numbers) => app.Enqueue(jobs =>
     {
         foreach (var number in numbers)
@@ -456,10 +452,10 @@ public sealed class DeadWorkTests(Postgres postgres)
     private static async Task Raise(BoardApp app, int number) => Assert.True((await app.Commit((store, _) =>
         Task.FromResult<object>(store.Add(Board.Start(BoardId.New(), "ping").Then(board => board.Ping(number)))))).Succeeded);
 
-    private static async Task<Page<DeadItem>> List(IDeadWork work, DeadFilter filter, Cursor? cursor = null, int size = 100) =>
-        Value(await work.List(filter, cursor, size, withTotal: true, Token));
+    private static async Task<Page<DeadItem>> List(BoardApp app, WorkType type, DeadFilter filter, Cursor? cursor = null, int size = 100) =>
+        Value(await app.Operations.Dead(type, filter, cursor, size, withTotal: true, Token));
 
-    private static async Task<IEnumerable<int>> Numbers(BoardApp app, DeadFilter filter) => (await List(Jobs(app), filter)).Items.Select(Number);
+    private static async Task<IEnumerable<int>> Numbers(BoardApp app, DeadFilter filter) => (await List(app, WorkType.Job, filter)).Items.Select(Number);
 
     private static int Number(DeadItem item) => int.Parse(item.Payload!.Split(':')[1].TrimEnd('}'), null);
 

@@ -13,7 +13,7 @@ public static class FeatureRuntime
     /// this scope would save it.
     /// </summary>
     public static async Task<Result<TResponse>> Run<TResponse>(
-        string module, string feature, IUnitOfWork unitOfWork, Next<TResponse> run) where TResponse : notnull
+        string module, string feature, IUnitOfWork unitOfWork, Next<Result<TResponse>> run) where TResponse : notnull
     {
         var succeeded = false;
         try
@@ -32,10 +32,10 @@ public static class FeatureRuntime
     }
 
     /// <summary>The outermost step of a feature: traces it and turns a denied caller into an error.</summary>
-    public static Task<Result<TResponse>> Run<TResponse>(string module, string feature, Next<TResponse> run)
+    public static Task<Result<TResponse>> Run<TResponse>(string module, string feature, Next<Result<TResponse>> run)
         where TResponse : notnull => Telemetry.Feature(module, feature, () => Run(run));
 
-    public static async Task<Result<TResponse>> Run<TResponse>(Next<TResponse> run) where TResponse : notnull
+    public static async Task<Result<TResponse>> Run<TResponse>(Next<Result<TResponse>> run) where TResponse : notnull
     {
         try
         {

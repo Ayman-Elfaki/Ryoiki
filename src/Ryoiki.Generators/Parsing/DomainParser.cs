@@ -131,7 +131,7 @@ internal static class DomainParser
             IsStamped(type),
             (isWorkflow ? WorkflowParser.Handlers(type, id, null) : []).ToEquatable(),
             (isWorkflow && HandlerParser.FailureRules(type, null) is { } rules ? rules : []).ToEquatable(),
-            (isWorkflow && HandlerParser.Behaviors(type, null) is var (_, work) ? work : []).ToEquatable(),
+            (isWorkflow && HandlerParser.Behaviors(type, null) is { } behaviors ? behaviors : []).ToEquatable(),
             WorkflowParser.HasHistory(type),
             isWorkflow ? WorkflowParser.Retention(type, null) : null);
     }

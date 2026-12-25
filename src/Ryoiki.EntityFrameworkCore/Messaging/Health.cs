@@ -10,32 +10,34 @@ public static class HealthCheckExtensions
     public static IHealthChecksBuilder AddRyoiki(this IHealthChecksBuilder builder, TimeSpan? overdueAfter = null) =>
         builder.Add(new HealthCheckRegistration(
             "ryoiki",
-            provider => new QueueHealthCheck(provider.GetServices<IModulePump>(), overdueAfter ?? TimeSpan.FromMinutes(5)),
+            provider => new QueueHealthCheck(provider.GetServices<IOperations>(), overdueAfter ?? TimeSpan.FromMinutes(5)),
             HealthStatus.Degraded,
             tags: null));
 }
 
-internal sealed class QueueHealthCheck(IEnumerable<IModulePump> pumps, TimeSpan overdueAfter) : IHealthCheck
+internal sealed class QueueHealthCheck(IEnumerable<IOperations> modules, TimeSpan overdueAfter) : IHealthCheck
 {
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
     {
         var data = new Dictionary<string, object>();
         List<string> problems = [];
-        foreach (var pump in pumps)
+        foreach (var module in modules)
         {
-            var status = await pump.GetStatus(overdueAfter, cancellationToken);
-            var queue = $"{status.Module}.{status.Queue}";
-            data[$"{queue}.dead"] = status.Dead;
-            data[$"{queue}.overdue"] = status.Overdue;
-            if (status.Dead + status.Overdue > 0)
+            foreach (var status in await module.Queues(overdueAfter, cancellationToken))
             {
-                problems.Add($"{queue}: {status.Dead} dead, {status.Overdue} overdue");
-            }
+                var queue = $"{status.Module}.{status.Queue}";
+                data[$"{queue}.dead"] = status.Dead;
+                data[$"{queue}.overdue"] = status.Overdue;
+                if (status.Dead + status.Overdue > 0)
+                {
+                    problems.Add($"{queue}: {status.Dead} dead, {status.Overdue} overdue");
+                }
 
-            if (status.PausedUntil is { } until)
-            {
-                data[$"{queue}.pausedUntil"] = until;
-                problems.Add($"{queue}: paused until {until:u}");
+                if (status.PausedUntil is { } until)
+                {
+                    data[$"{queue}.pausedUntil"] = until;
+                    problems.Add($"{queue}: paused until {until:u}");
+                }
             }
         }
 

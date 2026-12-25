@@ -2,50 +2,45 @@
 
 ## Your own attributes in the pipeline
 
-Mark an attribute with `[Behavior]` and every feature that carries it is wrapped:
+Mark an attribute with `[Behavior]`, and whatever carries it is wrapped: a feature, an event handler, a job or a workflow. On a module
+class it applies to everything in the module.
 
 ```csharp
 [Behavior(typeof(AuditBehavior<,>))]
 public sealed class AuditedAttribute : Attribute;
 
-public sealed class AuditBehavior<TMessage, TResponse>(AuditLog log) : IBehavior<TMessage, TResponse>
-    where TResponse : notnull
+public sealed class AuditBehavior<TMessage, TOutcome>(AuditLog log, IWorkContext context) : IBehavior<TMessage, TOutcome>
+    where TOutcome : IOutcome
 {
-    public async Task<Result<TResponse>> Handle(TMessage message, Next<TResponse> next, CancellationToken cancellationToken)
+    public async Task<TOutcome> Handle(TMessage message, Next<TOutcome> next, CancellationToken cancellationToken)
     {
-        var result = await next();
-        log.Add(new AuditEntry(message?.ToString() ?? "", result.Succeeded));
-        return result;
+        var outcome = await next();
+        log.Add(new AuditEntry(context.Work?.Name ?? typeof(TMessage).FullName!, outcome.Succeeded));
+        return outcome;
     }
 }
 ```
 
-`next()` includes the commit, so its result is final. Around a [`[Streamed]`](concepts.md#more-than-200-and-204) feature it returns before the first
-item is read. On a module class, the attribute applies to every feature in it.
-Behaviors of the module run outside those of the feature. A constraint such as `where TMessage : IAudited` does not choose the
-features: one that does not meet it is an error (RYK010). Put the attribute only on those that do.
+The outcome of a feature is a `Result<TResponse>`, and that of background work a `Delivery`. Both are an `IOutcome`, which only says
+whether it succeeded. What the interface has as its outcome decides what the behavior is around:
+
+| Write | Around |
+|---|---|
+| `class Audit<TMessage, TOutcome> : IBehavior<TMessage, TOutcome>` | Everything |
+| `class Cache<TMessage, TResponse> : IBehavior<TMessage, Result<TResponse>>` | Features. It can answer without `next()` |
+| `class Watch<TMessage> : IBehavior<TMessage, Delivery>` | Event handlers, jobs and workflows |
+
+- On a module a behavior skips what it is not for. An attribute on a feature, handler, job or workflow that none of its behaviors is for
+  is an error (RYK010).
+- `next()` includes the commit, so its outcome is final. Around a feature with a [`Stream`](concepts.md#more-than-200-and-204) it returns before
+  the first item is read.
+- Behaviors of the module run outside those of the feature or handler.
+- A constraint such as `where TMessage : IAudited` does not choose what is wrapped: a message that does not meet it is an error (RYK010). Put
+  the attribute only on those that do.
 
 ### Around event handlers, jobs and workflows
 
-What runs in the background has an interface of its own, because it answers nobody:
-
-```csharp
-[Behavior(typeof(AuditBehavior<,>)), Behavior(typeof(AuditWork<>))]
-public sealed class AuditedAttribute : Attribute;
-
-public sealed class AuditWork<TMessage>(AuditLog log) : IWorkBehavior<TMessage>
-{
-    public async Task<Delivery> Handle(TMessage message, WorkInfo work, NextWork next, CancellationToken cancellationToken)
-    {
-        var delivery = await next();
-        log.Add(new AuditEntry($"{work.Name}, attempt {work.Attempt}", delivery is Delivery.Done));
-        return delivery;
-    }
-}
-```
-
-An attribute can have one behavior of each kind, as here, or only one of them. On a module it covers whatever its behaviors are
-for. On a feature, handler, job or workflow that none of them is for, it is an error (RYK010).
+`IWorkContext.Work` has the name of the handler or job and the number of the attempt. It is null in a feature that a request has called.
 
 - The message is the event, the `Args` of a job, or a `Success` for a job without any. A [batch](concepts.md#batches) has its behaviors around it once,
   with an `IReadOnlyList<Args>` as the message. On a workflow they are around each event and each timeout, whose message is a `TimeoutArgs`.
@@ -58,7 +53,7 @@ for. On a feature, handler, job or workflow that none of them is for, it is an e
 - An exception after `next()` does not undo the commit. An event handler is not run again for that reason, but a job is.
 
 `IWorkContext` holds what [goes along](concepts.md#what-goes-along) with the work. To set a value for every request, use a middleware or a behavior
-on the module, and to use it in the background, a work behavior.
+on the module.
 
 ## Attributes of ASP.NET Core
 

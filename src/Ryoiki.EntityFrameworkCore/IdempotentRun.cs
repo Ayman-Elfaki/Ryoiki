@@ -10,21 +10,12 @@ namespace Ryoiki.EntityFrameworkCore;
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class IdempotentRun<TResponse> where TResponse : notnull
 {
-    private readonly ModuleDbContext _db;
-    private readonly TimeProvider _clock;
     private readonly TimeSpan _keepFor;
     private readonly IdempotencyKey? _request;
-    private readonly string _scope;
-    private readonly string _key;
+    private readonly Proof _proof;
 
-    private IdempotentRun(ModuleDbContext db, string feature, IdempotencyKey? request, string user, TimeProvider clock, TimeSpan keepFor)
-    {
-        (_db, _request, _clock, _keepFor) = (db, request, clock, keepFor);
-        _scope = JobKey.Of($"request:{feature}:{user}");
-        _key = JobKey.Of(request?.Key ?? "");
-    }
-
-    private IQueryable<WorkKey> Rows => _db.Set<WorkKey>().Where(row => row.Scope == _scope && row.Key == _key);
+    private IdempotentRun(ModuleDbContext db, string feature, IdempotencyKey? request, string user, TimeProvider clock, TimeSpan keepFor) =>
+        (_request, _keepFor, _proof) = (request, keepFor, new Proof(db, JobKey.Of($"request:{feature}:{user}"), JobKey.Of(request?.Key ?? ""), clock));
 
     /// <param name="request">Null if the feature is called from code, which knows whether it repeats itself.</param>
     /// <param name="keepFor">How long the response is known.</param>
@@ -46,9 +37,7 @@ public sealed class IdempotentRun<TResponse> where TResponse : notnull
             return first;
         }
 
-        // It would only be cleaned up later, and until then nobody could add another one.
-        var now = clock.GetUtcNow();
-        await once.Rows.Where(row => row.ExpiresAt <= now).ExecuteDeleteAsync(cancellationToken);
+        await once._proof.RemoveExpired(cancellationToken);
 
         // Of two at the same time only one can add the key. The other one can also fail earlier, on what the first has changed.
         var result = await run(once);
@@ -60,14 +49,7 @@ public sealed class IdempotentRun<TResponse> where TResponse : notnull
     {
         if (_request is not null)
         {
-            _db.Set<WorkKey>().Add(new WorkKey
-            {
-                Scope = _scope,
-                Key = _key,
-                ExpiresAt = _clock.GetUtcNow() + _keepFor,
-                Fingerprint = _request.Fingerprint,
-                Value = JsonSerializer.Serialize(response, StoredJson.Options),
-            });
+            _proof.Add(_keepFor, _request.Fingerprint, JsonSerializer.Serialize(response, StoredJson.Options));
         }
     }
 
@@ -77,8 +59,7 @@ public sealed class IdempotentRun<TResponse> where TResponse : notnull
     /// <summary>The response to the first request with the key, or null if there was none.</summary>
     private async Task<Result<TResponse>?> First(CancellationToken cancellationToken)
     {
-        var now = _clock.GetUtcNow();
-        if (await Rows.Where(row => row.ExpiresAt > now).Select(row => new { row.Fingerprint, row.Value }).FirstOrDefaultAsync(cancellationToken)
+        if (await _proof.Valid.Select(row => new { row.Fingerprint, row.Value }).FirstOrDefaultAsync(cancellationToken)
             is not { } known)
         {
             return null;
@@ -107,22 +88,5 @@ public sealed class IdempotentRun<TResponse> where TResponse : notnull
     private static string? Caller(ICurrentUser user) => !user.IsAuthenticated ? null
         : new[] { ClaimTypes.NameIdentifier, "sub", "client_id" }
             .Select(type => user.Claims(type).FirstOrDefault(value => value.Length > 0) is { } value ? $"{type}:{value}" : null)
-            .FirstOrDefault(caller => caller is not null) ?? Id(user);
-
-    private static string? Id(ICurrentUser user)
-    {
-        try
-        {
-            return $"id:{user.Id<Identity>().Value}";
-        }
-        catch (AccessDeniedException)
-        {
-            return null;
-        }
-    }
-
-    private readonly record struct Identity(Guid Value) : IId<Identity>
-    {
-        public static Identity From(Guid value) => new(value);
-    }
+            .FirstOrDefault(caller => caller is not null) ?? (WorkContext.IdOf(user) is { } id ? $"id:{id}" : null);
 }
