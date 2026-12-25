@@ -183,6 +183,7 @@ public sealed class RequestShapeTests
     [InlineData("""{"name":"Ann","note":null,"age":null,"tone":"Loud","numbers":[1,2]}""", "Ann null null Loud 1+2")]
     [InlineData("""{"note":"x","age":3,"address":{"city":null}}""", "unchanged x 3 unchanged  True")]
     [InlineData("""{"address":{"street":"Main"}}""", "unchanged unchanged unchanged unchanged Main False")]
+    [InlineData("""{"NAME":"Ann","Address":{"STREET":"Main"},"other":1,"OTHER":2}""", "Ann unchanged unchanged unchanged Main False")]
     public async Task A_patch_tells_what_was_left_out_from_what_is_null(string json, string expected)
     {
         await using var server = await DataTests.Server();
@@ -198,6 +199,7 @@ public sealed class RequestShapeTests
     [InlineData("""{"tone":null}""", "tone", "Is required.")]
     [InlineData("""{"age":"x"}""", "age", "Must be a whole number.")]
     [InlineData("""{"note":"a","NOTE":"b"}""", "note", "Is given more than once.")]
+    [InlineData("""{"address":{"street":"Main","\u0053treet":"Main"}}""", "address.street", "Is given more than once.")]
     [InlineData("""{"numbers":[1,null]}""", "numbers[1]", "Is required.")]
     [InlineData("""{"address":{"street":"x"}}""", "address.street", "Must be at least 3 characters.")]
     public async Task What_a_patch_changes_is_checked(string json, string path, string expected)

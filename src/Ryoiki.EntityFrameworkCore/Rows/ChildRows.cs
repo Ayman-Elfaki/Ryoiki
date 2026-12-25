@@ -17,6 +17,9 @@ public sealed class ChildRows
     /// <summary>The rows that got a new parent, each with the list it has to leave.</summary>
     private readonly Dictionary<IEntityRow, object> _moved = new(ReferenceEqualityComparer.Instance);
 
+    /// <summary>The rows that are new, which EF Core only knows once it has looked for changes. That takes long with many rows.</summary>
+    private readonly HashSet<(Type Row, object Id)> _created = [];
+
     /// <summary>The lists that already match their entities.</summary>
     private readonly HashSet<object> _synced = new(ReferenceEqualityComparer.Instance);
 
@@ -32,9 +35,20 @@ public sealed class ChildRows
     /// <summary>The row of an entity that had another parent until now, or null when the entity is new.</summary>
     public TRow? Move<TRow, TId>(TId id) where TRow : class, IEntityRow where TId : struct
     {
-        if (Undetected(() => _db.Set<TRow>().Local.FindEntry(id)) is not { } entry)
+        var entry = Undetected(() => _db.Set<TRow>().Local.FindEntry(id));
+        if (entry is null)
         {
-            return null;
+            if (_created.Add((typeof(TRow), id)))
+            {
+                return null;
+            }
+
+            // Another decision has already added it.
+            entry = _db.Set<TRow>().Local.FindEntry(id);
+            if (entry is null)
+            {
+                return null;
+            }
         }
 
         var row = entry.Entity;
@@ -71,6 +85,7 @@ public sealed class ChildRows
     internal void Clear()
     {
         _moved.Clear();
+        _created.Clear();
         _synced.Clear();
     }
 
@@ -84,7 +99,7 @@ public sealed class ChildRows
     }
 
     /// <summary>Looks something up without EF Core reacting to changes that are only half made.</summary>
-    private T Undetected<T>(Func<T> look)
+    internal T Undetected<T>(Func<T> look)
     {
         var tracker = _db.ChangeTracker;
         var detects = tracker.AutoDetectChangesEnabled;

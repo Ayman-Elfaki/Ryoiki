@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Linq.Expressions;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Ryoiki.EntityFrameworkCore;
@@ -312,6 +313,33 @@ public sealed class CoreTests
         Assert.Equal(2, compared.ToString().Split(", Ordinal)").Length - 1);
         Assert.All([("abc", true), ("xb", false), ("cb", true), ("xdb", true), ("x", true)], text =>
             Assert.Equal(text.Item2, compared.Compile()(Tuple.Create(text.Item1))));
+    }
+
+    /// <summary>A rule is interpreted at first and compiled once that has taken a while. An array makes C# choose spans, which cannot be interpreted.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_specification_says_the_same_however_often_it_is_asked(bool isArray)
+    {
+        var draft = Draft().Then(order => order.Add(Line("A"))).ShouldBeAccepted();
+        string[] skus = ["A", "B"];
+        IReadOnlyList<string> list = skus;
+        var rule = isArray
+            ? new Written(order => order.Lines.Any(line => skus.Contains(line.Sku.Value)))
+            : new Written(order => order.Lines.Any(line => list.Contains(line.Sku.Value)));
+        var empty = Draft().ShouldBeAccepted();
+        for (var i = 0; i < 5000; i++)
+        {
+            Assert.True(Specification.Evaluate(rule, draft));
+            Assert.False(Specification.Evaluate(rule, empty));
+        }
+    }
+
+    private sealed class Written(Expression<Func<Order.Draft, bool>> expression) : ISpecification<Order.Draft>
+    {
+        public Expression<Func<Order.Draft, bool>> ToExpression() => expression;
+
+        public bool IsSatisfiedBy(Order.Draft candidate) => Specification.Evaluate(this, candidate);
     }
 
     private static T Value<T>(Result<T> result) where T : class =>

@@ -245,6 +245,80 @@ public sealed class BoardTests(Postgres postgres)
         Assert.Equal(3L, await app.Scalar<long>("SELECT count(*) FROM boards.board_columns"));
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task What_moves_out_of_a_board_stays_when_the_board_is_removed(bool removedFirst, bool wholeColumn)
+    {
+        await using var app = await BoardApp.Start(postgres);
+        var from = await app.Open("from", Column.Create(Card.Create("a"), Card.Create("b")));
+        var to = await app.Open("to", Column.Create(Card.Create("c")));
+        var saved = await app.Commit(async (store, _) =>
+        {
+            var (source, target) = (await Load(store, from), await Load(store, to));
+            var column = source.Columns[0];
+            var arranged = wholeColumn ? target.Arrange(target.Columns[0], column) : target.Arrange(target.Columns[0].With(column.Cards[1]));
+            Action[] steps = [() => Assert.True(store.Remove(source.Remove()).Succeeded), () => Assert.True(store.Update(arranged).Succeeded)];
+            Array.ForEach(removedFirst ? steps : [.. steps.Reverse()], step => step());
+            return true;
+        });
+
+        Assert.True(saved.Succeeded);
+        Assert.Equal(wholeColumn ? ["c", "a", "b"] : ["c", "b"], await app.Cards(to));
+        Assert.Equal(wholeColumn ? 3L : 2L, await app.Scalar<long>("SELECT count(*) FROM boards.board_columns_cards"));
+        Assert.Equal(1L, await app.Scalar<long>("SELECT count(*) FROM boards.boards"));
+    }
+
+    /// <summary>EF Core does not know the first one yet when the second decision comes.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_new_card_cannot_be_in_two_places(bool isNewBoard)
+    {
+        await using var app = await BoardApp.Start(postgres);
+        BoardId[] ids = [await app.Open("one", Column.Create()), await app.Open("two", Column.Create())];
+        var card = Card.Create("new");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => app.Commit(async (store, _) =>
+        {
+            var (first, second) = (await Load(store, ids[0]), await Load(store, ids[1]));
+            Assert.True((isNewBoard
+                ? store.Add(Board.Start(BoardId.New(), "three", Column.Create(card)))
+                : store.Update(first.Arrange(first.Columns[0].With(card)))).Succeeded);
+            return store.Update(second.Arrange(second.Columns[0].With(card)));
+        }));
+
+        Assert.Equal(0L, await app.Scalar<long>("SELECT count(*) FROM boards.board_columns_cards"));
+        Assert.Equal(2L, await app.Scalar<long>("SELECT count(*) FROM boards.boards"));
+    }
+
+    [Fact]
+    public async Task A_list_of_values_is_saved_when_it_changes_and_only_then()
+    {
+        var sql = new Statements();
+        await using var app = await BoardApp.Start(postgres, options: options => options.AddInterceptors(sql));
+        var id = TrayId.New();
+        await Save(store => Task.FromResult(store.Add(Tray.Fill(id, "cup"))));
+
+        sql.Clear();
+        await Save(async store => store.Update((await Filled(store)).Copy()));
+        Assert.Contains("moves", Assert.Single(sql.Updates));
+        Assert.DoesNotContain("things", Assert.Single(sql.Updates));
+
+        await Save(async store => store.Update((await Filled(store)).Put("spoon")));
+        Assert.Equal("""["cup","spoon"]""", await app.Scalar<string>("SELECT things FROM boards.trays"));
+
+        Task Save(Func<IAggregateStore<Tray, TrayId>, Task<Result<Tray.Filled>>> work) => app.In(async services =>
+        {
+            Assert.True((await work(services.GetRequiredService<IAggregateStore<Tray, TrayId>>())).Succeeded);
+            Assert.True((await services.GetRequiredKeyedService<IUnitOfWork>("boards").Commit(Token)).Succeeded);
+            return true;
+        });
+
+        async Task<Tray.Filled> Filled(IAggregateStore<Tray, TrayId> store) => Assert.IsType<Tray.Filled>(await store.Find(id, Token));
+    }
+
     /// <summary>A copy that keeps the ID would silently take the card away from where it was.</summary>
     [Theory]
     [InlineData("within")]

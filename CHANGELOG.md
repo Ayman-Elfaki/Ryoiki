@@ -159,8 +159,20 @@ Nothing has been published yet. Until 1.0, any version may break.
 - `[Workflow(History = true)]` keeps every step of a workflow with its cause, and `[Workflow(KeepEnded = "30.00:00:00")]` deletes
   workflows some time after they have ended. A workflow that uses one of them needs a migration.
 
+### Faster
+
+- Workers with a long backlog no longer sort all of it for every few events or jobs that they take. No migration is needed.
+- A commit only makes the workers look for work if it has queued any. It used to cost several queries for each queue of the module. Work of
+  other hosts is found within `PollInterval`, as before, but no longer a little earlier because of an unrelated commit.
+- A handler that returns a list of decisions, or saves many aggregates, no longer looks for changes in all of them for each one. JSON columns that
+  are still the same are not written again to compare them.
+- A specification is interpreted at first, and only compiled when it is used so much that this is worth it. Compiling took far longer than a
+  single check, and one that uses another was compiled again with every check.
+- A request with many properties is read in one pass instead of one for each input.
+
 ### Fixed
 
+- A new aggregate could not be saved if all of its states have an `ImmutableArray` that is stored as JSON.
 - A feature that takes JSON no longer answers a request without a body with a 415 because of its `Content-Type`. PowerShell names one for every
   `POST`, for example.
 - A `[Consumes]` on a feature no longer breaks the OpenAPI document, which now has its content types.

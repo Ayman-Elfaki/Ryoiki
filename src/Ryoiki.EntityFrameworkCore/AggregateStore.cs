@@ -179,7 +179,8 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
         return aggregate;
     }
 
-    private EntityEntry<TRow>? Loaded(TId id) => db.Set<TRow>().Local.FindEntry(id);
+    /// <summary>EF Core would look for changes in everything it tracks each time, although a row that was loaded or added is always known.</summary>
+    private EntityEntry<TRow>? Loaded(TId id) => db.Children.Undetected(() => db.Set<TRow>().Local.FindEntry(id));
 
     /// <summary>Says which state it is only in the log: nobody has checked yet whether the caller may know.</summary>
     private Error.Conflict WrongState<TState>(TId id, TAggregate found)
