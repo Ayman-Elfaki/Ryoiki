@@ -50,8 +50,6 @@ internal sealed class CartRowMapper : global::Ryoiki.EntityFrameworkCore.IRowMap
 {
     public static global::System.Linq.Expressions.Expression<global::System.Func<CartRow, global::Shop.CartId>> Id => row => row.Id;
 
-    public static global::System.Linq.Expressions.Expression<global::System.Func<CartRow, bool>> HasId(global::Shop.CartId id) => row => row.Id == id;
-
     public static CartRow Create(global::Shop.CartId id) => new() { Id = id };
 
     public static global::System.Linq.IQueryable<CartRow> Include(global::System.Linq.IQueryable<CartRow> rows) =>

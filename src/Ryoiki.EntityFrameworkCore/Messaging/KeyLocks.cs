@@ -16,13 +16,17 @@ internal sealed record KeyRules(string? Scope, string[]? Locked, string[]? Order
 /// <summary>Locks that all hosts see, and that end by themselves if their host dies.</summary>
 internal sealed class KeyLocks(ILogger logger)
 {
+    private static readonly CompiledQuery<Func<ModuleDbContext, string, string, CancellationToken, Task<WorkLock?>>> ByKey = new(
+        static _ => EF.CompileAsyncQuery((ModuleDbContext db, string scope, string key, CancellationToken token) =>
+            db.Set<WorkLock>().AsNoTracking().FirstOrDefault(held => held.Scope == scope && held.Key == key)));
+
     /// <returns>Null if someone else has it.</returns>
     public async Task<WorkLock?> Take(ModuleDbContext db, string scope, string key, DateTimeOffset now, TimeSpan length, CancellationToken cancellationToken)
     {
         // Not the token of a row, because a worker claims several rows with the same one.
         var turn = new WorkLock { Scope = scope, Key = key, LeaseToken = Guid.NewGuid(), LeaseUntil = now + length };
         var locks = db.Set<WorkLock>().Where(other => other.Scope == turn.Scope && other.Key == turn.Key);
-        var known = await locks.Select(other => new { other.LeaseUntil }).FirstOrDefaultAsync(cancellationToken);
+        var known = await ByKey.For(db)(db, scope, key, cancellationToken);
         if (known?.LeaseUntil > now)
         {
             return null;

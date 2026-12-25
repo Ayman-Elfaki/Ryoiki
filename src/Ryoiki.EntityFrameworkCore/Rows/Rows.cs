@@ -53,8 +53,6 @@ public interface IRowMapper<TAggregate, TId, TRow>
     /// <summary>Whether loading takes several queries, one per list of children.</summary>
     static virtual bool IsSplit => false;
 
-    static abstract Expression<Func<TRow, bool>> HasId(TId id);
-
     static abstract Expression<Func<TRow, TId>> Id { get; }
 
     static abstract TRow Create(TId id);
@@ -69,6 +67,9 @@ public interface IRowMapper<TAggregate, TId, TRow>
     }
 
     static virtual IReadOnlyList<StateTimeout> Timeouts(TAggregate aggregate) => [];
+
+    /// <summary>Whether a <see cref="StateTimeout"/> can have an <see cref="StateTimeout.At"/>.</summary>
+    static virtual bool HasDeadlines => true;
 
     /// <summary>Whether nothing leads out of a state. Only asked about workflows that are deleted after they have ended.</summary>
     static virtual bool IsEnded(string state) => false;
@@ -119,6 +120,7 @@ public static class RowMapping
             if (existing.Remove(entity.Key, out var row))
             {
                 children.Stays(row);
+                children.Touches(row);
             }
             else
             {
@@ -132,6 +134,7 @@ public static class RowMapping
         foreach (var orphan in existing.Values)
         {
             rows.Remove(orphan);
+            children.Touches(orphan);
             if (!children.HasMoved(orphan))
             {
                 release?.Invoke(orphan, children);

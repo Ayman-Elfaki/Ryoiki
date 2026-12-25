@@ -221,7 +221,6 @@ internal static class PersistenceEmitter
         using var mapper = code.Block($"internal sealed class {name}RowMapper : {Ef}.IRowMapper<{aggregate}, {id}, {row}>");
 
         code.Line($"public static global::System.Linq.Expressions.Expression<global::System.Func<{row}, {id}>> Id => row => row.Id;").Line();
-        code.Line($"public static global::System.Linq.Expressions.Expression<global::System.Func<{row}, bool>> HasId({id} id) => row => row.Id == id;").Line();
         code.Line($"public static {row} Create({id} id) => new() {{ Id = id }};").Line();
 
         var includes = Includes(columns, "row").ToList();
@@ -298,6 +297,11 @@ internal static class PersistenceEmitter
                         : $"row.{child.Name} = entity.{child.Name};");
                 }
             }
+        }
+
+        if (model.IsWorkflow && !model.Handlers.Any(handler => handler.IsTimeout && handler.At is not null))
+        {
+            code.Line().Line("public static bool HasDeadlines => false;");
         }
 
         if (model.Handlers.Any(handler => handler.IsTimeout))

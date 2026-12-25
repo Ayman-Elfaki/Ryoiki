@@ -168,6 +168,13 @@ Nothing has been published yet. Until 1.0, any version may break.
   other hosts is found within `PollInterval`, as before, but no longer a little earlier because of an unrelated commit.
 - A handler that returns a list of decisions, or saves many aggregates, no longer looks for changes in all of them for each one. JSON columns that
   are still the same are not written again to compare them.
+- Each commit of such a list only looks at what its decision has touched, not at everything that is loaded. In the benchmark, 500 decisions take less
+  than half the time and allocate 14 to 22 MB instead of 543 MB. If you have added entities of your own to the database class, EF Core still looks at
+  everything, because it cannot know when you change them.
+- With `EnableRetryOnFailure` a commit looks for changes once instead of three times, or twice if you have added entities of your own.
+- Saving a workflow without an `At` no longer restores its previous state first.
+- Loading an aggregate by its ID uses a compiled query, and so do the lookups for each event that is handled, for keys and for limits. A load by ID
+  allocates about 7 KB less, or 10 KB with two lists of entities.
 - A specification is interpreted at first, and only compiled when it is used so much that this is worth it. Compiling took far longer than a
   single check, and one that uses another was compiled again with every check.
 - A request with many properties is read in one pass instead of one for each input.

@@ -38,7 +38,7 @@ public abstract class PersistenceBase
         }
     }
 
-    protected async Task Start() => Host = await BenchHost.Create();
+    protected async Task Start(bool retries = false) => Host = await BenchHost.Create(retries: retries);
 
     [GlobalCleanup]
     public async Task Cleanup() => await Host.DisposeAsync();
@@ -93,6 +93,92 @@ public class SaveMany : PersistenceBase
         Check((await services.GetRequiredService<IncreaseAll.Handler>().Handle(new(Specifications.Parse("many")))).AsPlain());
         return true;
     });
+}
+
+/// <summary>The same with children, so that most of what is loaded is not the aggregates themselves.</summary>
+public class SaveManyWithChildren : PersistenceBase
+{
+    [GlobalSetup]
+    public async Task Setup()
+    {
+        await Start();
+        await Add(Host, "many", items: 50, notes: 3, count: 100);
+    }
+
+    [Benchmark]
+    public Task<bool> Change_100() => Host.In(async services =>
+    {
+        Check((await services.GetRequiredService<IncreaseAll.Handler>().Handle(new(Specifications.Parse("many")))).AsPlain());
+        return true;
+    });
+}
+
+/// <summary>With <c>EnableRetryOnFailure</c>, a commit has to find out later whether it was applied.</summary>
+public class SaveWithRetries : PersistenceBase
+{
+    private BasketId _id;
+
+    [GlobalSetup]
+    public async Task Setup()
+    {
+        await Start(retries: true);
+        _id = await Add(Host, "one", items: 200, notes: 20);
+        await Add(Host, "many", items: 3, notes: 3, count: 100);
+    }
+
+    [Benchmark]
+    public Task<bool> One() => Host.In(async services =>
+    {
+        Check((await services.GetRequiredService<Increase.Handler>().Handle(new(_id))).AsPlain());
+        return true;
+    });
+
+    [Benchmark]
+    public Task<bool> Many() => Host.In(async services =>
+    {
+        Check((await services.GetRequiredService<IncreaseAll.Handler>().Handle(new(Specifications.Parse("many")))).AsPlain());
+        return true;
+    });
+}
+
+/// <summary>A workflow that has a timeout but no deadline, and an aggregate that takes several queries.</summary>
+public class SaveOthers : PersistenceBase
+{
+    private ParcelId _parcel;
+    private CrewId _crew;
+
+    [GlobalSetup]
+    public async Task Setup()
+    {
+        await Start();
+        (_parcel, _crew) = (ParcelId.New(), CrewId.New());
+        await Host.In(async services =>
+        {
+            services.GetRequiredService<IWorkflowStore<Parcel, ParcelId>>().Add(Parcel.Send(new(_parcel)));
+            services.GetRequiredService<IAggregateStore<Crew, CrewId>>().Add(Crew.Form(_crew, Items(20), Items(20)));
+            Check(await services.GetRequiredKeyedService<IUnitOfWork>("bench").Commit(default));
+            return true;
+        });
+
+        static EntityList<Item> Items(int count)
+        {
+            Amount.Parse(3).TryGetValue(out Amount? amount);
+            return [.. Enumerable.Range(0, count).Select(number => Item.Create(Specifications.Parse($"Item {number}"), amount!))];
+        }
+    }
+
+    [Benchmark]
+    public Task<bool> Workflow() => Host.In(async services =>
+    {
+        var store = services.GetRequiredService<IWorkflowStore<Parcel, ParcelId>>();
+        store.Update(((Parcel.Moving)(await store.Find(_parcel, default))!).Move(new(_parcel)));
+        Check(await services.GetRequiredKeyedService<IUnitOfWork>("bench").Commit(default));
+        return true;
+    });
+
+    [Benchmark]
+    public Task<Crew?> Load_two_lists() => Host.In(services =>
+        services.GetRequiredService<IAggregateStore<Crew, CrewId>>().Find(_crew, default));
 }
 
 /// <summary>A page of a list.</summary>

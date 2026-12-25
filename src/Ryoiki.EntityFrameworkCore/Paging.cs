@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -108,6 +109,9 @@ internal sealed record SortKey(Expression Sorted, Expression Stored, bool IsDesc
 {
     private static readonly JsonSerializerOptions Json = new() { NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals };
 
+    /// <summary>Whether a column can be null. That is written in attributes, which need not be read again for every page.</summary>
+    private static readonly ConcurrentDictionary<PropertyInfo, bool> Nullables = new();
+
     private static readonly MethodInfo CompareText = typeof(string).GetMethod(nameof(string.Compare), [typeof(string), typeof(string)])!;
 
     public override string ToString() => $"{Sorted}{(IsDescending ? " desc" : "")}";
@@ -149,7 +153,7 @@ internal sealed record SortKey(Expression Sorted, Expression Stored, bool IsDesc
     {
         var type = Nullable.GetUnderlyingType(sorted.Type) ?? sorted.Type;
         var canBeNull = sorted is MemberExpression { Expression: { } owner, Member: PropertyInfo property } && owner.Type.IsAssignableTo(typeof(IRow))
-            ? new NullabilityInfoContext().Create(property).ReadState != NullabilityState.NotNull
+            ? Nullables.GetOrAdd(property, static property => new NullabilityInfoContext().Create(property).ReadState != NullabilityState.NotNull)
             : !sorted.Type.IsValueType || type != sorted.Type;
 
         var stored = type.IsEnum ? typeof(string) : type == typeof(bool) ? typeof(int) : ValueTranslation.Primitive(type) ?? type;
