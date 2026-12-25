@@ -24,6 +24,9 @@ public interface IWorkContext
     /// </summary>
     TId? CausedBy<TId>() where TId : struct, IId<TId>;
 
+    /// <summary>The event handler or job that this scope runs. Null in a request.</summary>
+    WorkInfo? Work { get; }
+
     /// <summary>A short text of your own, such as the tenant. Null if there is none, and to remove it.</summary>
     string? this[string name] { get; set; }
 }
@@ -46,7 +49,6 @@ public sealed class WorkContext(IServiceProvider services) : IWorkContext
     private string? _correlationId;
     private Guid? _user;
 
-    /// <summary>What runs in this scope. Null in a request.</summary>
     public WorkInfo? Work { get; private set; }
 
     public string CorrelationId

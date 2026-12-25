@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Ryoiki.Generators.Models;
 using Ryoiki.Generators.Support;
 
 namespace Ryoiki.Generators.Parsing;
@@ -22,23 +23,57 @@ internal static class BehaviorFit
     public static IEnumerable<string> Problems(INamedTypeSymbol type, Wrapped wrapped, Compilation compilation) => type.GetAttributes()
         .SelectMany(attribute => attribute.AttributeClass?.Attributes("BehaviorAttribute") ?? [])
         .Select(marker => marker.ConstructorArguments.FirstOrDefault().Value)
-        .OfType<INamedTypeSymbol>().Where(behavior => behavior.Arity == (wrapped.Response is null ? 1 : 2))
-        .Select(behavior => Problem(behavior.OriginalDefinition, wrapped, compilation)).OfType<string>();
+        .OfType<INamedTypeSymbol>().Select(behavior => behavior.OriginalDefinition)
+        .Select(behavior => Kind(behavior) is { } kind && kind != (wrapped.Response is null ? BehaviorKind.Feature : BehaviorKind.Work)
+            ? Problem(behavior, kind, wrapped, compilation) : null).OfType<string>();
 
-    private static string? Problem(INamedTypeSymbol behavior, Wrapped wrapped, Compilation compilation)
+    /// <summary>How a behavior can look, for messages.</summary>
+    public const string Shapes = "B<TMessage, TOutcome> : IBehavior<TMessage, TOutcome> for everything, B<TMessage, TResponse> : IBehavior<TMessage, Result<TResponse>> for features, or B<TMessage> : IBehavior<TMessage, Delivery> for event handlers, jobs and workflows";
+
+    /// <summary>What a behavior is for, which its interface says. Null if it is no behavior that generated code could create.</summary>
+    public static BehaviorKind? Kind(INamedTypeSymbol behavior)
+    {
+        if (behavior.IsAbstract || behavior.TypeKind != TypeKind.Class || behavior.ContainingType is { IsGenericType: true })
+        {
+            return null;
+        }
+
+        foreach (var contract in behavior.AllInterfaces.Where(contract => contract.IsRyoiki("IBehavior`2")
+            && behavior.Arity > 0 && Same(contract.TypeArguments[0], behavior.TypeParameters[0])))
+        {
+            var outcome = contract.TypeArguments[1];
+            BehaviorKind? kind = behavior.TypeParameters switch
+            {
+                [_] when outcome.IsRyoiki("Delivery") => BehaviorKind.Work,
+                [_, var second] when Same(outcome, second) => BehaviorKind.Any,
+                [_, var second] when outcome is INamedTypeSymbol { TypeArguments: [var response] } && outcome.IsRyoiki("Result`1") && Same(response, second) => BehaviorKind.Feature,
+                _ => null,
+            };
+            if (kind is not null)
+            {
+                return kind;
+            }
+        }
+
+        return null;
+
+        static bool Same(ITypeSymbol one, ITypeSymbol other) => SymbolEqualityComparer.Default.Equals(one, other);
+    }
+
+    private static string? Problem(INamedTypeSymbol behavior, BehaviorKind kind, Wrapped wrapped, Compilation compilation)
     {
         if (!compilation.IsSymbolAccessibleWithin(behavior, wrapped.Type))
         {
             return $"is wrapped by {behavior.Name}, which is private, so generated code cannot use it. Make it internal";
         }
 
-        if (behavior.IsAbstract || !behavior.AllInterfaces.Any(contract => contract.IsRyoiki(wrapped.Response is null ? "IWorkBehavior`1" : "IBehavior`2")
-            && contract.TypeArguments.Zip(behavior.TypeParameters, SymbolEqualityComparer.Default.Equals).All(same => same)))
+        ImmutableArray<ITypeSymbol> arguments = (kind, wrapped.Response) switch
         {
-            return $"is wrapped by {behavior.Name}, which must be a class that implements {(wrapped.Response is null ? "IWorkBehavior" : "IBehavior")}<{string.Join(", ", behavior.TypeParameters.Select(parameter => parameter.Name))}>";
-        }
-
-        ImmutableArray<ITypeSymbol> arguments = wrapped.Response is null ? [wrapped.Message] : [wrapped.Message, wrapped.Response];
+            (BehaviorKind.Work, _) => [wrapped.Message],
+            (BehaviorKind.Feature, { } response) => [wrapped.Message, response],
+            (_, { } response) => [wrapped.Message, compilation.GetTypeByMetadataName("Ryoiki.Result`1")!.Construct(response)],
+            _ => [wrapped.Message, compilation.GetTypeByMetadataName("Ryoiki.Delivery")!],
+        };
         for (var i = 0; i < arguments.Length; i++)
         {
             if (Unmet(behavior.TypeParameters[i], arguments, compilation) is { } unmet)

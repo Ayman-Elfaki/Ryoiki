@@ -14,7 +14,7 @@ partial class RefillCart
 
         internal async global::System.Threading.Tasks.Task<global::Ryoiki.Result<global::Shop.RefillCart.Response>> Handle(global::Shop.RefillCart.Command message, global::Ryoiki.IdempotencyKey? request, global::System.Threading.CancellationToken cancellationToken)
         {
-            global::Ryoiki.Next<global::Shop.RefillCart.Response> run = () => Execute(message, request, cancellationToken);
+            global::Ryoiki.Next<global::Ryoiki.Result<global::Shop.RefillCart.Response>> run = () => Execute(message, request, cancellationToken);
             return await global::Ryoiki.FeatureRuntime.Run("shop", "RefillCart", global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop"), run);
         }
 

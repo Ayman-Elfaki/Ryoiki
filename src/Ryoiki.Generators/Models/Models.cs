@@ -71,7 +71,7 @@ internal sealed record WorkflowHandler(
 
 internal sealed record AggregateModel(
     TypeDeclaration Type, string IdType, EquatableArray<StateModel> States, bool IsWorkflow, bool IsStamped,
-    EquatableArray<WorkflowHandler> Handlers, EquatableArray<FailureRuleModel> OnError, EquatableArray<string> Behaviors,
+    EquatableArray<WorkflowHandler> Handlers, EquatableArray<FailureRuleModel> OnError, EquatableArray<BehaviorModel> Behaviors,
     bool HasHistory, RetentionModel? Retention);
 
 /// <param name="Ended">The names of the states that nothing leads out of.</param>
@@ -85,6 +85,22 @@ internal sealed record TracedModel(string Property, string Tag);
 /// <summary>What to do about an exception or, if that is null, about the errors with one code.</summary>
 /// <param name="Reaction">The name of the enum member.</param>
 internal sealed record FailureRuleModel(string? Exception, string? Code, string Reaction, long PauseTicks);
+
+/// <summary>What a behavior can be around.</summary>
+internal enum BehaviorKind
+{
+    /// <summary>Everything. It sees the whole outcome.</summary>
+    Any,
+
+    /// <summary>Only features. It is made for their response.</summary>
+    Feature,
+
+    /// <summary>Only event handlers, jobs and workflows, which all have the same outcome.</summary>
+    Work,
+}
+
+/// <param name="Type">The name of the open generic, without its type parameters.</param>
+internal sealed record BehaviorModel(string Type, BehaviorKind Kind);
 
 internal enum ArgumentKind
 {
@@ -137,7 +153,7 @@ internal sealed record HandlerModel(
     string JobName = "", string? Cron = null, long EveryTicks = 0, string? Queue = null, bool ArgsArePublic = false,
     EquatableArray<FailureRuleModel> OnError = default, string? GaveUp = null,
     string? TimeZone = null, JobKeyModel? Key = null, long ExpiresAfterTicks = 0, long TimeoutTicks = 0, int Batch = 0,
-    EquatableArray<TracedModel> Traced = default, EquatableArray<string> Behaviors = default, bool EveryHost = false);
+    EquatableArray<TracedModel> Traced = default, EquatableArray<BehaviorModel> Behaviors = default, bool EveryHost = false);
 
 /// <summary>What a job is about.</summary>
 /// <param name="Property">The property of its arguments, as it is written in C#.</param>
@@ -213,17 +229,16 @@ internal sealed record WireModel(
 
 internal sealed record ServiceModel(string Type, string Lifetime, EquatableArray<string> Interfaces);
 
-/// <param name="Behaviors">Those around features.</param>
-/// <param name="WorkBehaviors">Those around event handlers, jobs and workflows.</param>
+/// <param name="Behaviors">Each is around everything in the module that it is for.</param>
 /// <param name="Policies">What every endpoint of the module asks, unless it is public.</param>
 internal sealed record ModuleModel(
-    TypeDeclaration Type, string Name, EquatableArray<string> Behaviors, EquatableArray<string> WorkBehaviors, EquatableArray<PolicyModel> Policies);
+    TypeDeclaration Type, string Name, EquatableArray<BehaviorModel> Behaviors, EquatableArray<PolicyModel> Policies);
 
 /// <summary>What the rest of the assembly offers to a single generated file.</summary>
 /// <param name="Type">The module class; null if there is none.</param>
 internal sealed record ModuleContext(
     string Name, string? Type, TypeDeclaration? Database, bool HasEntityFramework, bool HasAspNetCore,
-    EquatableArray<string> Behaviors, EquatableArray<string> WorkBehaviors, EquatableArray<PolicyModel> Policies);
+    EquatableArray<BehaviorModel> Behaviors, EquatableArray<PolicyModel> Policies);
 
 internal sealed record ContributionModel(string Type, bool ConfiguresServices, bool MapsEndpoints);
 

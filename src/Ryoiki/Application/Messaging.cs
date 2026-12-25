@@ -31,8 +31,10 @@ public sealed record EventEnvelope(
 }
 
 /// <summary>How a delivery ended.</summary>
-public closed record Delivery
+public closed record Delivery : IOutcome
 {
+    bool IOutcome.Succeeded => this is Done;
+
     /// <summary>What went wrong, if that is known.</summary>
     public Failure? Cause { get; init; }
 

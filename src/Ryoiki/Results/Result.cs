@@ -11,7 +11,7 @@ public readonly record struct Success;
 /// hand rather than with the <c>union</c> keyword so that <c>default</c> is an error instead of an unhandled null.
 /// </summary>
 [Union]
-public readonly struct Result<T> : IUnion where T : notnull
+public readonly struct Result<T> : IUnion, IOutcome where T : notnull
 {
     private static readonly Error Uninitialized = new Error.Unexpected("The result was never initialized.");
 

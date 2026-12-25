@@ -12,7 +12,7 @@ partial class CloseCart
 
         public async global::System.Threading.Tasks.Task<global::Ryoiki.Result<global::Ryoiki.Success>> Handle(global::Shop.CloseCart.Command message, global::System.Threading.CancellationToken cancellationToken = default)
         {
-            global::Ryoiki.Next<global::Ryoiki.Success> run = () => global::Ryoiki.FeatureRuntime.Run(() => Execute(message, cancellationToken));
+            global::Ryoiki.Next<global::Ryoiki.Result<global::Ryoiki.Success>> run = () => global::Ryoiki.FeatureRuntime.Run(() => Execute(message, cancellationToken));
             var next0 = run;
             run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.TimedBehavior<global::Shop.CloseCart.Command, global::Ryoiki.Success>>(services).Handle(message, next0, cancellationToken);
             return await global::Ryoiki.FeatureRuntime.Run("shop", "CloseCart", global::Microsoft.Extensions.DependencyInjection.ServiceProviderKeyedServiceExtensions.GetRequiredKeyedService<global::Ryoiki.IUnitOfWork>(services, "shop"), run);

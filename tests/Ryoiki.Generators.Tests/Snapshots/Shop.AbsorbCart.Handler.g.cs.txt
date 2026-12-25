@@ -12,7 +12,7 @@ partial class AbsorbCart
 
         public async global::System.Threading.Tasks.Task<global::Ryoiki.Result<global::Shop.AbsorbCart.Response>> Handle(global::Shop.AbsorbCart.Command message, global::System.Threading.CancellationToken cancellationToken = default)
         {
-            global::Ryoiki.Next<global::Shop.AbsorbCart.Response> run = () => Execute(message, cancellationToken);
+            global::Ryoiki.Next<global::Ryoiki.Result<global::Shop.AbsorbCart.Response>> run = () => Execute(message, cancellationToken);
             var traced = run;
             run = () =>
             {

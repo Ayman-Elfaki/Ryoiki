@@ -17,11 +17,10 @@ partial record Shipping
             };
             global::System.Func<global::Shop.Shipping, bool> isEarly = static current => false;
 
-            global::Ryoiki.NextWork Wrap(global::Ryoiki.NextWork run)
+            global::Ryoiki.Next<global::Ryoiki.Delivery> Wrap(global::Ryoiki.Next<global::Ryoiki.Delivery> run)
             {
-                var work = global::Ryoiki.WorkRuntime.Current(services);
                 var next0 = run;
-                run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.WatchedWork<global::Shop.Closed>>(services).Handle(message, work, next0, cancellationToken);
+                run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.WatchedWork<global::Shop.Closed>>(services).Handle(message, next0, cancellationToken);
                 return run;
             }
 
@@ -38,11 +37,10 @@ partial record Shipping
             };
             global::System.Func<global::Shop.Shipping, bool> isEarly = static current => false;
 
-            global::Ryoiki.NextWork Wrap(global::Ryoiki.NextWork run)
+            global::Ryoiki.Next<global::Ryoiki.Delivery> Wrap(global::Ryoiki.Next<global::Ryoiki.Delivery> run)
             {
-                var work = global::Ryoiki.WorkRuntime.Current(services);
                 var next0 = run;
-                run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.WatchedWork<global::Shop.PackedUp>>(services).Handle(message, work, next0, cancellationToken);
+                run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.WatchedWork<global::Shop.PackedUp>>(services).Handle(message, next0, cancellationToken);
                 return run;
             }
 
@@ -59,11 +57,10 @@ partial record Shipping
             };
             global::System.Func<global::Shop.Shipping, bool> isEarly = static current => false;
 
-            global::Ryoiki.NextWork Wrap(global::Ryoiki.NextWork run)
+            global::Ryoiki.Next<global::Ryoiki.Delivery> Wrap(global::Ryoiki.Next<global::Ryoiki.Delivery> run)
             {
-                var work = global::Ryoiki.WorkRuntime.Current(services);
                 var next0 = run;
-                run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.WatchedWork<global::Shop.Shipped>>(services).Handle(message, work, next0, cancellationToken);
+                run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.WatchedWork<global::Shop.Shipped>>(services).Handle(message, next0, cancellationToken);
                 return run;
             }
 
@@ -80,11 +77,10 @@ partial record Shipping
             };
             global::System.Func<global::Shop.Shipping, bool> isEarly = static current => current is global::Shop.Shipping.Waiting;
 
-            global::Ryoiki.NextWork Wrap(global::Ryoiki.NextWork run)
+            global::Ryoiki.Next<global::Ryoiki.Delivery> Wrap(global::Ryoiki.Next<global::Ryoiki.Delivery> run)
             {
-                var work = global::Ryoiki.WorkRuntime.Current(services);
                 var next0 = run;
-                run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.WatchedWork<global::Shop.Signed>>(services).Handle(message, work, next0, cancellationToken);
+                run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.WatchedWork<global::Shop.Signed>>(services).Handle(message, next0, cancellationToken);
                 return run;
             }
 
@@ -95,11 +91,10 @@ partial record Shipping
         {
             var timeout = global::System.Text.Json.JsonSerializer.Deserialize<global::Ryoiki.TimeoutArgs>(args ?? "null", global::Ryoiki.StoredJson.Options)!;
 
-            global::Ryoiki.NextWork Wrap(global::Ryoiki.NextWork run)
+            global::Ryoiki.Next<global::Ryoiki.Delivery> Wrap(global::Ryoiki.Next<global::Ryoiki.Delivery> run)
             {
-                var work = global::Ryoiki.WorkRuntime.Current(services);
                 var next0 = run;
-                run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.WatchedWork<global::Ryoiki.TimeoutArgs>>(services).Handle(timeout, work, next0, cancellationToken);
+                run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.WatchedWork<global::Ryoiki.TimeoutArgs>>(services).Handle(timeout, next0, cancellationToken);
                 return run;
             }
 
@@ -116,11 +111,10 @@ partial record Shipping
         {
             var timeout = global::System.Text.Json.JsonSerializer.Deserialize<global::Ryoiki.TimeoutArgs>(args ?? "null", global::Ryoiki.StoredJson.Options)!;
 
-            global::Ryoiki.NextWork Wrap(global::Ryoiki.NextWork run)
+            global::Ryoiki.Next<global::Ryoiki.Delivery> Wrap(global::Ryoiki.Next<global::Ryoiki.Delivery> run)
             {
-                var work = global::Ryoiki.WorkRuntime.Current(services);
                 var next0 = run;
-                run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.WatchedWork<global::Ryoiki.TimeoutArgs>>(services).Handle(timeout, work, next0, cancellationToken);
+                run = () => global::Microsoft.Extensions.DependencyInjection.ActivatorUtilities.GetServiceOrCreateInstance<global::Shop.WatchedWork<global::Ryoiki.TimeoutArgs>>(services).Handle(timeout, next0, cancellationToken);
                 return run;
             }
 

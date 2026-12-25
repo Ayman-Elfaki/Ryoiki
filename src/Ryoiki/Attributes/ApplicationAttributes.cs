@@ -330,10 +330,9 @@ public sealed class StreamedAttribute(StreamFormat format = StreamFormat.JsonLin
 }
 
 /// <summary>
-/// Turns your own attribute into a pipeline step: every feature carrying it is wrapped by <paramref name="behavior"/>, an open generic
-/// implementing <see cref="IBehavior{TMessage,TResponse}"/>, and every event handler, job and workflow by one implementing
-/// <see cref="IWorkBehavior{TMessage}"/>. To allow it on all of them name one of each. On a module it goes for everything in it that
-/// the behaviors are for.
+/// Turns your own attribute into a pipeline step: everything carrying it is wrapped by <paramref name="behavior"/>, an open generic
+/// implementing <see cref="IBehavior{TMessage,TOutcome}"/>. That says whether it is for features, for event handlers, jobs and
+/// workflows, or for all of them. An attribute can name several. On a module it goes for everything in it that the behaviors are for.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
 public sealed class BehaviorAttribute(Type behavior) : Attribute

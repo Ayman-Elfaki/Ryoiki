@@ -1,33 +1,39 @@
 namespace Ryoiki;
 
-/// <summary>Wraps a feature. For events and jobs there is <see cref="IWorkBehavior{TMessage}"/>. Attach it with your own attribute marked <see cref="BehaviorAttribute"/>.</summary>
-public interface IBehavior<TMessage, TResponse> where TResponse : notnull
-{
-    Task<Result<TResponse>> Handle(TMessage message, Next<TResponse> next, CancellationToken cancellationToken);
-}
-
-/// <summary>Runs the rest of the pipeline.</summary>
-public delegate Task<Result<TResponse>> Next<TResponse>() where TResponse : notnull;
-
 /// <summary>
-/// Wraps an event handler, a job, or everything that a workflow does. Attach it with your own attribute marked
-/// <see cref="BehaviorAttribute"/>.
+/// Wraps a feature, an event handler, a job, or everything that a workflow does. Attach it with your own attribute marked
+/// <see cref="BehaviorAttribute"/>. What it is for depends on how it implements this:
+/// <list type="bullet">
+/// <item><c>B&lt;TMessage, TOutcome&gt; : IBehavior&lt;TMessage, TOutcome&gt;</c> is for all of them.</item>
+/// <item><c>B&lt;TMessage, TResponse&gt; : IBehavior&lt;TMessage, Result&lt;TResponse&gt;&gt;</c> is only for features.</item>
+/// <item><c>B&lt;TMessage&gt; : IBehavior&lt;TMessage, Delivery&gt;</c> is only for event handlers, jobs and workflows.</item>
+/// </list>
 /// </summary>
 /// <typeparam name="TMessage">
-/// The event, or the <c>Args</c> of the job. For a batch the <c>IReadOnlyList</c> that it takes, for a job without arguments
-/// <see cref="Success"/>, and for a timeout of a workflow <see cref="TimeoutArgs"/>.
+/// The message of the feature, the event, or the <c>Args</c> of the job. For a batch the <c>IReadOnlyList</c> that it takes, for a
+/// feature or job without any <see cref="Success"/>, and for a timeout of a workflow <see cref="TimeoutArgs"/>.
 /// </typeparam>
-public interface IWorkBehavior<TMessage>
+/// <typeparam name="TOutcome">
+/// A <see cref="Result{T}"/> of a feature, or a <see cref="Delivery"/>. Both are an <see cref="IOutcome"/>.
+/// </typeparam>
+public interface IBehavior<TMessage, TOutcome>
 {
     /// <param name="next">
     /// Runs the rest, with the commit. If this throws or returns a <see cref="Delivery.Retry"/> afterwards, a job runs again although it is
     /// committed. An event is not handled again.
     /// </param>
-    Task<Delivery> Handle(TMessage message, WorkInfo work, NextWork next, CancellationToken cancellationToken);
+    Task<TOutcome> Handle(TMessage message, Next<TOutcome> next, CancellationToken cancellationToken);
 }
 
-/// <summary>Runs the rest of an event handler or job.</summary>
-public delegate Task<Delivery> NextWork();
+/// <summary>Runs the rest of the pipeline.</summary>
+public delegate Task<TOutcome> Next<TOutcome>();
+
+/// <summary>What every <c>TOutcome</c> of an <see cref="IBehavior{TMessage,TOutcome}"/> has in common.</summary>
+public interface IOutcome
+{
+    /// <summary>Whether it is a value and no error, or a <see cref="Delivery.Done"/>.</summary>
+    bool Succeeded { get; }
+}
 
 /// <summary>Decides from the caller alone.</summary>
 public interface IPolicy

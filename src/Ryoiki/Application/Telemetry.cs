@@ -72,7 +72,7 @@ public static class Telemetry
         _ => $"{value}",
     };
 
-    internal static async Task<Result<TResponse>> Feature<TResponse>(string module, string feature, Next<TResponse> run)
+    internal static async Task<Result<TResponse>> Feature<TResponse>(string module, string feature, Next<Result<TResponse>> run)
         where TResponse : notnull
     {
         using var activity = Source.StartActivity($"{module}.{feature}");

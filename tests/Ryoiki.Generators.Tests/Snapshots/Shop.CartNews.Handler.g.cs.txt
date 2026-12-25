@@ -12,7 +12,7 @@ partial class CartNews
 
         public async global::System.Threading.Tasks.Task<global::Ryoiki.Result<global::System.Collections.Generic.IAsyncEnumerable<string>>> Handle(global::Ryoiki.Success message = default, global::System.Threading.CancellationToken cancellationToken = default)
         {
-            global::Ryoiki.Next<global::System.Collections.Generic.IAsyncEnumerable<string>> run = () => Execute(message, cancellationToken);
+            global::Ryoiki.Next<global::Ryoiki.Result<global::System.Collections.Generic.IAsyncEnumerable<string>>> run = () => Execute(message, cancellationToken);
             return await global::Ryoiki.FeatureRuntime.Run("shop", "CartNews", run);
         }
 

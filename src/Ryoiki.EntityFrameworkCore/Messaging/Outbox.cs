@@ -196,7 +196,7 @@ public static class Inbox
         TimeProvider clock,
         Func<Task<Delivery>> handle,
         CancellationToken cancellationToken,
-        Func<NextWork, NextWork>? wrap = null)
+        Func<Next<Delivery>, Next<Delivery>>? wrap = null)
     {
         if (await Find(db, envelope, handler, cancellationToken) is { } known)
         {

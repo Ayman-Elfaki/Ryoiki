@@ -351,7 +351,7 @@ public static class JobRuns
     /// <param name="wrap">Puts behaviors around the job and the commit. They are not asked about one that does not run.</param>
     public static async Task<Delivery> Once(
         ModuleDbContext db, string job, string key, TimeSpan uniqueFor, TimeProvider clock, Func<Task<Delivery>> run, CancellationToken cancellationToken,
-        Func<NextWork, NextWork>? wrap = null)
+        Func<Next<Delivery>, Next<Delivery>>? wrap = null)
     {
         // The name of a job can have any length.
         var scope = JobKey.Of($"job:{job}");

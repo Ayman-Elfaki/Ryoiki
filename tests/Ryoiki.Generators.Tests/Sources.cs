@@ -59,15 +59,15 @@ internal static class Sources
         }
 
         [Behavior(typeof(TimedBehavior<,>))] public sealed class TimedAttribute : Attribute;
-        public sealed class TimedBehavior<TMessage, TResponse> : IBehavior<TMessage, TResponse> where TResponse : notnull
+        public sealed class TimedBehavior<TMessage, TResponse> : IBehavior<TMessage, Result<TResponse>> where TResponse : notnull
         {
-            public Task<Result<TResponse>> Handle(TMessage message, Next<TResponse> next, CancellationToken token) => next();
+            public Task<Result<TResponse>> Handle(TMessage message, Next<Result<TResponse>> next, CancellationToken token) => next();
         }
 
         [Behavior(typeof(WatchedWork<>))] public sealed class WatchedAttribute : Attribute;
-        public sealed class WatchedWork<TMessage> : IWorkBehavior<TMessage>
+        public sealed class WatchedWork<TMessage> : IBehavior<TMessage, Delivery>
         {
-            public Task<Delivery> Handle(TMessage message, WorkInfo work, NextWork next, CancellationToken token) => next();
+            public Task<Delivery> Handle(TMessage message, Next<Delivery> next, CancellationToken token) => next();
         }
 
         [Feature(Verb.Post, "/carts"), Public] public static partial class StartCart

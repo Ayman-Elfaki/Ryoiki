@@ -146,7 +146,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(type, problem);
         }
 
-        if (Policies() is not { } policies || Behaviors(isWork: false) is not { } behaviors)
+        if (Policies() is not { } policies || Behaviors(type, report) is not { } behaviors)
         {
             return null;
         }
@@ -578,47 +578,42 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
     }
 
     /// <summary>
-    /// The behaviors that a type's own attributes stand for: those around a feature, and those around an event handler, job or
-    /// workflow. A module can have both. For anything else an attribute without a behavior that fits would do nothing.
+    /// The behaviors that a type's own attributes stand for. A module can have any of them. For anything else an attribute without a
+    /// behavior that fits would do nothing.
     /// </summary>
-    public static (List<string> Features, List<string> Work)? Behaviors(INamedTypeSymbol type, Action<ISymbol, string>? report)
+    public static List<BehaviorModel>? Behaviors(INamedTypeSymbol type, Action<ISymbol, string>? report)
     {
-        var (features, work) = (new List<string>(), new List<string>());
+        var behaviors = new List<BehaviorModel>();
         foreach (var attribute in type.GetAttributes())
         {
-            var markers = attribute.AttributeClass?.Attributes("BehaviorAttribute").ToList() ?? [];
-            var (around, before) = (0, features.Count + work.Count);
-            foreach (var marker in markers)
+            var before = behaviors.Count;
+            foreach (var marker in attribute.AttributeClass?.Attributes("BehaviorAttribute") ?? [])
             {
-                if (marker.ConstructorArguments.FirstOrDefault().Value is not INamedTypeSymbol { Arity: 1 or 2 } behavior)
+                if (marker.ConstructorArguments.FirstOrDefault().Value is not INamedTypeSymbol { IsGenericType: true } behavior
+                    || BehaviorFit.Kind(behavior.OriginalDefinition) is not { } kind)
                 {
-                    report?.Invoke(type, $"{type.Name} uses [{attribute.AttributeClass!.Name}], whose behavior must be an open generic such as typeof(AuditBehavior<,>) for features or typeof(AuditWork<>) for events and jobs");
+                    report?.Invoke(type, $"{type.Name} uses [{attribute.AttributeClass!.Name}], whose behavior must be an open generic class: {BehaviorFit.Shapes}");
                     return null;
                 }
 
                 var name = behavior.OriginalDefinition.FullName();
-                (behavior.Arity == 2 ? features : work).Add(name.Substring(0, name.LastIndexOf('<')));
-                around |= behavior.Arity;
+                behaviors.Add(new BehaviorModel(name.Substring(0, name.LastIndexOf('<')), kind));
             }
 
-            var isFeature = type.Has("FeatureAttribute");
-            if (markers.Count > 0 && !type.Has("ModuleAttribute") && (around & (isFeature ? 2 : 1)) == 0)
+            var unfit = type.Has("FeatureAttribute") ? BehaviorKind.Work : BehaviorKind.Feature;
+            if (behaviors.Count > before && !type.Has("ModuleAttribute") && behaviors.Skip(before).All(behavior => behavior.Kind == unfit))
             {
-                report?.Invoke(type, isFeature
-                    ? $"{type.Name} uses [{attribute.AttributeClass!.Name}], which is only for events and jobs. Add [Behavior(typeof(…<,>))] with an IBehavior<TMessage, TResponse> to the attribute"
-                    : $"{type.Name} uses [{attribute.AttributeClass!.Name}], which is only for features. Add [Behavior(typeof(…<>))] with an IWorkBehavior<TMessage> to the attribute");
+                report?.Invoke(type, $"{type.Name} uses [{attribute.AttributeClass!.Name}], which is only for {(unfit == BehaviorKind.Work ? "event handlers, jobs and workflows" : "features")}. Its behavior can be one of these: {BehaviorFit.Shapes}");
                 return null;
             }
         }
 
-        return (features, work);
+        return behaviors;
     }
-
-    private IEnumerable<string>? Behaviors(bool isWork) => Behaviors(type, report) is var (features, work) ? isWork ? work : features : null;
 
     private HandlerModel? Background(HandlerModel? model)
     {
-        if (Checked(model) is not { } handler || Behaviors(isWork: true) is not { } behaviors)
+        if (Checked(model) is not { } handler || Behaviors(type, report) is not { } behaviors)
         {
             return null;
         }
