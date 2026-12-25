@@ -92,8 +92,7 @@ internal static class Sources
             static Decision<Cart.Done> Handle(Command command, [Load<Holding>] Cart.Open cart, TimeProvider clock) => cart.Close(clock.GetUtcNow());
         }
 
-        [RetryOnConflict(2)]
-        [Feature(Verb.Post, "/carts/{id}/absorb"), Require<MayAbsorb>] public static partial class AbsorbCart
+        [Feature(Verb.Post, "/carts/{id}/absorb", RetryOnConflict = 2), Require<MayAbsorb>] public static partial class AbsorbCart
         {
             public sealed partial record Command([Traced] CartId Id, CartId From);
             static async Task<IEnumerable<Violation>> Validate(Command command, ShopDb.Reads reads, CancellationToken token) =>
@@ -119,8 +118,7 @@ internal static class Sources
                     is { } found ? found : new Error.NotFound("cart");
         }
 
-        [RetryOnConflict(2), Idempotent(KeepFor = "12:00:00"), ValidateOnly]
-        [Feature(Verb.Put, "/carts/{id}/item"), Require<MayRefill>] public static partial class RefillCart
+        [Feature(Verb.Put, "/carts/{id}/item", RetryOnConflict = 2, Idempotent = true, KeepFor = "12:00:00", ValidateOnly = true), Require<MayRefill>] public static partial class RefillCart
         {
             public sealed partial record Command(CartId Id, Name Name, Amount Amount, long? Version);
             static IEnumerable<Violation> Validate(Command command, IClockFace clock) => [];
@@ -155,7 +153,7 @@ internal static class Sources
             static Accepted Handle(Command command) => new($"/carts/{command.Id}");
         }
 
-        [Feature(Verb.Get, "/carts/news"), Public, Streamed(StreamFormat.ServerSentEvents)] public static partial class CartNews
+        [Feature(Verb.Get, "/carts/news", Stream = StreamFormat.ServerSentEvents), Public] public static partial class CartNews
         {
             static IAsyncEnumerable<string> Handle(IClockFace clock) => null!;
         }

@@ -159,11 +159,6 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             }
         }
 
-        foreach (var name in new[] { "IdempotentAttribute", "ValidateOnlyAttribute", "FormAttribute", "StreamedAttribute" }.Where(name => type.Has(name) && !type.Has("FeatureAttribute")))
-        {
-            Report(type, $"{type.Name} has [{name.Replace("Attribute", "")}], but that is for features. Nothing else answers a request");
-        }
-
         // These names identify work in the database, so two of the same would silently pass for one.
         if (handler?.Kind == HandlerKind.Event || type.Has("WorkflowAttribute"))
         {
@@ -214,11 +209,6 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         if (type.Attribute("OnAttribute")?.NamedArguments.FirstOrDefault(argument => argument.Key != "EveryHost") is { Key: not null } option)
         {
             Report(type, $"{type.Name} sets {option.Key} in its [On], but that is for the methods of a workflow. An event handler of its own runs once for each event, right away");
-        }
-
-        if (type.Has("RetryOnConflictAttribute") && !type.Has("FeatureAttribute"))
-        {
-            Report(type, $"{type.Name} has a [RetryOnConflict], but that is for features. {(type.Has("OnAttribute") || type.Has("JobAttribute") ? "In the background everything that fails is tried again" : "Nothing would ever ask it here")}");
         }
 
         if (type.Has("WorkflowAttribute"))

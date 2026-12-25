@@ -59,10 +59,9 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(type, $"is a {kind} but takes an IJobScheduler; reads never commit, so the job would never run");
         }
 
-        var retry = type.Attribute("RetryOnConflictAttribute");
-        var retries = retry?.ConstructorArguments.FirstOrDefault().Value as int? ?? 0;
-        if (retry is not null && (reads ? $"is a {kind}, which never commits, so there is no conflict to retry after"
-            : retries < 1 ? "has a [RetryOnConflict] that never retries. Use a number of at least 1, or remove it"
+        var retries = attribute.Named<int>("RetryOnConflict");
+        if (attribute.NamedArguments.Any(argument => argument.Key == "RetryOnConflict") && (reads ? $"is a {kind}, which never commits, so there is no conflict to retry after"
+            : retries < 1 ? "sets RetryOnConflict to a number that never retries. Use at least 1, or leave it out"
             : model.Outcome == Outcome.Decisions ? "returns a list of decisions, some of which would already be saved when it starts over. Return AllOrNothing() of the list"
             : null) is { } pointless)
         {
@@ -70,26 +69,30 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         }
 
         var keep = TimeSpan.Zero;
-        if (type.Attribute("IdempotentAttribute") is { } idempotent)
+        var length = attribute.Named<string>("KeepFor");
+        if (attribute.Named<bool>("Idempotent"))
         {
-            var length = idempotent.Named<string>("KeepFor");
             keep = TimeSpan.FromDays(1);
-            if ((route is null ? "is [Idempotent] but has no route, so no request could bring a key. Who calls it from code knows whether it did so before"
-                : reads ? $"is a {kind}, which changes nothing. So it can be repeated without being [Idempotent]"
-                : type.Has("PublicAttribute") ? "is [Idempotent] but also [Public]. A key belongs to a caller, or strangers could see each other's responses. Require a policy"
-                : model.Outcome == Outcome.Decisions ? "is [Idempotent] but returns a list of decisions, which commit one by one. Return AllOrNothing() of the list, so that all of it is done or nothing"
+            if ((route is null ? "is Idempotent but has no route, so no request could bring a key. Who calls it from code knows whether it did so before"
+                : reads ? $"is a {kind}, which changes nothing. So it can be repeated without being Idempotent"
+                : type.Has("PublicAttribute") ? "is Idempotent but also [Public]. A key belongs to a caller, or strangers could see each other's responses. Require a policy"
+                : model.Outcome == Outcome.Decisions ? "is Idempotent but returns a list of decisions, which commit one by one. Return AllOrNothing() of the list, so that all of it is done or nothing"
                 : length is not null && !Duration.TryParse(length, out keep) ? $"has an invalid KeepFor '{length}'. {Duration.Format}"
                 : null) is { } unrepeatable)
             {
                 return Fail(type, unrepeatable);
             }
         }
+        else if (length is not null)
+        {
+            return Fail(type, "sets KeepFor, but nothing is kept. Set Idempotent as well");
+        }
 
-        var canCheck = type.Has("ValidateOnlyAttribute");
-        if (canCheck && (route is null ? "has a [ValidateOnly], but no route that a request could ask to be checked. Call its Handler"
-            : reads ? $"is a {kind}, which changes nothing. So nobody needs to ask for [ValidateOnly]"
+        var canCheck = attribute.Named<bool>("ValidateOnly");
+        if (canCheck && (route is null ? "sets ValidateOnly, but no route that a request could ask to be checked. Call its Handler"
+            : reads ? $"is a {kind}, which changes nothing. So nobody needs to ask for ValidateOnly"
             : _message?.PublicProperties().Any(property => string.Equals(property.Name, "ValidateOnly", StringComparison.OrdinalIgnoreCase)) == true
-                ? "has a [ValidateOnly], but its message has a property of the same name, which a request could not tell apart"
+                ? "sets ValidateOnly, but its message has a property of the same name, which a request could not tell apart"
             : null) is { } uncheckable)
         {
             return Fail(type, uncheckable);
@@ -117,7 +120,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             wire.AddRange(message.PrimaryParameters().Select(WireParser.Input).Select(property => property.Name == ifMatch
                 ? property with { Source = WireSource.IfMatch, Default = null, AllowsAny = property.Nullable && !_arguments.Any(argument => argument.Load is { IsPrecondition: true, IsOptional: true }) }
                 : property));
-            if (!Sources(message, route, verb, wire, keep > TimeSpan.Zero, retries > 0, out body))
+            if (!Sources(message, route, verb, wire, attribute.Named<bool>("Form"), keep > TimeSpan.Zero, retries > 0, out body))
             {
                 return null;
             }
@@ -193,14 +196,14 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(type, misplaced);
         }
 
-        if (!Streamed(response, route, reads, out var stream))
+        if (!Streamed(response, route, reads, attribute.Named<int>("Stream"), out var stream))
         {
             return null;
         }
 
         if (keep > TimeSpan.Zero && response is not null && JsonShape.Problem(response) is { } unrepeated)
         {
-            return Fail(type, $"is [Idempotent], so its response is saved and read again, but it {unrepeated}");
+            return Fail(type, $"is Idempotent, so its response is saved and read again, but it {unrepeated}");
         }
 
         if (!ETag(response, route, out var etag))
@@ -264,7 +267,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         Placeholder.Matches(route).Cast<Match>().Any(placeholder => string.Equals(placeholder.Groups[2].Value, name, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Checks what a message takes from elsewhere than the route, JSON and the query string. False if a request cannot have it.</summary>
-    private bool Sources(INamedTypeSymbol message, string? route, string? verb, List<WireModel> wire, bool isIdempotent, bool startsOver, out string? body)
+    private bool Sources(INamedTypeSymbol message, string? route, string? verb, List<WireModel> wire, bool isForm, bool isIdempotent, bool startsOver, out string? body)
     {
         body = null;
         string[] all = ["HeaderAttribute", "CookieAttribute", "RawBodyAttribute"];
@@ -283,13 +286,12 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 property.Source == WireSource.RawBody && property.Kind is not (WireKind.Bytes or WireKind.Text or WireKind.Stream)
                     ? $"has a [RawBody] on {property.Name}, which must be a byte[], a string or a Stream" : null,
                 property is { Kind: WireKind.Stream, Nullable: true } ? $"has a {property.Name} that may be null, but a request always has a Stream, which may be empty" : null,
-                property.Kind == WireKind.Stream && isIdempotent ? $"is [Idempotent], so it has to know the whole request before it runs. Make {property.Name} a byte[]" : null,
-                property.Kind == WireKind.Stream && startsOver ? $"has a [RetryOnConflict], but {property.Name} can be read only once, so it would be empty when it starts over. Make it a byte[]" : null,
+                property.Kind == WireKind.Stream && isIdempotent ? $"is Idempotent, so it has to know the whole request before it runs. Make {property.Name} a byte[]" : null,
+                property.Kind == WireKind.Stream && startsOver ? $"sets RetryOnConflict, but {property.Name} can be read only once, so it would be empty when it starts over. Make it a byte[]" : null,
                 (property.Source == WireSource.RawBody || (isFile && route is not null)) && verb is "GET" or "DELETE" ? $"needs a body for {property.Name}, which a {verb} request does not have" : null,
             };
         }).Where(problem => problem is not null).ToList();
         var raw = wire.Where(property => property.Source == WireSource.RawBody).ToList();
-        var isForm = type.Has("FormAttribute");
         var hasFiles = wire.Any(property => property.Kind is WireKind.File or WireKind.Files);
         var same = wire.Where(property => property.Key is not null).GroupBy(property => (property.Source, property.Key!.ToLowerInvariant())).FirstOrDefault(group => group.Count() > 1);
         var problem = problems.FirstOrDefault()
@@ -322,21 +324,21 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         : null;
 
     /// <summary>Finds the format of a response whose items are sent one by one. False if they cannot be.</summary>
-    private bool Streamed(ITypeSymbol? response, string? route, bool reads, out string? stream)
+    private bool Streamed(ITypeSymbol? response, string? route, bool reads, int format, out string? stream)
     {
         stream = null;
-        if (type.Attribute("StreamedAttribute") is not { } attribute)
+        if (format == 0)
         {
             return true;
         }
 
-        var isEvents = attribute.ConstructorArguments is [{ Value: 1 }];
+        var isEvents = format == 2;
         var item = response is INamedTypeSymbol { Name: "IAsyncEnumerable", TypeArguments: [var found] } && response.ContainingNamespace.ToDisplayString() == "System.Collections.Generic" ? found : null;
         var data = item is INamedTypeSymbol { Name: "SseItem", TypeArguments: [var inner] } && item.ContainingNamespace.ToDisplayString() == "System.Net.ServerSentEvents" ? inner : null;
-        if ((route is null ? "is [Streamed], but has no route. Code that calls its Handler gets the items one by one anyway"
-            : !reads ? "is [Streamed], but commits before the first item is read. Stream it from a feature that only reads"
-            : item is null ? "is [Streamed], so it must return an IAsyncEnumerable of items, or a Result of it"
-            : data is not null && !isEvents ? "returns events, which only [Streamed(StreamFormat.ServerSentEvents)] can send"
+        if ((route is null ? "sets Stream, but has no route. Code that calls its Handler gets the items one by one anyway"
+            : !reads ? "sets Stream, but commits before the first item is read. Stream it from a feature that only reads"
+            : item is null ? "sets Stream, so it must return an IAsyncEnumerable of items, or a Result of it"
+            : data is not null && !isEvents ? "returns events, which only Stream = StreamFormat.ServerSentEvents can send"
             : null) is { } problem)
         {
             Fail(type, problem);

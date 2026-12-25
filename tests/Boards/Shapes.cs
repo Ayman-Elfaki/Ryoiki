@@ -47,7 +47,7 @@ public static partial class Peek
 }
 
 /// <summary>A form without files, from a browser.</summary>
-[Feature(Verb.Post, "/guestbook/{id}"), Public, Form]
+[Feature(Verb.Post, "/guestbook/{id}", Form = true), Public]
 public static partial class SignGuestbook
 {
     public sealed record Command(BoardId Id, string Name, int? Age, IReadOnlyList<Tone>? Tones, DateOnly? Born, string Greeting = "Hello");
@@ -72,7 +72,7 @@ public static partial class Upload
 }
 
 /// <summary>The same file sent again is not a second one.</summary>
-[Feature(Verb.Post, "/tickets/scans"), Require<SignedIn>, Idempotent, RequireAntiforgeryToken(required: false)]
+[Feature(Verb.Post, "/tickets/scans", Idempotent = true), Require<SignedIn>, RequireAntiforgeryToken(required: false)]
 public static partial class ScanTicket
 {
     public sealed record Command(string Title, IFormFile Scan);
@@ -140,7 +140,7 @@ public sealed class Wire
 
 public sealed record Tick(string Text, Tone Tone = Tone.Loud);
 
-[Feature(Verb.Get, "/ticks"), Public, Streamed]
+[Feature(Verb.Get, "/ticks", Stream = StreamFormat.JsonLines), Public]
 public static partial class Ticks
 {
     static async IAsyncEnumerable<Tick> Handle(Wire wire, [EnumeratorCancellation] CancellationToken cancellationToken)
@@ -159,7 +159,7 @@ public static partial class AllTicks
     static IAsyncEnumerable<string> Handle(Wire wire, CancellationToken cancellationToken) => wire.Read(cancellationToken);
 }
 
-[Feature(Verb.Get, "/ticks/{name}"), Public, Streamed(StreamFormat.ServerSentEvents)]
+[Feature(Verb.Get, "/ticks/{name}", Stream = StreamFormat.ServerSentEvents), Public]
 public static partial class NamedTicks
 {
     public sealed record Query(string Name);
@@ -177,7 +177,7 @@ public static partial class NamedTicks
     }
 }
 
-[Feature(Verb.Get, "/news"), Public, Streamed(StreamFormat.ServerSentEvents)]
+[Feature(Verb.Get, "/news", Stream = StreamFormat.ServerSentEvents), Public]
 public static partial class News
 {
     public sealed record Query([Header("Last-Event-ID")] string? After);
@@ -191,7 +191,7 @@ public static partial class News
     }
 }
 
-[Feature(Verb.Post, "/tickets/orders"), Require<SignedIn>, Idempotent]
+[Feature(Verb.Post, "/tickets/orders", Idempotent = true), Require<SignedIn>]
 public static partial class OrderTicket
 {
     public sealed record Command(string Title);

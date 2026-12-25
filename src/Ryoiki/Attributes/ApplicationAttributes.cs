@@ -26,6 +26,19 @@ public enum Verb
     Query,
 }
 
+/// <summary>How the items of a response are separated.</summary>
+public enum StreamFormat
+{
+    /// <summary>All of them together, as one JSON array.</summary>
+    None,
+
+    /// <summary>One JSON value in each line.</summary>
+    JsonLines,
+
+    /// <summary>What an <c>EventSource</c> in a browser reads. An <c>SseItem&lt;T&gt;</c> also has a type and an ID.</summary>
+    ServerSentEvents,
+}
+
 /// <summary>
 /// One use case. Goes on a <c>static partial class</c> holding a <c>Command</c> or <c>Query</c>, an optional
 /// <c>Response</c>, and a static <c>Handle</c> method.
@@ -44,6 +57,41 @@ public sealed class FeatureAttribute : Attribute
     public Verb? Verb { get; }
 
     public string? Route { get; }
+
+    /// <summary>
+    /// How often, at most, the feature runs again, from loading on, when someone else changes in the meantime what its decision rests on.
+    /// Its caller only gets the conflict if that happens every time. What <c>Handle</c> does outside the database is done again as well.
+    /// </summary>
+    public int RetryOnConflict { get; set; }
+
+    /// <summary>
+    /// A client that got no answer can send the same request again and gets the answer to the first one, instead of doing everything
+    /// twice. It has to send an <c>Idempotency-Key</c> of its own choice with every request, and the same one when it repeats it. The response
+    /// is saved together with the decision, so one that fails does not use up the key.
+    /// </summary>
+    public bool Idempotent { get; set; }
+
+    /// <summary>How long the response of an <see cref="Idempotent"/> feature is kept, such as "7.00:00:00" for a week. A day if it is not set.</summary>
+    public string? KeepFor { get; set; }
+
+    /// <summary>
+    /// With <c>?validateOnly=true</c> the endpoint only checks the request: it reads and validates it, asks the policies and loads what it is
+    /// about, but does not call <c>Handle</c>. The answer is 204, or the error that the real request would get. Behaviors do not run.
+    /// </summary>
+    public bool ValidateOnly { get; set; }
+
+    /// <summary>
+    /// Reads the message from the fields of an HTML form instead of JSON. An empty field counts as none. A message that holds an
+    /// <c>IFormFile</c> comes from a form anyway. ASP.NET Core protects it from forms of other sites, unless the feature says
+    /// <c>[RequireAntiforgeryToken(required: false)]</c>.
+    /// </summary>
+    public bool Form { get; set; }
+
+    /// <summary>
+    /// Sends each item of an <see cref="IAsyncEnumerable{T}"/> as soon as it is there, instead of an array when all are. Up to the first item
+    /// the feature can still fail like any other. After that the client only sees that the response ends too early.
+    /// </summary>
+    public StreamFormat Stream { get; set; }
 }
 
 /// <summary>
@@ -243,36 +291,6 @@ public sealed class OnErrorAttribute(string code, Reaction reaction) : Attribute
 }
 
 /// <summary>
-/// Runs a feature again, from loading on, when someone else changes in the meantime what its decision rests on. Its caller only gets the
-/// conflict if that happens every time. What <c>Handle</c> does outside the database is done again as well.
-/// </summary>
-/// <param name="times">How often, at most.</param>
-[AttributeUsage(AttributeTargets.Class)]
-public sealed class RetryOnConflictAttribute(int times = 3) : Attribute
-{
-    public int Times { get; } = times;
-}
-
-/// <summary>
-/// A client that got no answer can send the same request again and gets the answer to the first one, instead of doing everything
-/// twice. It has to send an <c>Idempotency-Key</c> of its own choice with every request, and the same one when it repeats it. The response
-/// is saved together with the decision, so one that fails does not use up the key.
-/// </summary>
-[AttributeUsage(AttributeTargets.Class)]
-public sealed class IdempotentAttribute : Attribute
-{
-    /// <summary>How long a response is kept, such as "7.00:00:00" for a week. A day if it is not set.</summary>
-    public string? KeepFor { get; set; }
-}
-
-/// <summary>
-/// With <c>?validateOnly=true</c> an endpoint only checks the request: it reads and validates it, asks the policies and loads what it is
-/// about, but does not call <c>Handle</c>. The answer is 204, or the error that the real request would get. Behaviors do not run.
-/// </summary>
-[AttributeUsage(AttributeTargets.Class)]
-public sealed class ValidateOnlyAttribute : Attribute;
-
-/// <summary>
 /// Sends a property of a response as its <c>ETag</c>, usually the <c>Version</c> of an aggregate. A client that asks again with
 /// <c>If-None-Match</c> gets a 304 without a body if it is still the same. So it has to change whenever anything in the response does.
 /// </summary>
@@ -302,34 +320,6 @@ public sealed class CookieAttribute(string name) : Attribute
 /// </summary>
 [AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter)]
 public sealed class RawBodyAttribute : Attribute;
-
-/// <summary>
-/// Reads the message from the fields of an HTML form instead of JSON. An empty field counts as none. A message that holds an
-/// <c>IFormFile</c> comes from a form anyway. ASP.NET Core protects it from forms of other sites, unless the feature says
-/// <c>[RequireAntiforgeryToken(required: false)]</c>.
-/// </summary>
-[AttributeUsage(AttributeTargets.Class)]
-public sealed class FormAttribute : Attribute;
-
-/// <summary>How the items of a response are separated.</summary>
-public enum StreamFormat
-{
-    /// <summary>One JSON value in each line.</summary>
-    JsonLines,
-
-    /// <summary>What an <c>EventSource</c> in a browser reads. An <c>SseItem&lt;T&gt;</c> also has a type and an ID.</summary>
-    ServerSentEvents,
-}
-
-/// <summary>
-/// Sends each item of an <see cref="IAsyncEnumerable{T}"/> as soon as it is there, instead of an array when all are. Up to the first item
-/// a feature can still fail like any other. After that the client only sees that the response ends too early.
-/// </summary>
-[AttributeUsage(AttributeTargets.Class)]
-public sealed class StreamedAttribute(StreamFormat format = StreamFormat.JsonLines) : Attribute
-{
-    public StreamFormat Format { get; } = format;
-}
 
 /// <summary>
 /// Turns your own attribute into a pipeline step: everything carrying it is wrapped by <paramref name="behavior"/>, an open generic
