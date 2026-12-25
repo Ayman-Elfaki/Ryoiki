@@ -74,6 +74,7 @@ A feature with a route has to say who may call it. If it does not, it does not c
 - **`[Public]`**: anyone.
 - **`[Require<TPolicy>]`**: whoever the policy allows. Several must all agree.
 - On the module, `[Require<…>]` counts for all of its features. The orders module has `Require<SignedIn>`.
+- On a `[FeatureGroup]` it counts for the features that name it as their `Group`. In the catalog that is everything only staff may do.
 
 A policy is a class. It can be about the user alone, about the message, or about what was loaded:
 

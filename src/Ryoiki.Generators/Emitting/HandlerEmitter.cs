@@ -122,7 +122,7 @@ internal static class HandlerEmitter
             }
 
             // A feature without a route is called by code, often where nobody is signed in.
-            var shared = feature.Route is null || feature.AllowsAnyone ? [] : module.Policies.Except(feature.Policies);
+            var shared = feature.Route is null || feature.AllowsAnyone ? [] : module.Policies.Concat(feature.Group?.Policies ?? []).Except(feature.Policies);
             Policies(code, shared.Concat(feature.Policies.Where(policy => policy.Scope != PolicyScope.State)));
         }
 
@@ -549,8 +549,11 @@ internal static class HandlerEmitter
         using (code.Block("internal static void MapEndpoint(global::Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints)"))
         {
             code.Line($"global::Ryoiki.AspNetCore.FeatureEndpoints.Map<{message}, {feature.Response}>(");
-            code.Line($"    endpoints, {feature.Verb.Literal()}, {feature.Route.Literal()}, {module.Name.Literal()}, {model.Type.Name.Literal()}, {(feature.AllowsAnyone ? "true" : "false")},");
-            code.Line($"    [{(module.Type is null ? "" : $"typeof({module.Type}), ")}typeof({model.Type.FullName})], ReadRequest,");
+            var endpoints = feature.Group is { Prefix: not "" } group
+                ? $"global::Microsoft.AspNetCore.Builder.EndpointRouteBuilderExtensions.MapGroup(endpoints, {group.Prefix.Literal()})"
+                : "endpoints";
+            code.Line($"    {endpoints}, {feature.Verb.Literal()}, {feature.Route.Literal()}, {module.Name.Literal()}, {model.Type.Name.Literal()}, {(feature.AllowsAnyone ? "true" : "false")},");
+            code.Line($"    [{(module.Type is null ? "" : $"typeof({module.Type}), ")}{(feature.Group is null ? "" : $"typeof({feature.Group.Type}), ")}typeof({model.Type.FullName})], ReadRequest,");
             string?[] options =
             [
                 feature.Body is null ? null : $"Body = global::Ryoiki.AspNetCore.BodyKind.{feature.Body}",

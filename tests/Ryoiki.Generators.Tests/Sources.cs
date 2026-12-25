@@ -163,6 +163,18 @@ internal static class Sources
             static IAsyncEnumerable<string> Handle(IClockFace clock) => null!;
         }
 
+        [FeatureGroup("/back/"), Require<SignedIn>] public static class BackOffice;
+
+        [Feature(Verb.Get, "/carts/count", Group = typeof(BackOffice)), Require<InOffice>] public static partial class CountCarts
+        {
+            static Task<int> Handle(ShopDb.Reads reads, CancellationToken token) => reads.Carts.CountAsync(token);
+        }
+
+        public sealed class InOffice : IPolicy
+        {
+            public ValueTask<bool> Allows(ICurrentUser user, CancellationToken token) => new(true);
+        }
+
         public interface IClockFace;
         [Service] internal sealed class ClockFace : IClockFace;
 

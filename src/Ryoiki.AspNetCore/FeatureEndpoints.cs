@@ -53,7 +53,7 @@ public static class FeatureEndpoints
             options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false)));
     }
 
-    /// <param name="declarations">The module and the feature. Attributes on them, and on <c>Handle</c>, that are not Ryoiki's own are meant for ASP.NET Core.</param>
+    /// <param name="declarations">The module, the group if there is one, and the feature. Attributes on them, and on <c>Handle</c>, that are not Ryoiki's own are meant for ASP.NET Core.</param>
     public static void Map<TMessage, TResponse>(
         IEndpointRouteBuilder endpoints,
         string verb,

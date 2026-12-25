@@ -1,6 +1,7 @@
 using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Ryoiki;
@@ -16,6 +17,12 @@ public sealed class Staff : IPolicy
 {
     public ValueTask<bool> Allows(ICurrentUser user, CancellationToken cancellationToken) => new(user.HasClaim("role", "staff"));
 }
+
+/// <summary>
+/// What only staff may do, each with this policy and in an OpenAPI document of its own. A prefix such as <c>/staff</c> could come before their routes.
+/// </summary>
+[FeatureGroup, Require<Staff>, EndpointGroupName("staff")]
+public static class ForStaff;
 
 /// <summary>Decides from the caller and the message, before anything is loaded.</summary>
 public sealed class ManagerForLargeAmounts : IPolicy<Restock.Command>
@@ -87,7 +94,7 @@ public static partial class ExportProducts
         Encoding.UTF8.GetBytes(csv.Write(await reads.Products.OrderBy(row => row.Sku).ToListAsync(cancellationToken))), "text/csv; charset=utf-8", "products.csv");
 }
 
-[Feature(Verb.Post, "/products"), Require<Staff>]
+[Feature(Verb.Post, "/products", Group = typeof(ForStaff))]
 public static partial class ListProduct
 {
     public sealed partial record Command(Sku Sku, ProductName Name, Category Category, Money Price, Quantity Stock);
@@ -117,7 +124,7 @@ public static partial class ImportProduct
 /// Whoever sends the version that they looked at does not overwrite what someone else changed since. Orders reserve units all the time,
 /// and that has nothing to do with the price, so without a version it starts over if one comes in between.
 /// </summary>
-[Feature(Verb.Put, "/products/{id}/price", RetryOnConflict = 3), Require<Staff>]
+[Feature(Verb.Put, "/products/{id}/price", RetryOnConflict = 3, Group = typeof(ForStaff))]
 public static partial class ChangePrice
 {
     public sealed partial record Command(ProductId Id, Money Price, long? Version);
@@ -126,7 +133,7 @@ public static partial class ChangePrice
         product.ChangePrice(command.Price);
 }
 
-[Feature(Verb.Patch, "/products/{id}"), Require<Staff>]
+[Feature(Verb.Patch, "/products/{id}", Group = typeof(ForStaff))]
 public static partial class EditProduct
 {
     public sealed partial record Command(ProductId Id, ProductName? Name, Category? Category);
@@ -142,7 +149,7 @@ public static partial class EditProduct
 /// Half of a new order would be no order at all. So these are any number of decisions but one commit, where a plain list of them
 /// is saved one by one.
 /// </summary>
-[Feature(Verb.Put, "/products/order"), Require<Staff>]
+[Feature(Verb.Put, "/products/order", Group = typeof(ForStaff))]
 public static partial class ArrangeProducts
 {
     private const int Most = 200;
@@ -170,8 +177,8 @@ public static partial class ArrangeProducts
     }
 }
 
-/// <summary>Both policies must agree.</summary>
-[Feature(Verb.Post, "/products/{id}/restock"), Require<Staff>, Require<ManagerForLargeAmounts>]
+/// <summary>The policy of the group and this one must both agree.</summary>
+[Feature(Verb.Post, "/products/{id}/restock", Group = typeof(ForStaff)), Require<ManagerForLargeAmounts>]
 public static partial class Restock
 {
     public sealed partial record Command(ProductId Id, Quantity Units);
@@ -185,7 +192,7 @@ public static partial class Restock
 }
 
 /// <summary>Deletes the row, where <see cref="DiscontinueProduct"/> leads to a state that remembers the product.</summary>
-[Feature(Verb.Post, "/products/{id}/remove"), Require<Staff>]
+[Feature(Verb.Post, "/products/{id}/remove", Group = typeof(ForStaff))]
 public static partial class RemoveProduct
 {
     public sealed partial record Command(ProductId Id);
@@ -193,7 +200,7 @@ public static partial class RemoveProduct
     static Decision<Removed<Product.Listed>> Handle(Command command, [Load] Product.Listed product) => product.Remove();
 }
 
-[Feature(Verb.Delete, "/products/{id}"), Require<Staff>]
+[Feature(Verb.Delete, "/products/{id}", Group = typeof(ForStaff))]
 public static partial class DiscontinueProduct
 {
     public sealed partial record Command(ProductId Id);

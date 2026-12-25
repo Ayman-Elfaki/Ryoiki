@@ -152,7 +152,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return Fail(type, problem);
         }
 
-        if (Policies() is not { } policies || Behaviors(type, report) is not { } behaviors)
+        if (!Group(attribute, route, out var group) || Policies() is not { } policies || Behaviors(type, report) is not { } behaviors)
         {
             return null;
         }
@@ -236,7 +236,8 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 etag,
                 canCheck,
                 body,
-                stream),
+                stream,
+                group),
         };
     }
 
@@ -918,10 +919,70 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             arguments.ToEquatable(), (version ?? ifMatch) is { } compared ? $"message.{compared.Escaped()}" : null, ifMatch is not null);
     }
 
+    /// <summary>Finds the group of the endpoint, if it has one. False if it cannot be in it.</summary>
+    private bool Group(AttributeData attribute, string? route, out GroupModel? model)
+    {
+        model = null;
+        if (attribute.Named<ITypeSymbol>("Group") is not { } named)
+        {
+            return true;
+        }
+
+        var group = named as INamedTypeSymbol;
+        if ((route is null ? $"is in the group {named.Name}, but a group is for endpoints and it has no route"
+            : group?.Attribute("FeatureGroupAttribute") is null ? $"is in the group {named.Name}, which has no [FeatureGroup]"
+            : null) is { } problem)
+        {
+            Fail(type, problem);
+            return false;
+        }
+
+        // What is wrong with a group is said there, unless that is in another assembly.
+        var isElsewhere = !SymbolEqualityComparer.Default.Equals(group!.ContainingAssembly, compilation.Assembly);
+        if (GroupPolicies(group, isElsewhere && report is not null ? (_, message) => Fail(type, $"cannot be in its group. {message}") : null) is not { } policies)
+        {
+            return false;
+        }
+
+        if (group.GetAttributes().Where(IsRequire).Select(require => require.AttributeClass!.TypeArguments[0])
+            .FirstOrDefault(policy => !compilation.IsSymbolAccessibleWithin(policy, compilation.Assembly)) is { } hidden)
+        {
+            Fail(type, $"is in the group {group.Name}, whose policy {hidden.Name} is internal to {hidden.ContainingAssembly.Name}. Make it public");
+            return false;
+        }
+
+        model = new(group.FullName(), Prefix(group), policies.ToEquatable());
+        return true;
+    }
+
+    /// <summary>What comes before the routes in a group. Empty if it is none.</summary>
+    public static string Prefix(ITypeSymbol? group) =>
+        (group?.Attribute("FeatureGroupAttribute")?.ConstructorArguments.FirstOrDefault().Value as string ?? "").TrimEnd('/');
+
+    /// <summary>The policies that every endpoint of the group asks. Null if they, or anything else about the group, cannot be used.</summary>
+    public static IEnumerable<PolicyModel>? GroupPolicies(INamedTypeSymbol group, Action<ISymbol, string>? report)
+    {
+        var prefix = Prefix(group);
+        var problem =
+            group.Unnameable(isUsed: true)
+            ?? (prefix.Length > 0 && prefix[0] != '/' ? $"has the prefix '{prefix}', which must start with '/'"
+            : prefix.IndexOfAny(['{', '}', '?', '*']) >= 0 ? $"has a placeholder in its prefix '{prefix}'. Put it into the routes of its features, whose messages can hold it"
+            : null);
+        if (problem is not null)
+        {
+            report?.Invoke(group, $"{group.Name} {problem}");
+            return null;
+        }
+
+        return CallerPolicies(group, "group", report);
+    }
+
+    private static bool IsRequire(AttributeData attribute) => attribute.AttributeClass.IsRyoiki("RequireAttribute`1");
+
     private List<PolicyModel>? Policies()
     {
         var policies = new List<PolicyModel>();
-        foreach (var attribute in type.GetAttributes().Where(attribute => attribute.AttributeClass.IsRyoiki("RequireAttribute`1")))
+        foreach (var attribute in type.GetAttributes().Where(IsRequire))
         {
             var policy = attribute.AttributeClass!.TypeArguments[0];
             if (!policy.IsReachable())
@@ -966,19 +1027,22 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
     }
 
     /// <summary>The policies of a module, which every endpoint in it asks first. Such a policy can only decide from the caller.</summary>
-    public static IEnumerable<PolicyModel>? ModulePolicies(INamedTypeSymbol module, Action<ISymbol, string>? report)
+    public static IEnumerable<PolicyModel>? ModulePolicies(INamedTypeSymbol module, Action<ISymbol, string>? report) =>
+        CallerPolicies(module, "module", report);
+
+    private static List<PolicyModel>? CallerPolicies(INamedTypeSymbol owner, string kind, Action<ISymbol, string>? report)
     {
         var policies = new List<PolicyModel>();
-        foreach (var attribute in module.GetAttributes().Where(attribute => attribute.AttributeClass.IsRyoiki("RequireAttribute`1")))
+        foreach (var attribute in owner.GetAttributes().Where(IsRequire))
         {
             var policy = attribute.AttributeClass!.TypeArguments[0];
             var problem =
                 !policy.IsReachable() ? "which is private, so generated code cannot use it. Make it internal"
-                : policy.AllInterfaces.Where(IsPolicy).ToList() is not [{ Arity: 0 } contract] ? "which must implement IPolicy and no other policy. A module has no message or state to decide from"
+                : policy.AllInterfaces.Where(IsPolicy).ToList() is not [{ Arity: 0 } contract] ? $"which must implement IPolicy and no other policy. A {kind} has no message or state to decide from"
                 : null;
             if (problem is not null)
             {
-                report?.Invoke(module, $"{module.Name} requires {policy.Name}, {problem}");
+                report?.Invoke(owner, $"{owner.Name} requires {policy.Name}, {problem}");
                 return null;
             }
 
