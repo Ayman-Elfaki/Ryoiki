@@ -320,7 +320,10 @@ internal sealed class BoardApp : IAsyncDisposable
 {
     private readonly ServiceProvider _services;
 
-    private BoardApp(string connection, ServiceProvider services) => (Connection, _services) = (connection, services);
+    /// <summary>Beside the connections of the app, so that looking at the database does not disturb them.</summary>
+    private readonly NpgsqlDataSource _source;
+
+    private BoardApp(string connection, ServiceProvider services) => (Connection, _services, _source) = (connection, services, NpgsqlDataSource.Create(connection));
 
     public string Connection { get; }
 
@@ -422,14 +425,14 @@ internal sealed class BoardApp : IAsyncDisposable
 
     public async Task<T> Scalar<T>(string sql)
     {
-        await using var source = NpgsqlDataSource.Create(Connection);
-        await using var command = source.CreateCommand(sql);
+        await using var command = _source.CreateCommand(sql);
         return await command.ExecuteScalarAsync() is T value ? value : default!;
     }
 
     public async ValueTask DisposeAsync()
     {
         await _services.DisposeAsync();
+        await _source.DisposeAsync();
         Postgres.Release(Connection);
     }
 }
