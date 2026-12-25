@@ -153,18 +153,15 @@ id                                   state   title
 Archive it:
 
 ```powershell
-Invoke-RestMethod "http://localhost:5000/notes/$($note.id)/archive" -Method Post -ContentType application/json
+Invoke-RestMethod "http://localhost:5000/notes/$($note.id)/archive" -Method Post
 ```
 
 The first terminal now says `Buy coffee was archived.` That is the event handler. It ran after the note was saved, and would also have run if the process had been restarted in between.
 
-> [!TIP]
-> The request has no body, but PowerShell would still call it a form if you left out `-ContentType`. The endpoint only takes JSON, and would answer with a 415.
-
 Now try to break it. `-SkipHttpErrorCheck` shows the answer instead of an exception:
 
 ```powershell
-Invoke-RestMethod "http://localhost:5000/notes/$($note.id)/archive" -Method Post -ContentType application/json -SkipHttpErrorCheck
+Invoke-RestMethod "http://localhost:5000/notes/$($note.id)/archive" -Method Post -SkipHttpErrorCheck
 ```
 
 ```text

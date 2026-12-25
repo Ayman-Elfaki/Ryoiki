@@ -208,7 +208,7 @@ internal static class FeatureDescriptions
         };
         if (accepted.Length > 0 && parameters.Length > 0)
         {
-            endpoint.WithMetadata(new AcceptsMetadata(accepted, typeof(TMessage)));
+            endpoint.WithMetadata(body == BodyKind.Json ? new JsonBody(typeof(TMessage), accepted) : new AcceptsMetadata(accepted, typeof(TMessage)));
         }
 
         if (body == BodyKind.Form)
@@ -281,7 +281,7 @@ internal static class FeatureDescriptions
             // An attribute of ASP.NET Core can have replaced what is said above.
             var types = context.Description.ActionDescriptor.EndpointMetadata.OfType<IAcceptsMetadata>().LastOrDefault()?.ContentTypes;
             operation.RequestBody = raw is not null ? Raw(raw, types)
-                : accepted.Length > 0 && parameters.Length > elsewhere.Count ? await Body(typeof(TMessage), types ?? accepted, elsewhere, optional, context, token)
+                : accepted.Length > 0 && parameters.Length > elsewhere.Count ? await Body(typeof(TMessage), types is { Count: > 0 } ? types : accepted, elsewhere, optional, context, token)
                 : null;
             operation.Responses ??= [];
             Extras();
