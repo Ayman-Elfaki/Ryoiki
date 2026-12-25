@@ -109,16 +109,7 @@ public sealed class QueueTests(Postgres postgres)
         await app.Enqueue(jobs => jobs.Enqueue("unknown", null, DateTimeOffset.UtcNow.AddDays(1)));
         await app.Scalar<object>("UPDATE boards.jobs SET dead_at = now() WHERE id = (SELECT id FROM boards.jobs WHERE name = 'hold' LIMIT 1)");
 
-        var report = await app.In(async services =>
-        {
-            List<QueueStatus> all = [];
-            foreach (var pump in services.GetServices<IModulePump>())
-            {
-                all.Add(await pump.GetStatus(TimeSpan.FromMinutes(5), Token));
-            }
-
-            return all;
-        });
+        var report = await app.Operations.Queues(TimeSpan.FromMinutes(5), Token);
         Assert.Equal(
             [
                 new("boards", "outbox", 0, 0, 0, 0), new("boards", "jobs", 1, 1, 0, 1), new("boards", "jobs.batches", 0, 0, 0, 0),

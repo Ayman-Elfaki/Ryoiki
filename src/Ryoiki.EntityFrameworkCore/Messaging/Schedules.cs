@@ -65,14 +65,13 @@ internal sealed class TimeZones(WorkerOptions options, IEnumerable<JobDefinition
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
+/// <summary>The part of <see cref="IOperations"/> about recurring jobs.</summary>
 internal sealed class Schedules<TDb>(
-    string module, IServiceScopeFactory scopes, TimeProvider clock, IEnumerable<JobDefinition> definitions, ILogger<Schedules<TDb>> logger) : ISchedules
+    string module, IServiceScopeFactory scopes, TimeProvider clock, IEnumerable<JobDefinition> definitions, ILogger<Schedules<TDb>> logger)
     where TDb : ModuleDbContext
 {
     private readonly JobDefinition[] _jobs = [.. definitions.Where(job => job.Module == module && job.IsRecurring).OrderBy(job => job.Name, StringComparer.Ordinal)];
     private readonly Timetable _timetable = new(logger);
-
-    public string Module => module;
 
     public Task<IReadOnlyList<Schedule>> List(CancellationToken cancellationToken) => In<IReadOnlyList<Schedule>>(async db =>
     {

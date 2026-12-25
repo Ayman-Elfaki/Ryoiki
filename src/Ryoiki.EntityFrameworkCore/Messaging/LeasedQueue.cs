@@ -36,7 +36,7 @@ public sealed class WorkerOptions
 
     /// <summary>
     /// How long to keep events and jobs that were given up. Null, the default, keeps them until someone deals with them through
-    /// <see cref="IDeadWork"/>.
+    /// <see cref="IOperations"/>.
     /// </summary>
     public TimeSpan? KeepDead { get; set; }
 
@@ -796,7 +796,7 @@ public abstract class LeasedQueue<TDb, TRow>(
         }
     }
 
-    public async Task<QueueStatus> GetStatus(TimeSpan overdueAfter, CancellationToken cancellationToken)
+    async Task<QueueStatus> IQueueControl.GetStatus(TimeSpan overdueAfter, CancellationToken cancellationToken)
     {
         await using var scope = Scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<TDb>();

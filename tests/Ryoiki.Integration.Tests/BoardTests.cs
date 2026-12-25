@@ -326,6 +326,8 @@ internal sealed class BoardApp : IAsyncDisposable
 
     public IServiceProvider Services => _services;
 
+    public IOperations Operations => _services.GetRequiredKeyedService<IOperations>("boards");
+
     /// <param name="join">Another host, whose database this one shares.</param>
     public static async Task<BoardApp> Start(
         Postgres postgres, BatchPlan? plan = null, Action<DbContextOptionsBuilder>? options = null,

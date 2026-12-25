@@ -6,18 +6,28 @@ using Microsoft.Extensions.Logging;
 
 namespace Ryoiki.EntityFrameworkCore;
 
+/// <summary>The part of <see cref="IOperations"/> about the events or the jobs that were given up.</summary>
+internal interface IDeadWork
+{
+    Task<Result<Page<DeadItem>>> List(DeadFilter filter, Cursor? cursor, int size, bool withTotal, CancellationToken cancellationToken);
+
+    Task<Result<IReadOnlyList<DeadGroup>>> Groups(DeadFilter filter, CancellationToken cancellationToken);
+
+    Task<Result<int>> Retry(DeadFilter filter, CancellationToken cancellationToken);
+
+    Task<Result> Retry(Guid id, string payload, CancellationToken cancellationToken);
+
+    Task<Result<int>> Discard(DeadFilter filter, CancellationToken cancellationToken);
+}
+
 /// <summary>The dead rows of one table.</summary>
-internal abstract class DeadWork<TDb, TRow>(IServiceScopeFactory scopes, TimeProvider clock, ILogger logger) : IDeadWork
+internal abstract class DeadWork<TDb, TRow>(string module, IServiceScopeFactory scopes, TimeProvider clock, ILogger logger) : IDeadWork
     where TDb : ModuleDbContext
     where TRow : QueueRow
 {
     private const int MaxSize = 100;
 
-    private string? _module;
-
-    public string Module => _module ??= FindModule();
-
-    public abstract WorkType Type { get; }
+    protected string Module => module;
 
     public Task<Result<Page<DeadItem>>> List(
         DeadFilter filter, Cursor? cursor, int size, bool withTotal, CancellationToken cancellationToken) => In(async db =>
@@ -104,7 +114,7 @@ internal abstract class DeadWork<TDb, TRow>(IServiceScopeFactory scopes, TimePro
         return Result.Ok;
 
         // Also if someone else was faster and it is not dead any more.
-        Error NotFound() => new Error.NotFound($"dead {Type.ToString().ToLowerInvariant()}");
+        Error NotFound() => new Error.NotFound($"dead {(typeof(TRow) == typeof(OutboxRow) ? "event" : "job")}");
     });
 
     public Task<Result<int>> Discard(DeadFilter filter, CancellationToken cancellationToken) => In<Result<int>>(async db =>
@@ -195,21 +205,13 @@ internal abstract class DeadWork<TDb, TRow>(IServiceScopeFactory scopes, TimePro
         await using var scope = scopes.CreateAsyncScope();
         return await work(scope.ServiceProvider.GetRequiredService<TDb>());
     }
-
-    private string FindModule()
-    {
-        using var scope = scopes.CreateScope();
-        return scope.ServiceProvider.GetRequiredService<TDb>().Module;
-    }
 }
 
 internal sealed class DeadEvents<TDb>(
-    IServiceScopeFactory scopes, TimeProvider clock, IEnumerable<EventSubscription> subscriptions, ILogger<DeadEvents<TDb>> logger)
-    : DeadWork<TDb, OutboxRow>(scopes, clock, logger)
+    string module, IServiceScopeFactory scopes, TimeProvider clock, IEnumerable<EventSubscription> subscriptions, ILogger<DeadEvents<TDb>> logger)
+    : DeadWork<TDb, OutboxRow>(module, scopes, clock, logger)
     where TDb : ModuleDbContext
 {
-    public override WorkType Type => WorkType.Event;
-
     protected override DeadItem Item(OutboxRow row) => new(
         row.Id, row.Name, row.EventVersion, row.Payload, row.Failure ?? "", row.FailureKind ?? Failure.Unknown, row.Attempts, row.CreatedAt,
         row.DeadAt!.Value, TraceId(row))
@@ -243,12 +245,10 @@ internal sealed class DeadEvents<TDb>(
 }
 
 internal sealed class DeadJobs<TDb>(
-    IServiceScopeFactory scopes, TimeProvider clock, IEnumerable<JobDefinition> definitions, ILogger<DeadJobs<TDb>> logger)
-    : DeadWork<TDb, JobRow>(scopes, clock, logger)
+    string module, IServiceScopeFactory scopes, TimeProvider clock, IEnumerable<JobDefinition> definitions, ILogger<DeadJobs<TDb>> logger)
+    : DeadWork<TDb, JobRow>(module, scopes, clock, logger)
     where TDb : ModuleDbContext
 {
-    public override WorkType Type => WorkType.Job;
-
     protected override DeadItem Item(JobRow row) => new(
         row.Id, row.Name, null, row.Args, row.Failure ?? "", row.FailureKind ?? Failure.Unknown, row.Attempts, row.CreatedAt,
         row.DeadAt!.Value, TraceId(row))

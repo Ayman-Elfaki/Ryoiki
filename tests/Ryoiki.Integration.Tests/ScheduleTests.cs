@@ -73,7 +73,7 @@ public sealed class ScheduleTests(Postgres postgres)
         Assert.Equal(new Schedule("tick", null, null, TimeSpan.FromHours(1), _start.AddHours(1), null, null), Assert.Single(await List(app)));
 
         await Pass(app, 1);
-        await Schedules(app).Pause("tick", Token);
+        await app.Operations.Pause("tick", Token);
         Assert.Equal(
             new Schedule("tick", null, null, TimeSpan.FromHours(1), null, _start.AddHours(1), _start.AddHours(1)), Assert.Single(await List(app)));
     }
@@ -83,14 +83,14 @@ public sealed class ScheduleTests(Postgres postgres)
     {
         await using var app = await Start(Hourly());
         await Pass(app, 1);
-        Assert.True((await Schedules(app).Pause("tick", Token)).Succeeded);
-        Assert.True((await Schedules(app).Pause("tick", Token)).Succeeded);
+        Assert.True((await app.Operations.Pause("tick", Token)).Succeeded);
+        Assert.True((await app.Operations.Pause("tick", Token)).Succeeded);
         await Pass(app, 3);
         Assert.Equal([1], Hours());
         Assert.Equal("done paused paused paused waiting", await States(app));
 
-        Assert.True((await Schedules(app).Resume("tick", Token)).Succeeded);
-        Assert.True((await Schedules(app).Resume("tick", Token)).Succeeded);
+        Assert.True((await app.Operations.Resume("tick", Token)).Succeeded);
+        Assert.True((await app.Operations.Resume("tick", Token)).Succeeded);
         await app.RunDueWork();
         Assert.Equal([1], Hours());
         await Pass(app, 1);
@@ -103,9 +103,9 @@ public sealed class ScheduleTests(Postgres postgres)
     {
         await using var app = await Start(Hourly());
         await app.RunDueWork();
-        await Schedules(app).Pause("tick", Token);
+        await app.Operations.Pause("tick", Token);
         await app.RunDueWork();
-        await Schedules(app).Resume("tick", Token);
+        await app.Operations.Resume("tick", Token);
         await Pass(app, 1);
         Assert.Equal([1], Hours());
     }
@@ -115,9 +115,9 @@ public sealed class ScheduleTests(Postgres postgres)
     {
         await using var app = await Start(Hourly());
         await app.RunDueWork();
-        await Schedules(app).Pause("tick", Token);
+        await app.Operations.Pause("tick", Token);
         _clock.Advance(TimeSpan.FromHours(3));
-        await Schedules(app).Resume("tick", Token);
+        await app.Operations.Resume("tick", Token);
         await app.RunDueWork();
         Assert.Empty(_ran);
 
@@ -125,7 +125,7 @@ public sealed class ScheduleTests(Postgres postgres)
         _clock.Advance(TimeSpan.FromHours(3));
         await app.RunDueWork();
         Assert.Equal([6], Hours());
-        await Schedules(app).Resume("tick", Token);
+        await app.Operations.Resume("tick", Token);
     }
 
     [Fact]
@@ -134,7 +134,7 @@ public sealed class ScheduleTests(Postgres postgres)
         var job = Hourly();
         await using var app = await Start(job);
         await Host(app, job).RunOnce(Token);
-        await Schedules(app).Pause("tick", Token);
+        await app.Operations.Pause("tick", Token);
         _clock.Advance(TimeSpan.FromHours(1));
         await Host(app, job).RunOnce(Token);
         Assert.Empty(_ran);
@@ -147,10 +147,10 @@ public sealed class ScheduleTests(Postgres postgres)
         await using var app = await Start(Hourly());
         await app.RunDueWork();
         _clock.Advance(TimeSpan.FromMinutes(30));
-        Assert.True((await Schedules(app).Trigger("tick", Token)).Succeeded);
+        Assert.True((await app.Operations.Trigger("tick", Token)).Succeeded);
 
         // It is about to run already.
-        Assert.IsType<Error.Conflict>(Error(await Schedules(app).Trigger("tick", Token)));
+        Assert.IsType<Error.Conflict>(Error(await app.Operations.Trigger("tick", Token)));
         await app.RunDueWork();
         Assert.Equal([_start.AddMinutes(30)], _ran);
 
@@ -177,7 +177,7 @@ public sealed class ScheduleTests(Postgres postgres)
             services.AddSingleton(job).Replace(ServiceDescriptor.Singleton<ICurrentUser>(user)));
         await app.RunDueWork();
         _clock.Advance(TimeSpan.FromMinutes(30));
-        Assert.True((await Schedules(app).Trigger("tick", Token)).Succeeded);
+        Assert.True((await app.Operations.Trigger("tick", Token)).Succeeded);
         user.Current = null;
         await Pass(app, 2);
 
@@ -202,8 +202,8 @@ public sealed class ScheduleTests(Postgres postgres)
     public async Task A_paused_job_can_still_be_run_by_hand()
     {
         await using var app = await Start(Hourly());
-        await Schedules(app).Pause("tick", Token);
-        await Schedules(app).Trigger("tick", Token);
+        await app.Operations.Pause("tick", Token);
+        await app.Operations.Trigger("tick", Token);
         await app.RunDueWork();
         Assert.Equal([0], Hours());
         await Pass(app, 1);
@@ -217,7 +217,7 @@ public sealed class ScheduleTests(Postgres postgres)
         await using var app = await Start(Hourly());
         await app.RunDueWork();
         _clock.Advance(TimeSpan.FromMinutes(59.5));
-        await Schedules(app).Trigger("tick", Token);
+        await app.Operations.Trigger("tick", Token);
         _run = async () =>
         {
             _run = () => throw new InvalidOperationException("Runs beside the other.");
@@ -278,7 +278,7 @@ public sealed class ScheduleTests(Postgres postgres)
             // Now and then the regular one is due at the same moment.
             _clock.Advance(TimeSpan.FromMinutes(20));
             await Task.WhenAll([
-                .. Enumerable.Range(0, 4).Select(_ => Schedules(app).Trigger("tick", Token)),
+                .. Enumerable.Range(0, 4).Select(_ => app.Operations.Trigger("tick", Token)),
                 .. hosts.Select(async host =>
                 {
                     for (var i = 0; i < 4; i++)
@@ -308,11 +308,11 @@ public sealed class ScheduleTests(Postgres postgres)
         await using var app = await Start(Hourly());
         _run = () => Task.FromResult<Delivery>(new Delivery.Dead("Broken."));
         await Pass(app, 1);
-        await Schedules(app).Pause("tick", Token);
+        await app.Operations.Pause("tick", Token);
         await Pass(app, 1);
         Assert.Equal("dead paused waiting", await States(app));
 
-        await Schedules(app).Resume("tick", Token);
+        await app.Operations.Resume("tick", Token);
         _run = () => Task.FromResult<Delivery>(new Delivery.Done());
         await Pass(app, 1);
         Assert.Equal("paused done waiting", await States(app));
@@ -337,9 +337,9 @@ public sealed class ScheduleTests(Postgres postgres)
         await using var app = await Start(Hourly());
         foreach (var name in new[] { "ping", "unknown", "" })
         {
-            Assert.IsType<Error.NotFound>(Error(await Schedules(app).Pause(name, Token)));
-            Assert.IsType<Error.NotFound>(Error(await Schedules(app).Resume(name, Token)));
-            Assert.IsType<Error.NotFound>(Error(await Schedules(app).Trigger(name, Token)));
+            Assert.IsType<Error.NotFound>(Error(await app.Operations.Pause(name, Token)));
+            Assert.IsType<Error.NotFound>(Error(await app.Operations.Resume(name, Token)));
+            Assert.IsType<Error.NotFound>(Error(await app.Operations.Trigger(name, Token)));
         }
     }
 
@@ -370,9 +370,7 @@ public sealed class ScheduleTests(Postgres postgres)
 
     private IEnumerable<int> Hours() => _ran.Select(at => (int)(at - _start).TotalHours);
 
-    private static ISchedules Schedules(BoardApp app) => app.Services.GetRequiredService<ISchedules>();
-
-    private static Task<IReadOnlyList<Schedule>> List(BoardApp app) => Schedules(app).List(Token);
+    private static Task<IReadOnlyList<Schedule>> List(BoardApp app) => app.Operations.Schedules(Token);
 
     private static Error Error(Result result) => result.TryGetValue(out Error? error) ? error : throw new InvalidOperationException("It succeeded.");
 

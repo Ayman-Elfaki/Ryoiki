@@ -448,13 +448,13 @@ public sealed class SchedulingTests(Postgres postgres)
         Assert.Equal(["offer 1"], _ran);
 
         // It says what was wrong and not only that time was up.
-        var dead = Assert.Single((await Dead(app).Groups(new(), Token)).TryGetValue(out IReadOnlyList<DeadGroup>? groups) ? groups : []);
+        var dead = Assert.Single((await app.Operations.DeadGroups(WorkType.Job, new(), Token)).TryGetValue(out IReadOnlyList<DeadGroup>? groups) ? groups : []);
         Assert.StartsWith("InvalidOperationException at ", dead.Kind);
         Assert.Contains("\"Code\":\"InvalidOperationException\"", await app.Scalar<string>("SELECT payload FROM boards.outbox"));
 
         // Whoever tries it again does not mean ten minutes ago.
         _answer = (_, _) => Task.FromResult(Result.Ok);
-        Assert.True((await Dead(app).Retry(new DeadFilter { Name = "offer" }, Token)).Succeeded);
+        Assert.True((await app.Operations.Retry(WorkType.Job, new DeadFilter { Name = "offer" }, Token)).Succeeded);
         await app.RunDueWork();
         Assert.Equal(["offer 1", "offer 1"], _ran);
     }
@@ -467,9 +467,9 @@ public sealed class SchedulingTests(Postgres postgres)
         var (wrong, right) = (BoardId.New(), BoardId.New());
         await app.Enqueue(jobs => Call.Enqueue(jobs, new(wrong, 1), Now));
         await app.RunDueWork();
-        Assert.True((await Dead(app).List(new(), cancellationToken: Token)).TryGetValue(out Page<DeadItem>? page));
+        Assert.True((await app.Operations.Dead(WorkType.Job, new(), cancellationToken: Token)).TryGetValue(out Page<DeadItem>? page));
 
-        Assert.True((await Dead(app).Retry(page.Items[0].Id, $$"""{ "Board": "{{right}}", "Number": 2 }""", Token)).Succeeded);
+        Assert.True((await app.Operations.Retry(WorkType.Job, page.Items[0].Id, $$"""{ "Board": "{{right}}", "Number": 2 }""", Token)).Succeeded);
         await app.Enqueue(jobs => Call.Cancel(jobs, wrong));
         Assert.Equal(["2 waiting"], await Jobs(app));
         await app.Enqueue(jobs => Call.Cancel(jobs, right));
@@ -517,8 +517,6 @@ public sealed class SchedulingTests(Postgres postgres)
 
     private static Task<Result<Success>> CallAgain(BoardApp app, CallAgain.Command command) =>
         app.In(services => services.GetRequiredService<CallAgain.Handler>().Handle(command, Token));
-
-    private static IDeadWork Dead(BoardApp app) => app.Services.GetServices<IDeadWork>().Single(work => work.Type == WorkType.Job);
 
     private static Error Error(Result result) => result.TryGetValue(out Error? error) ? error : throw new InvalidOperationException("It succeeded.");
 

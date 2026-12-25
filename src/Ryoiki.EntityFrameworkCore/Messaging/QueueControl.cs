@@ -9,6 +9,9 @@ internal interface IQueueControl
     /// <summary>Whether several of its rows may run at the same time.</summary>
     bool IsParallel { get; }
 
+    /// <summary>Counts the work that is not done.</summary>
+    Task<QueueStatus> GetStatus(TimeSpan overdueAfter, CancellationToken cancellationToken);
+
     /// <summary>Works until the host stops.</summary>
     Task Serve(CancellationToken stoppingToken);
 

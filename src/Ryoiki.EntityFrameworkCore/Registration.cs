@@ -59,9 +59,17 @@ public static class ModuleRegistration
         services.AddKeyedScoped<IUnitOfWork>(module, (provider, _) => provider.GetRequiredService<TDb>());
         services.AddKeyedScoped<IJobScheduler, JobScheduler<TDb>>(module);
 
-        services.AddSingleton<IDeadWork, DeadEvents<TDb>>();
-        services.AddSingleton<IDeadWork, DeadJobs<TDb>>();
-        services.AddSingleton<ISchedules>(provider => ActivatorUtilities.CreateInstance<Schedules<TDb>>(provider, module));
+        services.AddKeyedSingleton<IOperations>(module, (provider, _) => new Operations<TDb>(
+            module,
+            [
+                provider.GetRequiredService<OutboxDispatcher<TDb>>(),
+                provider.GetRequiredService<JobRunner<TDb>>(),
+                .. queues.Select(queue => provider.GetRequiredKeyedService<JobRunner<TDb>>(queue)),
+            ],
+            ActivatorUtilities.CreateInstance<DeadEvents<TDb>>(provider, module),
+            ActivatorUtilities.CreateInstance<DeadJobs<TDb>>(provider, module),
+            ActivatorUtilities.CreateInstance<Schedules<TDb>>(provider, module)));
+        services.AddSingleton(provider => provider.GetRequiredKeyedService<IOperations>(module));
 
         AddPump<TDb, OutboxDispatcher<TDb>>(services);
         AddPump<TDb, JobRunner<TDb>>(services);

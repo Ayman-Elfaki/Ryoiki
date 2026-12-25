@@ -93,20 +93,20 @@ public sealed class SecretTests(Postgres postgres)
         _outcome = _ => Result.Ok;
         _sent.Clear();
 
-        var dead = app.Services.GetServices<IDeadWork>().Single(work => work.Type == (isEvent ? WorkType.Event : WorkType.Job));
-        var page = Assert.IsType<Page<DeadItem>>((await dead.List(new(), null, 10, false, Cancelled)).Value);
+        var (dead, type) = (app.Operations, isEvent ? WorkType.Event : WorkType.Job);
+        var page = Assert.IsType<Page<DeadItem>>((await dead.Dead(type, new(), null, 10, false, Cancelled)).Value);
         Assert.All(page.Items, item => Assert.True(item.LacksSecret));
         Assert.All(page.Items, item => Assert.DoesNotContain("Token", item.Payload, StringComparison.Ordinal));
         var first = page.Items.Single(item => item.Payload!.Contains("\"Number\":1", StringComparison.Ordinal));
 
-        var all = Assert.IsType<Error.Validation>((await dead.Retry(new DeadFilter { Until = _clock.GetUtcNow().AddDays(1) }, Cancelled)).Value);
+        var all = Assert.IsType<Error.Validation>((await dead.Retry(type, new DeadFilter { Until = _clock.GetUtcNow().AddDays(1) }, Cancelled)).Value);
         Assert.Contains("[Secret]", $"{all.Violations[0].Message}", StringComparison.Ordinal);
-        var without = Assert.IsType<Error.Validation>((await dead.Retry(first.Id, isEvent ? """{"Number":1}""" : """{"Number":1,"Token":"x"}""", Cancelled)).Value);
+        var without = Assert.IsType<Error.Validation>((await dead.Retry(type, first.Id, isEvent ? """{"Number":1}""" : """{"Number":1,"Token":"x"}""", Cancelled)).Value);
         Assert.Contains(isEvent ? "Token" : "Lacks Pin", without.Violations[0].Message, StringComparison.Ordinal);
         await app.RunDueWork();
         Assert.Empty(_sent);
 
-        Assert.True((await dead.Retry(first.Id, isEvent ? """{"Number":3,"Token":"another-t0ken"}""" : """{"Number":3,"Token":"another-t0ken","Pin":null}""", Cancelled)).Succeeded);
+        Assert.True((await dead.Retry(type, first.Id, isEvent ? """{"Number":3,"Token":"another-t0ken"}""" : """{"Number":3,"Token":"another-t0ken","Pin":null}""", Cancelled)).Succeeded);
         Assert.DoesNotContain("another", await app.Scalar<string>($"SELECT string_agg({(isEvent ? "payload" : "args")}, ' ') FROM boards.{Table(isEvent)}"), StringComparison.Ordinal);
         await app.RunDueWork();
         Assert.Equal(["3:another-t0ken"], _sent);
@@ -121,8 +121,7 @@ public sealed class SecretTests(Postgres postgres)
         await Send(app, false, 1);
         await app.Enqueue(jobs => jobs.Enqueue("nobody", new { Text = "?" }, _clock.GetUtcNow()));
         await app.RunDueWork();
-        var dead = app.Services.GetServices<IDeadWork>().Single(work => work.Type == WorkType.Job);
-        Assert.Equal(1, (await dead.Retry(new DeadFilter { Until = _clock.GetUtcNow().AddDays(1) }, Cancelled)).Value);
+        Assert.Equal(1, (await app.Operations.Retry(WorkType.Job, new DeadFilter { Until = _clock.GetUtcNow().AddDays(1) }, Cancelled)).Value);
         Assert.Equal("deliver", await app.Scalar<string>("SELECT string_agg(name, ',') FROM boards.jobs WHERE dead_at IS NOT NULL"));
     }
 
