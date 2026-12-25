@@ -26,13 +26,7 @@ flowchart TD
 
 <div class="code-label generated">Ryoiki generates, before it calls <code>Handle</code></div>
 
-```csharp
-var found_order = await store.Load<Order.Draft>(message.Id, cancellationToken);
-if (found_order.TryGetValue(out Error? missing_order))
-{
-    return missing_order;
-}
-```
+[!code-csharp[](~/generated/place-order-load.cs)]
 
 `Handle` never sees null, and never a wrong state. That is why there are no `if` statements at its beginning.
 

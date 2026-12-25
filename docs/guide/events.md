@@ -59,7 +59,7 @@ The worker looks right after a commit, and once a second in any case. So it usua
 
 ## Nothing happens twice: the inbox
 
-Now suppose that the process stops between step 6 and step 7. The handler has done its work, but the worker could not write that down. After a restart it delivers the event again.
+Now suppose that the process stops between step 7 and step 8. The handler has done its work, but the worker could not write that down. After a restart it delivers the event again.
 
 That is what the `inbox` is for. The handler saves "I have seen this event" **together with its changes**. If the event comes again, that row is there already, and the handler is not called:
 
@@ -75,13 +75,13 @@ That is what the `inbox` is for. The handler saves "I have seen this event" **to
 
 ## In which order?
 
-Usually in the order in which they were raised, but that is not certain: one may be tried again while others go on, and several hosts share the work. With a `Key`, it is:
+Usually in the order in which they were raised, but do not rely on it: one may be tried again while others go on, and several hosts share the work. If the order matters, say what the event is about:
 
 ```csharp
 [Event("orders.order-placed", Key = nameof(OrderId))]
 ```
 
-Then an event waits until all earlier ones about the same order are finished. Events about other orders do not wait.
+Then an event waits until all earlier ones about the same order are finished. Events about other orders do not wait. This has [limits](../concepts.md#order), because the order comes from the clocks of your hosts, and a long transaction may commit late.
 
 ## When it changes
 

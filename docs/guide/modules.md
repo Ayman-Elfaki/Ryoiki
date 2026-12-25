@@ -17,27 +17,9 @@ One project is one module. `"orders"` is also the name of its schema in the data
 
 You do not register anything. The generator has seen every feature, handler, job and aggregate of the project, and writes the registration:
 
-<div class="code-label generated">Ryoiki generates (shortened)</div>
+<div class="code-label generated">Ryoiki generates, among other lines</div>
 
-```csharp
-public static void ConfigureServices(IServiceCollection services)
-{
-    ModuleRegistration.AddModuleDatabase<OrdersDb>(services, "orders", "bulk", "mail");
-    services.AddScoped<IAggregateStore<Order, OrderId>, AggregateStore<OrdersDb, Order, OrderId, OrderRow, OrderRowMapper>>();
-    services.AddScoped<IOrderLookup>(static provider => provider.GetRequiredService<OrderLookup>());
-    services.AddSingleton(new JobDefinition("orders", "expire-drafts", "0 3 * * *", null, ExpireDrafts.Run));
-    services.AddScoped<PlaceOrder.Handler>();
-    // … one line for everything in the module
-    OnConfigureServices(services);
-}
-
-public static void MapEndpoints(IEndpointRouteBuilder endpoints)
-{
-    PlaceOrder.MapEndpoint(endpoints);
-    // …
-    OnMapEndpoints(endpoints);
-}
-```
+[!code-csharp[](~/generated/orders-module-lines.cs)]
 
 The whole file is in [Every generated file](../internals/generated-files.md#module). `OnConfigureServices` and `OnMapEndpoints` are partial methods, for what you want to add yourself. A class of
 your own becomes a service with `[Service]`.

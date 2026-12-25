@@ -4,7 +4,7 @@ title: Consistency
 
 # Consistency
 
-Two employees open the same order. One cancels it, the other changes the address. Both press "Save" at the same moment. What happens?
+Two requests about the same order arrive at the same moment. One cancels it, the other changes the address. What happens?
 
 ## The version
 
@@ -27,23 +27,32 @@ sequenceDiagram
     Note over B: Conflict, 409
 ```
 
-Bob gets a `Conflict`, and nothing of that change is saved. Now it is time to look at the order again, and to decide again. This is called *optimistic concurrency*: nobody waits for a lock while thinking, because collisions are rare.
+Bob gets a `Conflict`, and nothing of that change is saved. Now it is time to look at the order again, and to decide again. This is called *optimistic concurrency*: no request keeps others out while it decides, because collisions are rare.
 
-You do not have to do anything for it.
+You do not have to do anything for it. But it only covers what happens between loading and saving, which is a part of a single request.
+
+## What someone saw on the screen
+
+People are slower than requests. Alice opens a form, goes for a coffee, and presses "Save" ten minutes later. In between, Bob has changed the same product. Alice's request loads the
+version of Bob, changes it, and saves. Nothing has changed *during the request*, so there is no conflict, and Bob's change is overwritten.
+
+Ryoiki cannot know what was on the screen, unless you tell it. Send the version along with the data of the form, and let the client send it back:
+
+<div class="code-label">You write</div>
+
+[!code-csharp[](~/generated/change-price.cs)]
+
+`[Load(Version = …)]` compares it with the version that was loaded. If it is another one, the answer is a `Conflict`. Do that for every form that shows data and changes it.
+[Concepts](../concepts.md#the-version-that-a-caller-has-seen) has the details, and the same with [ETags](../concepts.md#etags).
 
 ## Also what was only read
 
 Something more subtle: a decision often rests on something that it does not change. Suppose that a feature loads a customer, sees that the account is active, and places an order. At the same moment
 the account is closed. The order itself has no conflict, but the reason for it is gone.
 
-That is why **everything that came through `[Load]` is checked at the commit**, whether it was changed or not. It is this line in the generated code:
+That is why **everything that came through `[Load]` is checked at the commit**, whether it was changed or not. It is this part of the generated code:
 
-```csharp
-if (store.Guard(loaded_order!).TryGetValue(out Error? stale_order))
-{
-    return stale_order;
-}
-```
+[!code-csharp[](~/generated/place-order-guard.cs)]
 
 If anything that you have loaded has changed since, nothing is saved.
 
@@ -97,6 +106,7 @@ It loads again and calls `Handle` again, up to three more times. Do that only if
 
 ## Remember
 
+- A form needs `[Load(Version = …)]`, because the version is otherwise only compared within one request.
 - What you loaded has not changed when your decision is saved, or it is not saved.
 - State, events and jobs are one commit.
 - What you read through `Reads` is **not** checked. Load what a decision rests on.

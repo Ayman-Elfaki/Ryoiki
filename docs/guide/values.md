@@ -73,7 +73,7 @@ If a message of a feature has a `Sku`, the endpoint parses it. All the problems 
 }
 ```
 
-The OpenAPI document describes the lengths, bounds and patterns too, so clients know them in advance.
+The OpenAPI document describes the lengths, bounds and patterns too, so clients know them in advance. It leaves them out for a value with a `Normalize`, such as `Sku`, because that accepts input that breaks them.
 
 ### Stored values are not checked again
 

@@ -45,7 +45,7 @@ Each attribute has its own way through the generator:
 
 | Attribute | File | Contains |
 |---|---|---|
-| `[Id]` | `X.Id.g.cs` | `New`, parsing, comparing, JSON |
+| `[Id]` | `X.Id.g.cs` | `New`, `From`, comparing, JSON |
 | `[Value<T>]` | `X.Value.g.cs` | `Parse` with the rules, JSON |
 | `[Event]` | `X.Event.g.cs` | Name, version and key |
 | `[Entity]` | `X.Entity.g.cs` | Equality by ID |
