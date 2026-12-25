@@ -54,3 +54,47 @@ public sealed record Accepted(string? Location = null) : IAnswer
 
     object? IAnswer.Body => null;
 }
+
+/// <summary>
+/// Answers a request with a file instead of JSON. Only for a feature with a route that reads. A client can ask for a part of it, and gets
+/// a 304 if it already has what <see cref="ETag"/> or <see cref="LastModified"/> says.
+/// </summary>
+public sealed record FileAnswer
+{
+    private FileAnswer(ReadOnlyMemory<byte> bytes, Stream? stream, string contentType, string? name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(contentType);
+        (Bytes, Stream, ContentType, Name) = (bytes, stream, contentType, name);
+    }
+
+    /// <summary>What is in the file, unless it is a <see cref="Stream"/>.</summary>
+    public ReadOnlyMemory<byte> Bytes { get; }
+
+    /// <summary>What is in the file, if it does not fit into memory. Null if the <see cref="Bytes"/> are there.</summary>
+    public Stream? Stream { get; }
+
+    /// <summary>Such as <c>application/pdf</c>, or <c>text/csv; charset=utf-8</c>.</summary>
+    public string ContentType { get; }
+
+    /// <summary>The name under which a browser saves the file. Null if it should show it instead.</summary>
+    public string? Name { get; }
+
+    /// <summary>Any text that changes whenever the file does, such as its hash or a version.</summary>
+    public string? ETag { get; init; }
+
+    /// <summary>When the file has changed last. HTTP only knows whole seconds.</summary>
+    public DateTimeOffset? LastModified { get; init; }
+
+    /// <param name="contentType">Such as <c>application/pdf</c>.</param>
+    /// <param name="name">The name under which a browser saves the file. Without one it shows it if it can.</param>
+    public static FileAnswer From(ReadOnlyMemory<byte> bytes, string contentType, string? name = null) => new(bytes, null, contentType, name);
+
+    /// <param name="stream">It is disposed when the response is over. Only one that can seek can be sent in parts.</param>
+    /// <param name="contentType">Such as <c>video/mp4</c>.</param>
+    /// <param name="name">The name under which a browser saves the file. Without one it shows it if it can.</param>
+    public static FileAnswer From(Stream stream, string contentType, string? name = null)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        return new(default, stream, contentType, name);
+    }
+}

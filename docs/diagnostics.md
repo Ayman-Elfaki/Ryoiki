@@ -46,7 +46,7 @@ Among others, it reports:
 - an event handler that returns a list of decisions, because they could not commit together with the event. A tuple or `AllOrNothing` can;
 - a route placeholder without a matching message property;
 - a response of a feature with a route that JSON would not write as it is: a closed or abstract type without `[JsonDerivedType]`,
-  a tuple, a public field, `IResult`, a `Stream` or a `BigInteger`. An open record that others derive from is not found, and
+  a tuple, a public field, `IResult`, a `Stream`, a `BigInteger` or a record that holds a `FileAnswer`. An open record that others derive from is not found, and
   JSON leaves out what they add, so seal your responses;
 - a response that may be null, such as `string?`. Return a `Result` with `Error.NotFound`, or a record that holds it;
 - a property of a routed message that JSON could not create, such as a closed type or a tuple;
@@ -93,6 +93,7 @@ Among others, it reports:
 - a `Change<T>` in a route, a query string, a form or a header, or in a response;
 - a `Stream` without a route, on a feature that commits, or that does not return an `IAsyncEnumerable<T>`, and an `SseItem<T>` that is not sent as an event;
 - a `Created` or `Accepted` from a read or a feature without a route;
+- a `FileAnswer` from a feature that commits or has no route;
 - an `[ETag]` that is there twice, that is not a whole number, a string, a `Guid`, an enum, an ID or a `[Value]` of one of these, or that is in a type of a feature which it does not answer with;
 - two handlers, jobs, events or endpoints with the same name;
 - two features with the same verb and route. Different placeholder names or letter case do not make a route different.

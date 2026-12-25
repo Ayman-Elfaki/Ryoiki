@@ -9,6 +9,8 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ApiExplorer;
+using Microsoft.AspNetCore.Mvc.Formatters;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.Net.Http.Headers;
 using Microsoft.OpenApi;
@@ -190,7 +192,7 @@ internal static class FeatureDescriptions
     /// parameters; the transformer adds those of the message.
     /// </summary>
     public static void Describe<TMessage, TResponse>(
-        IEndpointConventionBuilder endpoint, BodyKind body, string verb, EndpointOptions<TMessage, TResponse>? options)
+        IEndpointConventionBuilder endpoint, BodyKind body, string verb, EndpointOptions<TMessage, TResponse>? options, object[] attributes)
         where TMessage : notnull
         where TResponse : notnull
     {
@@ -217,7 +219,8 @@ internal static class FeatureDescriptions
         }
 
         var (status, response) = Answer(typeof(TResponse));
-        endpoint.WithMetadata(options?.Stream is { } stream ? new ProducesResponseTypeMetadata(status, stream.Item, [stream.ContentType])
+        endpoint.WithMetadata(typeof(TResponse) == typeof(FileAnswer) ? new ProducesResponseTypeMetadata(status, typeof(Stream), ContentTypes(attributes))
+            : options?.Stream is { } stream ? new ProducesResponseTypeMetadata(status, stream.Item, [stream.ContentType])
             : response is null ? new ProducesResponseTypeMetadata(status, typeof(void))
             : new ProducesResponseTypeMetadata(status, response, ["application/json"]));
         if (options?.ETag is not null && verb is "GET" or "QUERY")
@@ -374,6 +377,20 @@ internal static class FeatureDescriptions
     private static bool Has<TAttribute>(ParameterInfo parameter) where TAttribute : Attribute => Find<TAttribute>(parameter) is not null;
 
     private static bool IsFile(Type type) => type == typeof(IFormFile) || type == typeof(IReadOnlyList<IFormFile>);
+
+    /// <summary>
+    /// The attributes that say what a file can be, such as <c>[Produces]</c>. ASP.NET Core must not see them as well, or it describes the file
+    /// once more for each of them.
+    /// </summary>
+    public static IEnumerable<IApiResponseMetadataProvider> FileTypes(object[] attributes) =>
+        attributes.OfType<IApiResponseMetadataProvider>().Where(said => said.StatusCode == StatusCodes.Status200OK);
+
+    private static string[] ContentTypes(object[] attributes)
+    {
+        var types = new MediaTypeCollection();
+        FileTypes(attributes).LastOrDefault()?.SetContentTypes(types);
+        return types.Count > 0 ? [.. types] : ["application/octet-stream"];
+    }
 
     /// <summary>The status of a response, and what it sends, if anything.</summary>
     private static (int Status, Type? Sent) Answer(Type response) =>

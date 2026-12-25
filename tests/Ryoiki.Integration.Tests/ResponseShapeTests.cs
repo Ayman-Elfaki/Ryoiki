@@ -252,14 +252,91 @@ public sealed class ResponseShapeTests(Postgres postgres)
     }
 
     [Fact]
+    public async Task A_file_is_sent_as_it_is()
+    {
+        await using var app = await HttpBoards.Start(postgres);
+        var shown = await app.Send(HttpMethod.Get, "/files/digits");
+        Assert.Equal((200, "0123456789", "text/plain", null, "bytes"), (shown.Status, shown.Body, shown["Content-Type"], shown["Content-Disposition"], shown["Accept-Ranges"]));
+
+        var saved = await app.Send(HttpMethod.Get, "/files/report");
+        Assert.Equal((200, "%PDF", "application/pdf"), (saved.Status, saved.Body, saved["Content-Type"]));
+        Assert.StartsWith("attachment;", saved["Content-Disposition"]);
+        Assert.Contains("filename*=UTF-8''Bericht%20M%C3%A4rz.pdf", saved["Content-Disposition"]);
+
+        var packed = await app.Send(HttpMethod.Query, "/files", new { Names = new[] { "a", "b" } }, user: null);
+        Assert.Equal((200, "a+b", "application/x-pack"), (packed.Status, packed.Body, packed["Content-Type"]));
+    }
+
+    [Theory]
+    [InlineData("digits")]
+    [InlineData("stream")]
+    public async Task A_client_can_ask_for_a_part_of_a_file(string name)
+    {
+        await using var app = await HttpBoards.Start(postgres);
+        var part = await app.Send(HttpMethod.Get, $"/files/{name}", headers: ["Range", "bytes=2-4"]);
+        Assert.Equal((206, "234", "bytes 2-4/10"), (part.Status, part.Body, part["Content-Range"]));
+        var beyond = await app.Send(HttpMethod.Get, $"/files/{name}", headers: ["Range", "bytes=20-"]);
+        Assert.Equal((416, "", "bytes */10"), (beyond.Status, beyond.Body, beyond["Content-Range"]));
+    }
+
+    [Fact]
+    public async Task A_file_that_cannot_seek_comes_as_a_whole()
+    {
+        await using var app = await HttpBoards.Start(postgres);
+        var whole = await app.Send(HttpMethod.Get, "/files/live", headers: ["Range", "bytes=2-4"]);
+        Assert.Equal((200, "0123456789", null), (whole.Status, whole.Body, whole["Content-Range"]));
+        Assert.True(app.Services.GetRequiredService<Wire>().IsClosed);
+    }
+
+    [Fact]
+    public async Task A_client_that_has_the_file_does_not_get_it_again()
+    {
+        await using var app = await HttpBoards.Start(postgres);
+        var tag = (await app.Send(HttpMethod.Get, "/files/digits"))["ETag"]!;
+        var same = await app.Send(HttpMethod.Get, "/files/digits", headers: ["If-None-Match", tag]);
+        Assert.Equal((304, "", tag), (same.Status, same.Body, same["ETag"]));
+        Assert.Equal(200, (await app.Send(HttpMethod.Get, "/files/digits", headers: ["If-None-Match", "\"other\""])).Status);
+
+        Assert.Equal(304, (await app.Send(HttpMethod.Query, "/files", new { Names = new[] { "a" } }, headers: ["If-None-Match", "\"1\""])).Status);
+
+        // Nobody reads the stream, but it still has to be closed.
+        var unchanged = await app.Send(HttpMethod.Get, "/files/stream", headers: ["If-Modified-Since", $"{Download.Changed:R}"]);
+        Assert.Equal((304, ""), (unchanged.Status, unchanged.Body));
+        Assert.True(app.Services.GetRequiredService<Wire>().IsClosed);
+    }
+
+    [Fact]
+    public async Task A_file_can_be_refused_like_anything_else()
+    {
+        await using var app = await HttpBoards.Start(postgres);
+        var none = await app.Send(HttpMethod.Get, "/files/none");
+        Assert.Equal((404, "application/problem+json"), (none.Status, none["Content-Type"]));
+        var stranger = await app.Send(HttpMethod.Get, "/files/stream", user: null);
+        Assert.Equal((403, "application/problem+json"), (stranger.Status, stranger["Content-Type"]));
+        Assert.False(app.Services.GetRequiredService<Wire>().IsClosed);
+    }
+
+    [Fact]
     public async Task The_document_describes_them()
     {
         await using var server = await DataTests.Server(openApi: true);
-        var paths = (await server.GetTestClient().GetFromJsonAsync<JsonElement>("/openapi/v1.json", Token)).GetProperty("paths");
+        var document = await server.GetTestClient().GetFromJsonAsync<JsonElement>("/openapi/v1.json", Token);
+        var paths = document.GetProperty("paths");
         Assert.Equal("#/components/schemas/Tick", Schema("/ticks", "get", "200", "application/jsonl").GetProperty("$ref").GetString());
         Assert.Equal("#/components/schemas/Tick", Schema("/ticks/{name}", "get", "200", "text/event-stream").GetProperty("$ref").GetString());
         Assert.Equal("string", Schema("/news", "get", "200", "text/event-stream").GetProperty("type").GetString());
         Assert.Equal("array", Schema("/ticks/all", "get", "200", "application/json").GetProperty("type").GetString());
+
+        foreach (var file in new[]
+                 {
+                     Schema("/files/{name}", "get", "200", "text/plain"), Schema("/files/{name}", "get", "200", "application/pdf"),
+                     Schema("/files", "query", "200", "application/octet-stream"),
+                 })
+        {
+            Assert.Equal("binary", (file.TryGetProperty("$ref", out var name)
+                ? document.GetProperty("components").GetProperty("schemas").GetProperty(name.GetString()!.Split('/')[^1])
+                : file).GetProperty("format").GetString());
+        }
 
         Assert.Equal("#/components/schemas/OrderTicketResponse", Schema("/tickets/orders", "post", "201", "application/json").GetProperty("$ref").GetString());
         Assert.Equal(["Location", "ETag"], Response("/tickets/orders", "post", "201").GetProperty("headers").EnumerateObject().Select(header => header.Name));

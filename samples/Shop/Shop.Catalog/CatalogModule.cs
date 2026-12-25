@@ -1,8 +1,5 @@
 using System.Globalization;
 using System.Text;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Ryoiki;
@@ -12,17 +9,12 @@ using Shop.Catalog.Domain;
 
 namespace Shop.Catalog;
 
-/// <summary>The attribute on the module applies to all of its features. The two hooks add what no attribute describes.</summary>
+/// <summary>The attribute on the module applies to all of its features. The hook adds what no attribute describes.</summary>
 [Module("catalog"), Audited]
 public static partial class CatalogModule
 {
     static partial void OnConfigureServices(IServiceCollection services) =>
         services.AddOptions<ReorderOptions>().BindConfiguration("Catalog:Reorder");
-
-    static partial void OnMapEndpoints(IEndpointRouteBuilder endpoints) => endpoints
-        .MapGet("/products.csv", async (CatalogDb.Reads reads, ProductCsv csv, CancellationToken cancellationToken) =>
-            Results.Text(csv.Write(await reads.Products.OrderBy(row => row.Sku).ToListAsync(cancellationToken)), "text/csv"))
-        .WithTags("catalog");
 }
 
 public sealed partial class CatalogDb(DbContextOptions<CatalogDb> options) : ModuleDbContext(options)

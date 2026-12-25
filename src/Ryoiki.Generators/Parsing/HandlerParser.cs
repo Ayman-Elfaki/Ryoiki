@@ -316,9 +316,13 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
     private static bool IsToken(string? name) => name is { Length: > 0 } && name.All(character =>
         character is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' || "!#$%&'*+-.^_`|~".IndexOf(character) >= 0);
 
-    /// <summary>Why a response that decides about the status is of no use here.</summary>
+    /// <summary>Why a response that is more than its data is of no use here.</summary>
     private static string? Misplaced(ITypeSymbol? response, string? route, bool reads, string kind) =>
-        !(response.IsRyoiki("Created") || response.IsRyoiki("Created`1") || response.IsRyoiki("Accepted") || response.IsRyoiki("Accepted`1")) ? null
+        response.IsRyoiki("FileAnswer")
+            ? route is null ? "returns a FileAnswer, which is an answer to a request, but it has no route"
+            : !reads ? "returns a FileAnswer, but commits. Answer with a Location, and send the file from a feature that only reads"
+            : null
+        : !(response.IsRyoiki("Created") || response.IsRyoiki("Created`1") || response.IsRyoiki("Accepted") || response.IsRyoiki("Accepted`1")) ? null
         : route is null ? $"returns {response!.Name}, which is an answer to a request, but it has no route"
         : reads ? $"is a {kind}, which neither creates nor begins anything. So it cannot answer with {response!.Name}"
         : null;
@@ -392,7 +396,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         }
 
         return !response.IsReachable() ? $"returns {response.Name}, which is private, so generated code cannot use it. Make it internal"
-            : isSent && JsonShape.Unwritten(response) is { } problem ? $"returns a response that {problem}"
+            : isSent && !response.IsRyoiki("FileAnswer") && JsonShape.Unwritten(response) is { } problem ? $"returns a response that {problem}"
             : null;
     }
 
