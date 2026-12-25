@@ -11,7 +11,7 @@ namespace Boards;
 [Module("boards"), Audience("everyone")]
 public static partial class BoardsModule
 {
-    static partial void OnConfigureServices(IServiceCollection services) => services.AddScoped<OfficeScope>().AddScoped<Pause>().AddScoped<SlidePlan>().AddSingleton<Wire>();
+    static partial void OnConfigureServices(IServiceCollection services) => services.AddScoped<OfficeScope>().AddScoped<Pause>().AddScoped<SlidePlan>().AddSingleton<Wire>().AddSingleton<Kitchen>();
 }
 
 public sealed partial class BoardsDb(DbContextOptions<BoardsDb> options, OfficeScope scope) : ModuleDbContext(options)

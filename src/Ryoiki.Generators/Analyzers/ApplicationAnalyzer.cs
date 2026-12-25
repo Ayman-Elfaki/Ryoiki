@@ -9,6 +9,7 @@ using Ryoiki.Generators.Emitting;
 using Ryoiki.Generators.Models;
 using Ryoiki.Generators.Parsing;
 using Ryoiki.Generators.Support;
+using IPropertyReferenceOperation = Microsoft.CodeAnalysis.Operations.IPropertyReferenceOperation;
 
 namespace Ryoiki.Generators.Analyzers;
 
@@ -39,8 +40,42 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         {
             var found = new Found(start.Compilation);
             start.RegisterSymbolAction(symbol => Analyze(symbol, found), SymbolKind.NamedType);
+            start.RegisterOperationAction(ReadByCached, OperationKind.PropertyReference);
             start.RegisterCompilationEndAction(end => Finish(end, found));
         });
+    }
+
+    /// <summary>
+    /// A cached feature that reads from a table names its aggregate. The generator cannot say so, because it writes <c>Reads</c> itself.
+    /// </summary>
+    private static void ReadByCached(OperationAnalysisContext context)
+    {
+        if (((IPropertyReferenceOperation)context.Operation).Property is not
+            {
+                Type: INamedTypeSymbol { Name: "IQueryable", TypeArguments: [INamedTypeSymbol row] },
+                ContainingType: { Name: "Reads", ContainingType: { } database },
+            } || !database.IsModuleDatabase())
+        {
+            return;
+        }
+
+        for (var feature = context.ContainingSymbol.ContainingType; feature is not null; feature = feature.ContainingType)
+        {
+            if (feature.Attribute("CachedAttribute") is not { ConstructorArguments: [_, { Kind: TypedConstantKind.Array } named] })
+            {
+                continue;
+            }
+
+            var table = $"class {row.ToDisplayString()}";
+            if (!named.Values.Select(value => value.Value).OfType<INamedTypeSymbol>()
+                .Any(aggregate => DomainParser.Aggregate(aggregate) is { } model && PersistenceEmitter.Names(model).Contains(table)))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.Handler, context.Operation.Syntax.GetLocation(),
+                    $"{feature.Name} is [Cached] and reads {context.Operation.Syntax}, but does not name the aggregate it belongs to, so a change of it would go unnoticed. Add it to the attribute"));
+            }
+
+            return;
+        }
     }
 
     private static void Analyze(SymbolAnalysisContext context, Found found)
@@ -102,13 +137,18 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             found.Content.Add(type);
         }
 
+        if (type.Has("CachedAttribute") && !type.Has("FeatureAttribute"))
+        {
+            Report(type, $"{type.Name} is [Cached], but only a feature has a response to keep");
+        }
+
         var parser = new HandlerParser(type, context.Compilation, Report);
         var handler =
             type.Attribute("FeatureAttribute") is { } feature ? parser.Feature(feature)
             : type.Has("OnAttribute") ? parser.Event()
             : type.Attribute("JobAttribute") is { } job ? parser.Job(job)
             : null;
-        if (handler is { Outcome: Outcome.Decision or Outcome.Decisions } or { Kind: HandlerKind.Job } or { GaveUp: not null } or { Feature: { Retries: > 0 } or { KeepTicks: > 0 } }
+        if (handler is { Outcome: Outcome.Decision or Outcome.Decisions } or { Kind: HandlerKind.Job } or { GaveUp: not null } or { Feature: { Retries: > 0 } or { KeepTicks: > 0 } or { Cached: not null } }
             || handler?.Arguments.Any(argument =>
                 argument.Load is not null || argument.Kind is ArgumentKind.JobScheduler or ArgumentKind.UnitOfWork) == true)
         {

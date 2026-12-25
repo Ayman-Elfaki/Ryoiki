@@ -23,6 +23,11 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
     /// <summary>What the next commit does to jobs that are already waiting, in this order.</summary>
     private readonly List<JobChange> _changes = [];
 
+    /// <summary>The aggregates that the next commit changes and that cached responses depend on.</summary>
+    private readonly HashSet<string> _touched = [];
+
+    private DateTimeOffset _touchedAt;
+
     private int _queued;
 
     /// <summary>Whether the next commit has something for the workers. Each time they look costs them several queries.</summary>
@@ -42,13 +47,18 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
     /// <summary>The workflows that are deleted some time after they have ended.</summary>
     protected internal virtual IReadOnlyList<Retention> Retentions => [];
 
+    /// <summary>The aggregates that the features of the module keep responses about.</summary>
+    protected internal virtual IReadOnlyList<CachedAggregate> CachedAggregates => [];
+
     async Task<Result> IUnitOfWork.Commit(CancellationToken cancellationToken)
     {
         try
         {
             Children.Finish();
+            AnnounceTouched();
             await Save(cancellationToken);
             Children.Clear();
+            ForgetTouched();
             if (_hasWork)
             {
                 _hasWork = false;
@@ -198,6 +208,7 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
     {
         Children.Clear();
         _changes.Clear();
+        _touched.Clear();
         _hasWork = false;
 
         // At any other time children wait, because they may still move. Now they go with their parent, or the next load would
@@ -216,6 +227,7 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
     {
         Children.Clear();
         _changes.Clear();
+        _touched.Clear();
         _hasWork = false;
         ChangeTracker.Clear();
     }
@@ -260,6 +272,47 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
         });
     }
 
+    /// <summary>Remembers that the next commit changes an aggregate, if a response may be kept that depends on it.</summary>
+    internal void Touch(Type aggregate, DateTimeOffset at)
+    {
+        if (CachedAggregates.FirstOrDefault(cached => cached.Aggregate == aggregate) is { } found)
+        {
+            (_touchedAt, _hasWork) = (at, true);
+            _touched.Add(found.Name);
+        }
+    }
+
+    /// <summary>
+    /// In the outbox, so that every host hears of it if this is committed, and only then. Also this host, because a transaction of the caller
+    /// may end long after the commit here.
+    /// </summary>
+    internal void AnnounceTouched()
+    {
+        if (_touched.Count > 0)
+        {
+            Set<OutboxRow>().Add(new OutboxRow
+            {
+                Id = NextId(_touchedAt),
+                Name = CachedResponses.Changed,
+                EventVersion = 1,
+                Payload = CachedResponses.Write(_touched),
+                TraceParent = Telemetry.TraceParent,
+                CreatedAt = _touchedAt,
+                DueAt = _touchedAt,
+            });
+        }
+    }
+
+    /// <summary>Saved. Whoever has made the change may look at once, so this host does not wait for the event.</summary>
+    internal void ForgetTouched()
+    {
+        if (_touched.Count > 0)
+        {
+            Services?.GetService<CachedResponses>()?.Raise(_touched);
+            _touched.Clear();
+        }
+    }
+
     internal void Schedule(string job, object? args, DateTimeOffset due, DateTimeOffset at, string? key = null, DateTimeOffset? expires = null)
     {
         _hasWork = true;
@@ -302,8 +355,9 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
     }
 
     /// <summary>What the scope of this instance knows. Null if it was created without one, for example by a tool.</summary>
-    private string? Context => this.GetService<IDbContextOptions>().FindExtension<CoreOptionsExtension>()?.ApplicationServiceProvider
-        ?.GetService<WorkContext>()?.Store();
+    private string? Context => Services?.GetService<WorkContext>()?.Store();
+
+    private IServiceProvider? Services => this.GetService<IDbContextOptions>().FindExtension<CoreOptionsExtension>()?.ApplicationServiceProvider;
 
     private IEnumerable<EntityEntry<JobRow>> AddedJobs() => ChangeTracker.GetEntriesForState<JobRow>(added: true);
 
@@ -373,6 +427,10 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
         });
         ConfigureWork(builder);
         OnRowsConfigured(builder);
+        foreach (var cached in CachedAggregates)
+        {
+            cached.Check(builder.Model);
+        }
 
         foreach (var entity in builder.Model.GetEntityTypes())
         {

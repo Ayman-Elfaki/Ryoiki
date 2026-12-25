@@ -509,6 +509,37 @@ public sealed class IllegalCodeTests
     [InlineData("RYK010", "[On] public static Decision<Here> Begin", "public Decision<Here> Restart() => new Here(Id); [On] public static Decision<Here> Begin")]
     public Task Application(string id, params string[] changes) => Fails(id, Change(changes));
 
+    /// <summary>There are many reasons, so it has to be the right one.</summary>
+    [Theory]
+    [InlineData("names no aggregate", "Cached(\"00:10:00\", typeof(Shelf), typeof(Visit))", "Cached(\"00:10:00\")")]
+    [InlineData("an invalid duration", "Cached(\"00:10:00\", typeof(Shelf), typeof(Visit))", "Cached(\"10 minutes\", typeof(Shelf))")]
+    [InlineData("reads reads.Shelfs", "Cached(\"00:10:00\", typeof(Shelf), typeof(Visit))", "Cached(\"00:10:00\", typeof(Visit))")]
+    [InlineData("names Name, which is not", "Cached(\"00:10:00\", typeof(Shelf), typeof(Visit))", "Cached(\"00:10:00\", typeof(Shelf), typeof(Name))")]
+    [InlineData("names Used, which is not", "Cached(\"00:10:00\", typeof(Shelf), typeof(Visit))", "Cached(\"00:10:00\", typeof(Shelf), typeof(Shelf.Used))")]
+    [InlineData("names String, which is not", "Cached(\"00:10:00\", typeof(Shelf), typeof(Visit))", "Cached(\"00:10:00\", typeof(Shelf), typeof(string))")]
+    [InlineData("takes an ICurrentUser", "Handle(Query query, ShopDb.Reads reads, CancellationToken token) =>", "Handle(Query query, ShopDb.Reads reads, ICurrentUser user, CancellationToken token) =>")]
+    [InlineData("reads Cart, but does not name it", "Handle(Query query, ShopDb.Reads reads, CancellationToken token) =>", "Handle(Query query, ShopDb.Reads reads, IAggregateStore<Cart, CartId> carts, CancellationToken token) =>")]
+    [InlineData("reads Cart, but does not name it", "Handle(Query query, ShopDb.Reads reads, CancellationToken token) =>", "Handle(Query query, ShopDb.Reads reads, [Load] Cart? cart, CancellationToken token) =>", "public sealed partial record Query(Name? Room);", "public sealed partial record Query(Name? Room, CartId Id);")]
+    [InlineData("reads reads.Carts", "row.Place.Room == query.Room).Select(", "row.Place.Room == query.Room && reads.Carts.Any(cart => cart.Id == row.Place.Beside)).Select(")]
+    [InlineData("reads reads.Carts", "row.Place.Room == query.Room).Select(", "row.Place.Room == query.Room && Beside(reads).Any()).Select(", "public sealed record Response(IReadOnlyList<ShelfId> Ids);", "public sealed record Response(IReadOnlyList<ShelfId> Ids); static IQueryable<CartId> Beside(ShopDb.Reads reads) => reads.Carts.Select(cart => cart.Id);")]
+    [InlineData("Query.Size has a [JsonIgnore]", "public sealed partial record Query(Name? Room);", "public sealed partial record Query(Name? Room, [property: System.Text.Json.Serialization.JsonIgnore] int Size = 1);")]
+    [InlineData("Response.Size has a [JsonIgnore]", "Response(IReadOnlyList<ShelfId> Ids)", "Response(IReadOnlyList<ShelfId> Ids, [property: System.Text.Json.Serialization.JsonIgnore] int Size = 1)")]
+    [InlineData("so its response is written and read again", "Response(IReadOnlyList<ShelfId> Ids)", "Response(IReadOnlyList<ShelfId> Ids, object? Extra = null)")]
+    [InlineData("it commits", "[Feature(Verb.Get, \"/shelves\"), Public,", "[Feature(Verb.Post, \"/shelves\"), Public,", "public sealed partial record Query(Name? Room);", "public sealed partial record Command(Name? Room);", "Handle(Query query, ShopDb.Reads reads", "Handle(Command query, ShopDb.Reads reads")]
+    [InlineData("only a feature has a response", "public interface IClockFace;", "public interface IClockFace; [Job(\"cached\"), Cached(\"00:10:00\", typeof(Shelf))] public static partial class CachedJob { static void Handle() { } }")]
+    [InlineData("answers with a file", "public interface IClockFace;", "public interface IClockFace; [Feature(Verb.Get, \"/shelves.csv\"), Public, Cached(\"00:10:00\", typeof(Shelf))] public static partial class ShelfFile { static FileAnswer Handle() => FileAnswer.From(new byte[0], \"text/csv\"); }")]
+    [InlineData("takes an IWorkContext", "Handle(Query query, ShopDb.Reads reads, CancellationToken token) =>", "Handle(Query query, ShopDb.Reads reads, IWorkContext work, CancellationToken token) =>")]
+    [InlineData("calls GetCart", "Handle(Query query, ShopDb.Reads reads, CancellationToken token) =>", "Handle(Query query, ShopDb.Reads reads, GetCart.Handler carts, CancellationToken token) =>")]
+    [InlineData("policy about what is loaded", "public interface IClockFace;", "public interface IClockFace; public sealed class MayLook : IPolicy<object, Shelf> { public ValueTask<bool> Allows(ICurrentUser user, object message, Shelf shelf, CancellationToken token) => new(true); } [Feature(Verb.Get, \"/shelves/{id}\"), Require<MayLook>, Cached(\"00:10:00\", typeof(Shelf))] public static partial class SeeShelf { public sealed partial record Query(ShelfId Id); static int Handle(Query query, [Load] Shelf shelf) => 1; }")]
+    [InlineData("one by one", "public interface IClockFace;", "public interface IClockFace; [Feature(Verb.Get, \"/x\", Stream = StreamFormat.JsonLines), Public, Cached(\"00:10:00\", typeof(Shelf))] public static partial class Bad { static IAsyncEnumerable<int> Handle() => null!; }")]
+    [InlineData("no response to keep", "public interface IClockFace;", "public interface IClockFace; [Feature(Verb.Get, \"/x\"), Public, Cached(\"00:10:00\", typeof(Shelf))] public static partial class Bad { static void Handle() { } }")]
+    public async Task A_response_that_cannot_be_kept(string why, params string[] changes)
+    {
+        var errors = await Compiler.Errors(Change(changes));
+        Assert.Contains(errors, error => error.StartsWith("RYK010", StringComparison.Ordinal) && error.Contains(why, StringComparison.Ordinal));
+        Assert.DoesNotContain(errors, error => error.StartsWith("RYK", StringComparison.Ordinal) && !error.StartsWith("RYK010", StringComparison.Ordinal));
+    }
+
     [Theory]
     [InlineData("[Job(\"tick\", Every = \"01:00:00\")] public static partial class Tick { static void Handle() { } }")]
     [InlineData("[Job(\"tick\", Queue = \"slow\")] public static partial class Tick { static void Handle() { } }")]
@@ -523,6 +554,9 @@ public sealed class IllegalCodeTests
     [InlineData("int? Limit) : Cart(Id)\n    {", "int? Limit) : Cart(Id)\n    {\n        public int Size => Items.Count;\n        public int? Limit { get; init; } = Limit is < 0 ? null : Limit;\n        public int? Most { get => Limit; init => Limit = value; }")]
     [InlineData("public interface IClockFace;", "public interface IClockFace; [Feature(Verb.Get, \"/x\", Stream = StreamFormat.JsonLines), Public] public static partial class Look { static async Task<Result<IAsyncEnumerable<string?>>> Handle() { await Task.Yield(); return new Error.NotFound(\"x\"); } }")]
     [InlineData("public interface IClockFace;", "public interface IClockFace; [Feature(Verb.Get, \"/x\"), Public] public static partial class Look { static async Task<Result<FileAnswer>> Handle() { await Task.Yield(); return FileAnswer.From(System.IO.Stream.Null, \"a/b\", \"c\"); } }")]
+    [InlineData("Handle(Query query, ShopDb.Reads reads, CancellationToken token) =>", "Handle(Query query, ShopDb.Reads reads, IAggregateStore<Shelf, ShelfId> shelves, CancellationToken token) =>")]
+    [InlineData("row.Place.Room == query.Room).Select(", "row.Place.Room == query.Room && reads.VisitHistory.Any()).Select(")]
+    [InlineData("[Feature(Verb.Get, \"/shelves\"), Public, Cached", "[Feature, Cached")]
     [InlineData("[Columns] public sealed record Berth(Name Room, CartId? Beside, DayOfWeek? Day, int? Row);", "[Columns] public sealed record Berth(Name Room, CartId? Beside, DayOfWeek? Day, int? Row) { public bool IsHigh => Row > 3; }")]
     [InlineData("[Columns] public sealed record Berth(Name Room, CartId? Beside, DayOfWeek? Day, int? Row);", "[Columns] public sealed record Berth(Name Room, CartId? Beside, DayOfWeek? Day, int? Row); [Event(\"placed\")] public sealed partial record Placed(Berth Place, System.Collections.Immutable.ImmutableArray<Berth> Others);")]
     [InlineData("[Columns] public sealed record Berth(Name Room, CartId? Beside, DayOfWeek? Day, int? Row);", "[Columns] public sealed record Pair<T>(T Row, Name Room);", "Berth place) =>", "Pair<int> place) =>", "ShelfId Id, Berth Place, Berth? Next)", "ShelfId Id, Pair<int> Place, Pair<int>? Next)", "Broken(ShelfId Id, Berth Place)", "Broken(ShelfId Id, Pair<int> Place)")]
@@ -593,6 +627,21 @@ public sealed class IllegalCodeTests
         Assert.StartsWith("RYK007", Assert.Single(errors));
 
         Assert.Empty(await Compiler.Errors(Compiler.Compile("[assembly: RyoikiHost]", "Host", reference)));
+    }
+
+    /// <summary>Compiled on their own, because the shop has a database and everything in one assembly.</summary>
+    [Fact]
+    public async Task A_cached_feature_needs_a_database_and_aggregates_of_its_own_module()
+    {
+        const string look = "public static partial class Look { public sealed partial record Query(int Number); static int Handle(Query query) => 1; }";
+        const string thing = "[Id] public readonly partial record struct ThingId; [Aggregate] public closed partial record Thing(ThingId Id) { public sealed partial record Here(ThingId Id) : Thing(Id); }";
+        var errors = await Compiler.Errors(Compiler.Compile(
+            $"[Module(\"mine\")] public static partial class MyModule; {thing} [Feature, Cached(\"00:10:00\", typeof(Thing))] {look}", "Mine"));
+        Assert.Contains(errors, error => error.StartsWith("RYK009", StringComparison.Ordinal) && error.Contains("Look", StringComparison.Ordinal));
+
+        errors = await Compiler.Errors(Compiler.Compile(
+            $"[Module(\"mine\")] public static partial class MyModule; [Feature, Cached(\"00:10:00\", typeof(Thing))] {look}", "Mine", Reference("Shared", thing)));
+        Assert.Contains(errors, error => error.StartsWith("RYK010", StringComparison.Ordinal) && error.Contains("of another module", StringComparison.Ordinal));
     }
 
     [Fact]

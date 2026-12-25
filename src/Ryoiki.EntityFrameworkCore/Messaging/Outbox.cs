@@ -15,8 +15,10 @@ public sealed class OutboxDispatcher<TDb>(
     ILogger<OutboxDispatcher<TDb>> logger) : LeasedQueue<TDb, OutboxRow>(scopes, clock, options, logger)
     where TDb : ModuleDbContext
 {
-    protected override Task<Delivery> Run(OutboxRow row, CancellationToken cancellationToken) => row.Secret is Secrets.Removed
-        ? Task.FromResult(WithoutSecret())
+    /// <remarks>What has changed only concerns the hosts themselves, which look for it. A transport may lead out of the application.</remarks>
+    protected override Task<Delivery> Run(OutboxRow row, CancellationToken cancellationToken) => row.Name == CachedResponses.Changed
+        ? Task.FromResult<Delivery>(new Delivery.Done())
+        : row.Secret is Secrets.Removed ? Task.FromResult(WithoutSecret())
         : transport.Publish(Envelope(row), cancellationToken);
 
     private protected override Task<Delivery> GiveUp(OutboxRow row, Delivery.Dead reason, CancellationToken cancellationToken) =>

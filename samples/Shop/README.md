@@ -89,6 +89,7 @@ The database is new at every start.
 | `Reads` for queries | `ListOrders` in [Orders](Shop.Orders/Features/Orders.cs) | Orders |
 | `[FeatureGroup]` | `ForStaff` in [Products](Shop.Catalog/Features/Products.cs) | Catalog, as Sam |
 | `FileAnswer` | `ExportProducts` in [Products](Shop.Catalog/Features/Products.cs) | Catalog, CSV |
+| `[Cached]` | `BrowseProducts` in [Products](Shop.Catalog/Features/Products.cs), emptied by whatever changes a product | Store, after an edit in the catalog |
 | `ToPage`, `Cursor` | `ListOrders`, and `BrowseProducts` in [Products](Shop.Catalog/Features/Products.cs) | Store, Next |
 | The `Value` inside a column, in SQL | The totals of `ListOrders`, the search of `BrowseProducts` in [Products](Shop.Catalog/Features/Products.cs) | Orders; Store, Search |
 

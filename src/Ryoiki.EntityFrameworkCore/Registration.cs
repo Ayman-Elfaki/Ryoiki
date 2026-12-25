@@ -34,6 +34,16 @@ public static class RyoikiBuilderExtensions
         builder.Services.Replace(ServiceDescriptor.Singleton(options));
         return builder;
     }
+
+    /// <summary>Tunes the cache for features with a <see cref="CachedAttribute"/>.</summary>
+    public static RyoikiBuilder ConfigureCache(this RyoikiBuilder builder, Action<CacheOptions> configure)
+    {
+        var options = new CacheOptions();
+        configure(options);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaxBytes);
+        builder.Services.Replace(ServiceDescriptor.Singleton(options));
+        return builder;
+    }
 }
 
 /// <summary>Called by generated modules.</summary>
@@ -87,6 +97,20 @@ public static class ModuleRegistration
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, TimeZones>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, QueueNames>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, QueueGauges>());
+    }
+
+    /// <summary>For a module with cached responses. All modules share the memory for them.</summary>
+    public static void AddCachedResponses(this IServiceCollection services)
+    {
+        if (services.Any(service => service.ServiceType == typeof(CachedResponses)))
+        {
+            return;
+        }
+
+        services.TryAddSingleton(new CacheOptions());
+        services.AddSingleton<CachedResponses>();
+        services.AddSingleton(new HostSubscription(new EventSubscription(
+            CachedResponses.Changed, 1, nameof(CachedResponses), static (provider, envelope, _) => CachedResponses.Hear(provider, envelope))));
     }
 
     private static void AddPump<TDb, TPump>(IServiceCollection services)

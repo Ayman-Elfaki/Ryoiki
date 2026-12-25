@@ -54,6 +54,15 @@ internal static class Sources
             public sealed partial record Broken(ShelfId Id, Berth Place) : Shelf(Id);
         }
 
+        [Feature(Verb.Get, "/shelves"), Public, Cached("00:10:00", typeof(Shelf), typeof(Visit))]
+        public static partial class ListShelves
+        {
+            public sealed partial record Query(Name? Room);
+            public sealed record Response(IReadOnlyList<ShelfId> Ids);
+            static async Task<Result<Response>> Handle(Query query, ShopDb.Reads reads, CancellationToken token) =>
+                new Response([.. await reads.Shelfs.Where(row => query.Room == null || row.Place.Room == query.Room).Select(row => row.Id).ToListAsync(token)]);
+        }
+
         [Specification]
         public sealed partial record InRoom(Name Room)
         {

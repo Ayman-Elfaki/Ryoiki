@@ -98,6 +98,24 @@ public sealed class FeatureAttribute : Attribute
 }
 
 /// <summary>
+/// Keeps the response of a feature that only reads, in the memory of each host, until one of the aggregates changes or the time is over. The key is the
+/// message and the language of the caller, so whoever asks for the same gets the same. That is why it cannot depend on the user in any other
+/// way than through its policies, which are asked every time.
+/// </summary>
+/// <param name="duration">How long it is kept if nothing changes, such as "00:10:00" for ten minutes.</param>
+/// <param name="aggregates">
+/// Everything of its module that the response is made from. A commit of any of them, by a feature, an event handler or a job, empties the cache of
+/// every host. Other hosts hear of it as they do of an event for a handler with <see cref="OnAttribute.EveryHost"/>, a moment later.
+/// </param>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class CachedAttribute(string duration, params Type[] aggregates) : Attribute
+{
+    public string Duration { get; } = duration;
+
+    public IReadOnlyList<Type> Aggregates { get; } = aggregates;
+}
+
+/// <summary>
 /// What several endpoints have in common, such as those for staff. Goes on a <c>static class</c>, also in an assembly that several modules
 /// share, and features name it as their <see cref="FeatureAttribute.Group"/>. Every <see cref="RequireAttribute{TPolicy}"/> next to it is asked
 /// after those of the module, except by a feature that is <see cref="PublicAttribute"/>. Attributes of ASP.NET Core next to it are on every

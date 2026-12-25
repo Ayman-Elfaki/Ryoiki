@@ -103,6 +103,12 @@ Any of them can be a `Task`. Several aggregates in one feature look like this:
 
 `Validate` is for a rule about the request itself. It runs before anything is loaded.
 
+## Keeping the response
+
+The list of products is read all the time and hardly ever changes. `[Cached("00:10:00", typeof(Product))]` on `BrowseProducts` keeps each response in memory until a
+product changes, whoever changes it, or ten minutes are over. If a cached feature reads an aggregate that it does not name, it does not compile (`RYK010`). Other hosts can lag behind a little.
+[Concepts](../concepts.md#cached-responses) says how much, and what should not be cached.
+
 ## Around the feature
 
 `Execute` is the inner part. Around it are your behaviors and the telemetry:

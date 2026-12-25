@@ -23,6 +23,12 @@ partial class ShopDb
         global::Ryoiki.EntityFrameworkCore.Retention.Of<global::Shop.VisitRow>("Visit", global::System.TimeSpan.FromTicks(25920000000000L), "Gone"),
     ];
 
+    protected override global::System.Collections.Generic.IReadOnlyList<global::Ryoiki.EntityFrameworkCore.CachedAggregate> CachedAggregates { get; } =
+    [
+        new(typeof(global::Shop.Shelf), typeof(global::Shop.ShelfRow)),
+        new(typeof(global::Shop.Visit), typeof(global::Shop.VisitRow)),
+    ];
+
     /// <summary>The module's stored data, for queries. Nothing read here is tracked or can be saved.</summary>
     public sealed class Reads(ShopDb database)
     {

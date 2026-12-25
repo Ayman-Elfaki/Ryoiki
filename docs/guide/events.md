@@ -93,7 +93,7 @@ Your code changes, but yesterday's events are still in the outbox. Something new
 
 ## On every host
 
-A handler runs on *one* of your hosts. For something that each of them keeps in memory, such as a cache, there is `[On(EveryHost = true)]`.
+A handler runs on *one* of your hosts. For something that each of them keeps in memory, such as a cache, there is `[On(EveryHost = true)]`. The responses of features have one already: [`[Cached]`](features.md#keeping-the-response).
 
 ## Remember
 

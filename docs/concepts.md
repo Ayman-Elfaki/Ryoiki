@@ -542,6 +542,41 @@ static Decision<Ticket.Open> Handle(Command command, [Load(IfMatch = nameof(Comm
 - A decision does not know its new version yet, so a feature that writes cannot return it.
 - With `RetryOnConflict` the version is compared again. Without it, someone who is faster in the very moment of the commit causes a 409.
 
+### Cached responses
+
+What everyone asks for and hardly ever changes can stay in memory:
+
+```csharp
+[Feature(Verb.Get, "/rooms"), Public, Cached("00:10:00", typeof(Room), typeof(Branch))]
+public static partial class ListRooms
+```
+
+The response is kept on each host until a commit of the module changes any room or branch, or ten minutes are over. Name every aggregate that
+the feature reads. One that `Handle` reads from `Reads`, a store or a `[Load]` and that is missing in the list does not compile.
+
+- It does not matter whether a feature, an event handler, a job or a workflow makes the change. The commit also writes an event
+  `ryoiki.changed` to the outbox, which is how other hosts learn of it.
+- **On the host that made the change** the next request sees it. **Other hosts can answer with the old response for up to `PollInterval`**,
+  also to the user who has just made the change. A cache is wrong for whatever cannot bear that.
+- Each message has a response of its own, and so has each language. If several ask for the same thing at once before it is there, the query runs for
+  each of them.
+- The policies about the user and the message are asked every time. But the response is the same for everyone, so a feature that takes an
+  `ICurrentUser`, an `IWorkContext` or the `Handler` of another feature cannot be cached, nor can one with a policy about what is loaded. If an aggregate has a
+  [query filter](#rows-that-not-everyone-may-see) that depends on more than the row, such as the branch of the user, the module's database fails when it is
+  first used. A filter for what is deleted is fine.
+- Only successful responses are kept, as JSON. They take up 64 MB on a host at most. Those that nobody has asked for lately make room:
+  `ryoiki.ConfigureCache(cache => cache.MaxBytes = …)`.
+- In a trace the feature has the tag `ryoiki.cached` when its response came from memory.
+
+Some things nobody can see for you:
+
+- A service that `Handle` calls may read other aggregates, another module or the current user. The analyzer only looks into the feature.
+- Changes made in SQL, with `ExecuteUpdate` or by another application, empty nothing. Neither do the commits of an older release that knows no
+  `[Cached]`, while it still runs beside the new one.
+- If a feature commits inside a transaction that your own code has begun, the change counts when the event is read, up to `PollInterval` after the end
+  of the transaction.
+- A host has to listen, as for handlers [on every host](#on-every-host). One with `Enabled = false` keeps nothing, unless it says `EveryHost = true`.
+
 ### Only asking
 
 `[Feature(…, ValidateOnly = true)]` lets a form ask whether a request would be accepted, with `?validateOnly=true`. The request is read, `Validate` and the

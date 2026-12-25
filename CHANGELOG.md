@@ -131,6 +131,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 - `Change<T>` tells what a request left out from what it set to null, for JSON Merge Patch.
 - `Created<T>` and `Accepted<T>` answer with 201 and 202 and a `Location`.
 - `[FeatureGroup("/portal")]` gives several endpoints a prefix, policies and attributes of ASP.NET Core in common, also across modules.
+- `[Cached("00:10:00", typeof(Room))]` keeps the responses of a feature in memory until a commit changes one of the aggregates it names, on every host.
 - `FileAnswer` answers with a file, also in parts, and with a 304 for a client that has it already.
 - `docs/gaps.md` lists what a real application needs that Ryoiki does not offer yet.
 - `[Feature(…, Stream = StreamFormat.JsonLines)]` sends an `IAsyncEnumerable<T>` as JSON lines, or as server-sent events.
