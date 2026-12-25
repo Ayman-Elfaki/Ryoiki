@@ -1,6 +1,8 @@
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Ryoiki;
+using Ryoiki.EntityFrameworkCore;
 
 namespace Boards;
 
@@ -34,6 +36,12 @@ public closed partial record Locker(LockerId Id)
     {
         public Decision<Rented> Hand(string holder) => this with { Keys = Keys.With(Key.Create(holder)) };
     }
+}
+
+internal sealed class LockerConfiguration : IEntityTypeConfiguration<LockerRow>
+{
+    public void Configure(EntityTypeBuilder<LockerRow> locker) =>
+        locker.HasConflict("no_ghosts", "locker.unknown_office", "There is no such office.");
 }
 
 /// <summary>Numbers that are never given twice. One whose decision is not saved leaves a gap.</summary>

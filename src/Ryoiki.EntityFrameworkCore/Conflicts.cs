@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Ryoiki.EntityFrameworkCore;
 
-/// <summary>Gives a constraint of the database an error of its own. Use it in <c>OnRowsConfigured</c>.</summary>
+/// <summary>Gives a constraint of the database an error of its own. Use it in <c>OnRowsConfigured</c> or in the configuration of a row.</summary>
 public static class ConflictExtensions
 {
     /// <summary>What a decision fails with that breaks this unique index.</summary>
@@ -23,6 +23,16 @@ public static class ConflictExtensions
         ArgumentException.ThrowIfNullOrEmpty(constraint);
         Conflicts.Name(builder.Model, constraint, code, message);
         return builder;
+    }
+
+    /// <summary>The same in the configuration of the row that has the constraint.</summary>
+    /// <param name="constraint">Its name in the database.</param>
+    public static EntityTypeBuilder<TRow> HasConflict<TRow>(this EntityTypeBuilder<TRow> row, string constraint, string code, string message)
+        where TRow : class
+    {
+        ArgumentException.ThrowIfNullOrEmpty(constraint);
+        Conflicts.Name(row.Metadata.Model, constraint, code, message);
+        return row;
     }
 }
 

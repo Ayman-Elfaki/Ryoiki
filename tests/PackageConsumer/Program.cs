@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Ryoiki;
 using Ryoiki.AspNetCore;
 using Ryoiki.EntityFrameworkCore;
@@ -24,7 +25,7 @@ await using (var scope = app.Services.CreateAsyncScope())
 {
     var script = scope.ServiceProvider.GetRequiredService<NotesDb>().Database.GenerateCreateScript();
     Expect(script.Contains("CREATE TABLE notes.notes"), "the generated model has a table for the aggregate");
-    Expect(script.Contains("heading") && !script.Contains(" title "), "a column keeps the name that the database class gave it");
+    Expect(script.Contains("heading") && !script.Contains(" title "), "a column keeps the name that its configuration gave it");
 }
 
 using var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
@@ -53,10 +54,11 @@ static void Expect(bool condition, string what)
 [Module("notes")]
 public static partial class NotesModule;
 
-public sealed partial class NotesDb(DbContextOptions<NotesDb> options) : ModuleDbContext(options)
+public sealed partial class NotesDb(DbContextOptions<NotesDb> options) : ModuleDbContext(options);
+
+internal sealed class NoteConfiguration : IEntityTypeConfiguration<NoteRow>
 {
-    protected override void OnRowsConfigured(ModelBuilder builder) =>
-        builder.Entity<NoteRow>().Property(row => row.Title).HasColumnName("heading");
+    public void Configure(EntityTypeBuilder<NoteRow> note) => note.Property(row => row.Title).HasColumnName("heading");
 }
 
 [Id]

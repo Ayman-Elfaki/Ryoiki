@@ -332,7 +332,7 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
             Conflicts.Check(entity);
             foreach (var property in entity.GetProperties())
             {
-                // A name chosen in OnRowsConfigured stays.
+                // A name chosen by the application stays.
                 if (property.FindAnnotation(RelationalAnnotationNames.ColumnName) is null)
                 {
                     property.SetColumnName(SnakeCase(property.Name));
@@ -362,7 +362,10 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
         }
     }
 
-    /// <summary>Adjusts the generated mapping, for example to add indexes.</summary>
+    /// <summary>
+    /// Adjusts the generated mapping, for example to add indexes. Every <c>IEntityTypeConfiguration</c> of a generated row was applied before,
+    /// so what is said here wins.
+    /// </summary>
     protected virtual void OnRowsConfigured(ModelBuilder builder)
     {
     }

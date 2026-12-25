@@ -16,33 +16,8 @@ public static partial class ReservationsModule
         services.AddOptions<OpeningHours>().BindConfiguration("Restaurant:Hours");
 }
 
-/// <summary>
-/// "Nobody else has this table at that time" is not something that one reservation can know. The database can, with two constraints.
-/// <para>
-/// <c>reservations_overlap</c> keeps visits from overlapping. EF Core does not know this kind, so it is in the migration <c>NoOverlaps</c>. It
-/// has no error of its own on purpose: <c>RetryOnConflict</c> starts over after a conflict without a name. So whoever loses a race for a table
-/// looks again and gets another one, and only hears that the restaurant is full if it is.
-/// </para>
-/// <para>
-/// The unique index below is about people instead of plans. Guests who stay too long still sit there, although their time is over.
-/// </para>
-/// </summary>
-public sealed partial class ReservationsDb(DbContextOptions<ReservationsDb> options) : ModuleDbContext(options)
-{
-    protected override void OnRowsConfigured(ModelBuilder builder)
-    {
-        builder.Entity<ReservationRow>(reservation =>
-        {
-            reservation.HasIndex(row => row.Table).IsUnique().HasFilter($"state = '{nameof(Reservation.Seated)}'")
-                .HasConflict("table.occupied", "Other guests still sit there.");
-            reservation.HasIndex(row => row.StartsAt);
-            reservation.HasIndex(row => row.Guest);
-        });
-        builder.Entity<WaitlistEntryRow>().HasIndex(row => new { row.Guest, row.Evening }).IsUnique()
-            .HasFilter($"state = '{nameof(WaitlistEntry.Waiting)}'")
-            .HasConflict("waitlist.joined", "You are already on the list for this evening.");
-    }
-}
+/// <summary>What the generator cannot know about its tables is in <c>Persistence.cs</c>.</summary>
+public sealed partial class ReservationsDb(DbContextOptions<ReservationsDb> options) : ModuleDbContext(options);
 
 /// <summary>The tables of one evening, and who has them.</summary>
 internal sealed class Evening(DateOnly date, IReadOnlyList<DateTimeOffset> times, IReadOnlyList<TableItem> tables, IReadOnlyList<Slot> taken)

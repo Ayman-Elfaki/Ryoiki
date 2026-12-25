@@ -68,6 +68,14 @@ public sealed class IllegalCodeTests
     [InlineData("RYK006", "static void Bad(ShopDb db) => db.SaveChanges();")]
     [InlineData("RYK006", "static void Bad(ShopDb db) => db.Set<CartRow>().ExecuteDelete();")]
     [InlineData("RYK006", "static void Bad(ShopDb db) => db.Set<CartRow>().ExecuteUpdate(set => set.SetProperty(row => row.State, \"x\"));")]
+    // Generated code could not apply these, and nobody would notice that something is missing.
+    [InlineData("RYK010", "private sealed class Bad : IEntityTypeConfiguration<CartRow> { public void Configure(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<CartRow> cart) { } }")]
+    [InlineData("RYK010", "internal sealed class Bad<T> : IEntityTypeConfiguration<CartRow> { public void Configure(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<CartRow> cart) { } }")]
+    [InlineData("RYK010", "internal sealed class Bad(ShopDb db) : IEntityTypeConfiguration<CartRow> { public void Configure(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<CartRow> cart) => db.ToString(); }")]
+    [InlineData("RYK010", "internal sealed class Bad : IEntityTypeConfiguration<CartRow> { private Bad() { } public void Configure(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<CartRow> cart) { } }")]
+    [InlineData("RYK010", "internal sealed record Bad : IEntityTypeConfiguration<CartRow> { public void Configure(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<CartRow> cart) { } }")]
+    [InlineData("RYK010", "internal struct Bad : IEntityTypeConfiguration<CartRow> { public void Configure(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<CartRow> cart) { } }")]
+    [InlineData("RYK010", "internal sealed class Bad : IEntityTypeConfiguration<CartRow>, IEntityTypeConfiguration<CartItemsRow> { public void Configure(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<CartRow> cart) { } public void Configure(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<CartItemsRow> item) { } }")]
     public Task Misuse(string id, string member) => Fails(id, Sources.Everything + $"\nstatic class Misuse {{ {member} }}");
 
     [Theory]

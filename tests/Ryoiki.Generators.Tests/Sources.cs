@@ -53,6 +53,11 @@ internal static class Sources
         [Module("shop")] public static partial class ShopModule;
         public sealed partial class ShopDb(DbContextOptions<ShopDb> options) : ModuleDbContext(options);
 
+        internal sealed class CartItemsConfiguration : IEntityTypeConfiguration<CartItemsRow>
+        {
+            public void Configure(Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<CartItemsRow> item) => item.HasIndex(row => row.Name);
+        }
+
         public sealed class MayClose : IPolicy<CloseCart.Command, Cart.Open>
         {
             public ValueTask<bool> Allows(ICurrentUser user, CloseCart.Command message, Cart.Open state, CancellationToken token) => new(true);

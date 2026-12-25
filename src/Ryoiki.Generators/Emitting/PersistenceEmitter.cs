@@ -122,7 +122,7 @@ internal static class PersistenceEmitter
         return code.ToString();
     }
 
-    public static string Database(TypeDeclaration database, string module, IEnumerable<AggregateModel> aggregates)
+    public static string Database(TypeDeclaration database, string module, IEnumerable<AggregateModel> aggregates, IEnumerable<string> configurations)
     {
         var ordered = aggregates.OrderBy(aggregate => aggregate.Type.FullName, System.StringComparer.Ordinal).ToList();
         var code = new CodeWriter();
@@ -135,6 +135,11 @@ internal static class PersistenceEmitter
                 foreach (var aggregate in ordered)
                 {
                     code.Line($"{MapperName(aggregate)}.Configure(builder);");
+                }
+
+                foreach (var configuration in configurations)
+                {
+                    code.Line($"builder.ApplyConfiguration(new {configuration}());");
                 }
             }
 

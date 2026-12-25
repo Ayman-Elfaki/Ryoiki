@@ -56,7 +56,7 @@ public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
         {
             Report(context, Rules.DefaultId, $"new {type.Name}() is an empty identity. Use {type.Name}.New()");
         }
-        else if (IsRow(type))
+        else if (type.IsRow())
         {
             Report(context, Rules.Writes, $"{type.Name} is written by generated code only. Change the aggregate and save its decision");
         }
@@ -127,10 +127,10 @@ public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
                 Report(context, Rules.Writes, "The generated pipeline saves changes after the handler. Return a decision instead");
                 break;
             case "ExecuteUpdate" or "ExecuteUpdateAsync" or "ExecuteDelete" or "ExecuteDeleteAsync"
-                when method.TypeArguments is [var row, ..] && IsRow(row):
+                when method.TypeArguments is [var row, ..] && row.IsRow():
                 Report(context, Rules.Writes, $"{method.Name} would change {row.Name} behind the aggregate's back");
                 break;
-            case "AsTracking" when method.TypeArguments is [var tracked, ..] && IsRow(tracked):
+            case "AsTracking" when method.TypeArguments is [var tracked, ..] && tracked.IsRow():
                 Report(context, Rules.Writes, $"Changes to a tracked {tracked.Name} would be saved without its aggregate. Query it untracked");
                 break;
             case var name when TrackingMethods.Contains(name) && invocation.Instance?.Type is { } database
@@ -138,7 +138,7 @@ public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
                 Report(context, Rules.Writes, $"{name} gives access to tracked rows. Query with {database.Name}.Reads, and change data through decisions");
                 break;
             case var name when ListChanges.Contains(name)
-                && invocation.Instance is IPropertyReferenceOperation { Property: { ContainingType: { } owner } list } && IsRow(owner):
+                && invocation.Instance is IPropertyReferenceOperation { Property: { ContainingType: { } owner } list } && owner.IsRow():
                 Report(context, Rules.Writes, $"{owner.Name}.{list.Name} is written by generated code only. Change the aggregate and save its decision");
                 break;
         }
@@ -195,15 +195,15 @@ public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
     {
         if (invocation.TargetMethod.TypeArguments is [var entity])
         {
-            return IsRow(entity);
+            return entity.IsRow();
         }
 
         foreach (var operation in invocation.Arguments.SelectMany(argument => argument.Descendants()))
         {
             if (operation is not (IConversionOperation or IArrayCreationOperation or IArrayInitializerOperation)
                 && operation.Type is { } type
-                && (IsRow(type) || type.SpecialType == SpecialType.System_Object
-                    || (type is INamedTypeSymbol { TypeArguments: [var item] } && IsRow(item))))
+                && (type.IsRow() || type.SpecialType == SpecialType.System_Object
+                    || (type is INamedTypeSymbol { TypeArguments: [var item] } && item.IsRow())))
             {
                 return true;
             }
@@ -228,7 +228,7 @@ public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
             IIncrementOrDecrementOperation increment => increment.Target,
             _ => null,
         };
-        if (target is IPropertyReferenceOperation { Property: { ContainingType: { } type } property } && IsRow(type))
+        if (target is IPropertyReferenceOperation { Property: { ContainingType: { } type } property } && type.IsRow())
         {
             Report(context, Rules.Writes, $"{type.Name}.{property.Name} is written by generated code only. Change the aggregate and save its decision");
         }
@@ -276,19 +276,6 @@ public sealed class ConstructionAnalyzer : DiagnosticAnalyzer
         for (var type = context.ContainingSymbol.ContainingType; type is not null; type = type.ContainingType)
         {
             if (type.IsAggregate())
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool IsRow(ITypeSymbol type)
-    {
-        foreach (var contract in type.AllInterfaces)
-        {
-            if (contract.Name == "IRow" && contract.ContainingNamespace.ToDisplayString() == "Ryoiki.EntityFrameworkCore")
             {
                 return true;
             }

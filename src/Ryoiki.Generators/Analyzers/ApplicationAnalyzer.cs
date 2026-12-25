@@ -60,6 +60,11 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             Report(type, $"{type.Name} is abstract, so it cannot be created as a service. Put [Service] on the classes deriving from it");
         }
 
+        if (RowConfiguration.Misfit(type) is { } misfitting)
+        {
+            Report(type, $"{type.Name} {misfitting}");
+        }
+
         if (type.BaseType?.IsAggregate() == true && type.Name.IsKeyword())
         {
             Report(type, $"The state {type.Name} is named like a keyword of C#, which generated code cannot use. Choose another name");

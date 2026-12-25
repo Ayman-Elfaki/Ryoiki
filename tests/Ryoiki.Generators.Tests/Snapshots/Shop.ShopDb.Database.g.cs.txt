@@ -14,6 +14,7 @@ partial class ShopDb
         global::Shop.CartRowMapper.Configure(builder);
         global::Shop.ShippingRowMapper.Configure(builder);
         global::Shop.VisitRowMapper.Configure(builder);
+        builder.ApplyConfiguration(new global::Shop.CartItemsConfiguration());
     }
 
     protected override global::System.Collections.Generic.IReadOnlyList<global::Ryoiki.EntityFrameworkCore.Retention> Retentions =>

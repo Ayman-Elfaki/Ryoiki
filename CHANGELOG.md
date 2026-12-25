@@ -106,6 +106,8 @@ Nothing has been published yet. Until 1.0, any version may break.
 - `[Require<TPolicy>]` on a module covers all of its endpoints that are not `[Public]`. It compiled and did nothing.
 - A policy can be about any message, or about an interface of several: `IPolicy<object, Order.Draft>`.
 - `HasConflict` gives a constraint of the database an error code of its own.
+- An `IEntityTypeConfiguration` of a generated row is found and applied without registration, before `OnRowsConfigured`. One that generated code
+  could not create is an error (RYK010).
 - `ICurrentUser.Claims` returns every value of a claim.
 - Rows can be limited to a branch or tenant with a query filter. That worked before, but is documented and tested now.
 - `NonEmpty`, `EntityList`, and IDs and values as dictionary keys can be stored as JSON.
