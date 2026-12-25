@@ -211,6 +211,11 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             return null;
         }
 
+        if (!Cached(response, reads, kind, stream, policies, out var cached))
+        {
+            return null;
+        }
+
         if (compilation.GetTypeByMetadataName("Ryoiki.Success") is { } success)
         {
             Wrapped = new Wrapped(type, _message ?? success, response ?? success);
@@ -237,8 +242,61 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
                 canCheck,
                 body,
                 stream,
-                group),
+                group,
+                cached),
         };
+    }
+
+    /// <summary>Checks that a cached response is the right one for everyone who gets it. False if it might not be.</summary>
+    private bool Cached(ITypeSymbol? response, bool reads, string kind, string? stream, List<PolicyModel> policies, out CachedModel? cached)
+    {
+        cached = null;
+        if (type.Attribute("CachedAttribute") is not { ConstructorArguments: [{ Value: string duration }, { Kind: TypedConstantKind.Array } named] })
+        {
+            return true;
+        }
+
+        var aggregates = named.Values.Select(value => value.Value as INamedTypeSymbol).ToList();
+        var parameters = type.GetMembers().OfType<IMethodSymbol>().SelectMany(method => method.Parameters).ToList();
+        var stored = parameters.Select(parameter => parameter.Type is INamedTypeSymbol { TypeArguments: [INamedTypeSymbol aggregate, _] } store
+                && (store.IsRyoiki("IAggregateStore`2") || store.IsRyoiki("IWorkflowStore`2")) ? aggregate : null)
+            .Concat(parameters.Where(parameter => parameter.Has("LoadAttribute") || parameter.Has("LoadAttribute`1")).Select(parameter => Loaded(parameter.Type)))
+            .FirstOrDefault(aggregate => aggregate is not null && !aggregates.Contains(aggregate, SymbolEqualityComparer.Default));
+
+        if ((!reads ? "is [Cached], but it commits. A cached response would leave that out. Only a feature with a Query, or with Verb.Get or Verb.Query, can be cached"
+            : response is null ? "is [Cached], but has no response to keep"
+            : stream is not null ? "is [Cached], but sends its items one by one, as they come. There is never a whole response to keep"
+            : response.IsRyoiki("FileAnswer") ? "is [Cached], but answers with a file, which would fill the memory. Set its ETag or LastModified, so that a client need not load it twice"
+            : !Duration.TryParse(duration, out _) ? $"has a [Cached] with an invalid duration '{duration}'. {Duration.Format}"
+            : aggregates.Count == 0 ? "has a [Cached] that names no aggregate, so its response would be outdated without anyone noticing. Name everything that it reads"
+            : aggregates.FirstOrDefault(aggregate => aggregate?.IsAggregate() != true) is { } other ? $"has a [Cached] that names {other.Name}, which is not an aggregate or a workflow"
+            : aggregates.FirstOrDefault(aggregate => !SymbolEqualityComparer.Default.Equals(aggregate!.ContainingAssembly, compilation.Assembly)) is { } foreign
+                ? $"has a [Cached] that names {foreign.Name} of another module, whose commits this one does not hear of"
+            : parameters.Any(parameter => parameter.Type.IsRyoiki("ICurrentUser"))
+                ? "is [Cached], but takes an ICurrentUser. What one user gets would be shown to the next. Decide with a policy who may call it, or put the ID into the message, if anyone may ask for it"
+            : parameters.Any(parameter => parameter.Type.IsRyoiki("IWorkContext"))
+                ? "is [Cached], but takes an IWorkContext, which tells who has called and what the request brought along. That would be shown to the next. Put what matters into the message"
+            : parameters.Select(parameter => parameter.Type).FirstOrDefault(called => called.Name == "Handler" && called.ContainingType?.Has("FeatureAttribute") == true) is { } nested
+                ? $"is [Cached], but calls {nested.ContainingType.Name}, whose policies would only be asked for the first caller, and whose reads go unnoticed. Read what it needs from Reads"
+            : policies.Any(policy => policy.Scope == PolicyScope.State)
+                ? "is [Cached], but has a policy about what is loaded. That would only be asked for the first caller"
+            : stored is not null ? $"is [Cached] and reads {stored.Name}, but does not name it, so a change of it would go unnoticed. Add typeof({stored.Name})"
+            : _message is not null && JsonShape.Problem(_message) is { } unkeyed ? $"is [Cached], so messages are told apart by their JSON, but its {_message.Name} {unkeyed}"
+            : JsonShape.Problem(response) is { } unkept ? $"is [Cached], so its response is written and read again, but it {unkept}"
+            : new[] { _message, response }.OfType<ITypeSymbol>().Select(JsonShape.Hidden).FirstOrDefault(found => found is not null) is { } hidden
+                ? $"is [Cached], but {hidden.ContainingType.Name}.{hidden.Name} has a [JsonIgnore], so a cached response could be the wrong one or lack it"
+            : null) is { } problem)
+        {
+            Fail(type, problem);
+            return false;
+        }
+
+        Duration.TryParse(duration, out var time);
+        cached = new CachedModel(time.Ticks, aggregates.Select(aggregate => aggregate!.FullName()).Distinct().OrderBy(name => name, StringComparer.Ordinal).ToEquatable());
+        return true;
+
+        static INamedTypeSymbol? Loaded(ITypeSymbol loaded) => loaded.AggregateOf()
+            ?? (loaded is INamedTypeSymbol { TypeArguments: [var item] } ? item.AggregateOf() : null);
     }
 
     /// <summary>Finds the property that <c>If-Match</c> fills. False if it cannot.</summary>

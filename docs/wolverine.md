@@ -155,7 +155,7 @@ What is different although it looks the same:
 | [Antiforgery][w-http-antiforgery] | `AntiforgeryMetadataTests` | Every form, by ASP.NET Core | `RequestShapeTests` |
 | [Rate limiting][w-http-rate-limiting] | `RateLimitingTests` | `[EnableRateLimiting]`, `[DisableRateLimiting]` | `EndpointTests` |
 | [Output caching][w-http-output-caching] | `OutputCacheTests` | `[OutputCache]` | `EndpointTests` |
-| [Response caching][w-http-caching] | `response_cache` | `[ResponseCache]` | `EndpointTests` |
+| [Response caching][w-http-caching] | `response_cache` | `[ResponseCache]`, or [`[Cached]`](concepts.md#cached-responses) for the memory of the host | `EndpointTests`, `CachedTests` |
 | [Metadata, OpenAPI][w-http-metadata] | `open_api_generation` | Generated; attributes of ASP.NET Core replace it | `EndpointTests`, `DataTests` |
 | [Paging][w-http-paging] | `paging_6281` | `ToPage` with a cursor | `PagingTests` |
 | [Idempotency keys][w-http-deduplication] | `logical_deduplication_on_http_endpoints` | `[Feature(…, Idempotent = true)]`, always with the first answer, like `[DeduplicatedWithResponse]`. A repeat during the first request also gets it, not a 409. It is not marked as a repeat, and its body is always kept | `IdempotencyTests` |

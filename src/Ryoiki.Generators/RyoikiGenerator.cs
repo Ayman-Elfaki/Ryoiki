@@ -75,12 +75,14 @@ public sealed class RyoikiGenerator : IIncrementalGenerator
 
         // Only the database needs them. As a part of the module they would make every handler anew.
         var configurations = Configurations(context);
-        context.RegisterSourceOutput(module.Combine(aggregates).Combine(configurations), static (output, all) =>
+        var cached = handlers.Select(static (all, _) => all.SelectMany(handler => handler.Feature?.Cached?.Aggregates ?? default)
+            .Distinct().OrderBy(name => name, StringComparer.Ordinal).ToEquatable()).WithTrackingName(ModelStep);
+        context.RegisterSourceOutput(module.Combine(aggregates).Combine(configurations).Combine(cached), static (output, all) =>
         {
-            var ((module, aggregates), configurations) = all;
+            var (((module, aggregates), configurations), cached) = all;
             if (module.Database is { } database)
             {
-                Add(output, database.HintName("Database"), PersistenceEmitter.Database(database, module.Name, aggregates, configurations));
+                Add(output, database.HintName("Database"), PersistenceEmitter.Database(database, module.Name, aggregates, configurations, cached));
             }
         });
 

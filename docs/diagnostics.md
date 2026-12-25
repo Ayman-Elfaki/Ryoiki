@@ -96,6 +96,9 @@ Among others, it reports:
 - a `Stream` without a route, on a feature that commits, or that does not return an `IAsyncEnumerable<T>`, and an `SseItem<T>` that is not sent as an event;
 - a `Created` or `Accepted` from a read or a feature without a route;
 - a `FileAnswer` from a feature that commits or has no route;
+- a `[Cached]` on something else than a feature, or on one that commits, has no response, sends a stream or a file, takes an `ICurrentUser`, an
+  `IWorkContext` or the `Handler` of another feature, or has a policy about what is loaded; one with an invalid duration, without an aggregate, or with one of another module; one that leaves out an aggregate which the
+  feature reads; or one whose message or response JSON cannot restore, also because of a `[JsonIgnore]`;
 - an `[ETag]` that is there twice, that is not a whole number, a string, a `Guid`, an enum, an ID or a `[Value]` of one of these, or that is in a type of a feature which it does not answer with;
 - two handlers, jobs, events or endpoints with the same name;
 - two features with the same verb and route, with the prefix of their group. Different placeholder names or letter case do not make a route different.

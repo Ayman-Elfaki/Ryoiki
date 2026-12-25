@@ -41,6 +41,7 @@ partial class ShopModule
         services.AddSingleton(new global::Ryoiki.HostSubscription(new global::Ryoiki.EventSubscription("shop.closed", 1, "shop.ForgetCart", static (provider, envelope, cancellationToken) => global::Shop.ForgetCart.Deliver(provider, envelope, "shop.ForgetCart", cancellationToken)) { EventType = typeof(global::Shop.Closed), OnError = [new(global::Ryoiki.Reaction.Skip, Exception: typeof(global::System.TimeoutException))] }));
         services.AddScoped<global::Shop.GetCart.Handler>();
         services.AddScoped<global::Shop.LabelCart.Handler>();
+        services.AddScoped<global::Shop.ListShelves.Handler>();
         services.AddSingleton(new global::Ryoiki.JobDefinition("shop", "nudge", null, null, global::Shop.Nudge.Run) { ArgsType = typeof(global::Shop.Nudge.Args), Key = static args => global::Ryoiki.JobKey.Of(((global::Shop.Nudge.Args)args).Cart), Unique = true, ExpiresAfter = global::System.TimeSpan.FromTicks(864000000000L) });
         services.AddScoped<global::Shop.PatchCart.Handler>();
         services.AddScoped<global::Shop.ReceiveHook.Handler>();
@@ -57,6 +58,7 @@ partial class ShopModule
         services.AddSingleton(new global::Ryoiki.EventSubscription("shop.packed", 1, "shop.Visit", static (provider, envelope, cancellationToken) => global::Shop.Visit.Runtime.OnPackedUp(provider, envelope, "shop.Visit", cancellationToken)) { EventType = typeof(global::Shop.PackedUp), Inbox = new global::Ryoiki.EntityFrameworkCore.ModuleInbox<global::Shop.ShopDb>() });
         services.AddSingleton(new global::Ryoiki.EventSubscription("shop.signed", 1, "shop.Visit", static (provider, envelope, cancellationToken) => global::Shop.Visit.Runtime.OnSigned(provider, envelope, "shop.Visit", cancellationToken)) { EventType = typeof(global::Shop.Signed), Inbox = new global::Ryoiki.EntityFrameworkCore.ModuleInbox<global::Shop.ShopDb>() });
         services.AddSingleton(new global::Ryoiki.JobDefinition("shop", "Visit.Here.Tire", null, null, global::Shop.Visit.Runtime.HereTire) { ArgsType = typeof(global::Ryoiki.TimeoutArgs) });
+        global::Ryoiki.EntityFrameworkCore.ModuleRegistration.AddCachedResponses(services);
         OnConfigureServices(services);
     }
 
@@ -73,6 +75,7 @@ partial class ShopModule
         global::Shop.CountCarts.MapEndpoint(endpoints);
         global::Shop.GetCart.MapEndpoint(endpoints);
         global::Shop.LabelCart.MapEndpoint(endpoints);
+        global::Shop.ListShelves.MapEndpoint(endpoints);
         global::Shop.PatchCart.MapEndpoint(endpoints);
         global::Shop.ReceiveHook.MapEndpoint(endpoints);
         global::Shop.RefillCart.MapEndpoint(endpoints);

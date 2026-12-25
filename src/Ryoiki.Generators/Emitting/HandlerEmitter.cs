@@ -28,6 +28,7 @@ internal static class HandlerEmitter
         var access = feature.IsPublic ? "public" : "internal";
         var commits = module.Database is not null && !feature.Reads;
         var once = commits && feature.KeepTicks > 0;
+        var cached = module.Database is null ? null : feature.Cached;
         var run = $"global::Ryoiki.EntityFrameworkCore.IdempotentRun<{feature.Response}>";
         var code = new CodeWriter();
         using (code.Type(model.Type))
@@ -76,16 +77,27 @@ internal static class HandlerEmitter
                         code.Line($"    {Resolve(module.Database!.FullName)}, {$"{module.Name}.{model.Type.Name}".Literal()}, request, {Resolve("global::Ryoiki.ICurrentUser")},");
                         code.Line($"    {Resolve("global::System.TimeProvider")}, global::System.TimeSpan.FromTicks({feature.KeepTicks}L), once => Decide(message, once, cancellationToken), cancellationToken);");
                     }
+                    else if (cached is not null)
+                    {
+                        code.Line($"return await {Resolve("global::Ryoiki.EntityFrameworkCore.CachedResponses")}.Get(");
+                        code.Line($"    {$"{module.Name}.{model.Type.Name}".Literal()}, message, global::System.TimeSpan.FromTicks({cached.Ticks}L), Aggregates, () => Decide(message, cancellationToken));");
+                    }
                     else
                     {
                         DecideOrStartOver();
                     }
                 }
 
-                if (once)
+                if (cached is not null)
+                {
+                    code.Line().Line("/// <summary>What empties the cache.</summary>");
+                    code.Line($"private static readonly global::System.Type[] Aggregates = [{string.Join(", ", cached.Aggregates.Select(aggregate => $"typeof({aggregate})"))}];");
+                }
+
+                if (once || cached is not null)
                 {
                     code.Line();
-                    using (code.Block($"private async {TaskOf}<global::Ryoiki.Result<{feature.Response}>> Decide({message} message, {run} once, {Token})"))
+                    using (code.Block($"private async {TaskOf}<global::Ryoiki.Result<{feature.Response}>> Decide({message} message, {(once ? $"{run} once, " : "")}{Token})"))
                     {
                         DecideOrStartOver();
                     }

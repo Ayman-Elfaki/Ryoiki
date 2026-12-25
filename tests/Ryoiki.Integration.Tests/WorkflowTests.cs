@@ -356,7 +356,7 @@ public sealed class WorkflowTests(Postgres postgres)
     {
         await using var app = await Start();
         Assert.Equal("backup_history,parcel_history", await app.Scalar<string>("SELECT string_agg(table_name, ',' ORDER BY table_name) FROM information_schema.tables WHERE table_schema = 'boards' AND table_name LIKE '%history'"));
-        Assert.Equal("parcels", await app.Scalar<string>("SELECT string_agg(table_name, ',') FROM information_schema.columns WHERE table_schema = 'boards' AND column_name = 'ended_at'"));
+        Assert.Equal("parcels,shifts", await app.Scalar<string>("SELECT string_agg(table_name, ',' ORDER BY table_name) FROM information_schema.columns WHERE table_schema = 'boards' AND column_name = 'ended_at'"));
     }
 
     /// <summary>

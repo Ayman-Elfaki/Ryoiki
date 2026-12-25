@@ -178,11 +178,15 @@ internal sealed record JobKeyModel(string Property, string Type, bool IsUnique, 
 /// <param name="Body">What the body is if it is not JSON, as a <c>BodyKind</c>.</param>
 /// <param name="Stream">How to create the format in which the items of the response are sent one by one.</param>
 /// <param name="Group">What it has in common with other endpoints.</param>
+/// <param name="Cached">How long its responses are kept in memory, and until what changes. Null if they are not.</param>
 internal sealed record FeatureModel(
     string? Verb, string? Route, bool Reads, string Response, bool HasRespond, ValidateModel? Validate, bool IsPublic,
     bool AllowsAnyone, EquatableArray<PolicyModel> Policies, EquatableArray<WireModel> Wire, int Retries,
     long KeepTicks = 0, string? ETag = null, bool CanCheck = false, string? Body = null, string? Stream = null,
-    GroupModel? Group = null);
+    GroupModel? Group = null, CachedModel? Cached = null);
+
+/// <param name="Aggregates">What the response depends on.</param>
+internal sealed record CachedModel(long Ticks, EquatableArray<string> Aggregates);
 
 /// <param name="Prefix">Without a slash at the end. Empty if there is none.</param>
 internal sealed record GroupModel(string Type, string Prefix, EquatableArray<PolicyModel> Policies);

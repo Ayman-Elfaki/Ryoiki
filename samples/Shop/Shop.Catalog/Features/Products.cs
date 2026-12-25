@@ -35,8 +35,9 @@ public sealed class ManagerForLargeAmounts : IPolicy<Restock.Command>
 
 /// <summary>
 /// Anyone may look around. The filters are the same rules that jobs load by, combined. Attributes of ASP.NET Core work here as well.
+/// Everyone gets the same, so it is kept in memory until a product changes.
 /// </summary>
-[Feature(Verb.Get, "/products"), Public]
+[Feature(Verb.Get, "/products"), Public, Cached("00:10:00", typeof(Product))]
 public static partial class BrowseProducts
 {
     public sealed partial record Query(IReadOnlyList<Category>? Category, Money? MaxPrice, bool? HideLow, string? Search, Cursor? Cursor, int Size = 20);

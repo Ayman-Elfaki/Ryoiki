@@ -20,6 +20,27 @@ internal static class JsonShape
     /// <summary>What JSON would leave out of a response. It is only written, so it need not be possible to create it again.</summary>
     public static string? Unwritten(ITypeSymbol type) => Unwritten(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
 
+    /// <summary>A property that is not part of the JSON on purpose, so that two objects can look the same there and are not.</summary>
+    public static IPropertySymbol? Hidden(ITypeSymbol type) => Hidden(type, new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+
+    private static IPropertySymbol? Hidden(ITypeSymbol type, HashSet<ITypeSymbol> visited)
+    {
+        type = type.Unwrap().Type;
+        if (type is IArrayTypeSymbol array)
+        {
+            return Hidden(array.ElementType, visited);
+        }
+
+        if (IsPlain(type) || type is not INamedTypeSymbol named || !visited.Add(type) || Formats.Any(name => Json(type, name) is not null))
+        {
+            return null;
+        }
+
+        var own = IsBuiltIn(named) || IsSequence(named) ? [] : Parents(named).SelectMany(parent => parent.PublicProperties()).ToList();
+        return own.FirstOrDefault(property => IsIgnored(property) && property.HasStorage())
+            ?? named.TypeArguments.Concat(own.Select(property => property.Type)).Select(part => Hidden(part, visited)).FirstOrDefault(found => found is not null);
+    }
+
     private static string? Unwritten(ITypeSymbol type, HashSet<ITypeSymbol> visited)
     {
         type = type.Unwrap().Type;

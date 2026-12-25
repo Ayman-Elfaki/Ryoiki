@@ -71,6 +71,11 @@ internal static class ModuleEmitter
                     Workflow(code, workflow, module.Name, context.Database);
                 }
 
+                if (context.Database is not null && handlers.Any(handler => handler.Feature?.Cached is not null))
+                {
+                    code.Line($"{Ef}.ModuleRegistration.AddCachedResponses(services);");
+                }
+
                 code.Line("OnConfigureServices(services);");
             }
 

@@ -97,7 +97,9 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
         db.Children.Touches(row);
         TMapper.Release(row, db.Children);
         db.Set<TRow>().Remove(row);
-        Publish(accepted.Events, clock.GetUtcNow());
+        var now = clock.GetUtcNow();
+        db.Touch(typeof(TAggregate), now);
+        Publish(accepted.Events, now);
         return accepted.State;
     }
 
@@ -225,6 +227,7 @@ public class AggregateStore<TDb, TAggregate, TId, TRow, TMapper>(TDb db, TimePro
         var isNew = row.Version == 0;
         var deadlines = TMapper.HasDeadlines && row is IWorkflowRow && !isNew ? Deadlines(TMapper.ToDomain(row)) : [];
         db.Children.Touches(row);
+        db.Touch(typeof(TAggregate), now);
         TMapper.Apply(row, decision.State, db.Children);
         if (row is IStampedRow stamped)
         {

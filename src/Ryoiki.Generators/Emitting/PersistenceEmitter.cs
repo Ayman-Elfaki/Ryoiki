@@ -122,7 +122,7 @@ internal static class PersistenceEmitter
         return code.ToString();
     }
 
-    public static string Database(TypeDeclaration database, string module, IEnumerable<AggregateModel> aggregates, IEnumerable<string> configurations)
+    public static string Database(TypeDeclaration database, string module, IEnumerable<AggregateModel> aggregates, IEnumerable<string> configurations, IEnumerable<string> cached)
     {
         var ordered = aggregates.OrderBy(aggregate => aggregate.Type.FullName, System.StringComparer.Ordinal).ToList();
         var code = new CodeWriter();
@@ -150,6 +150,18 @@ internal static class PersistenceEmitter
                 foreach (var workflow in ending)
                 {
                     code.Line($"    {Ef}.Retention.Of<{RowName(workflow)}>({workflow.Type.Name.Literal()}, global::System.TimeSpan.FromTicks({workflow.Retention!.KeepTicks}L), {string.Join(", ", workflow.Retention.Ended.Select(state => state.Literal()))}),");
+                }
+
+                code.Line("];");
+            }
+
+            var kept = ordered.Where(aggregate => cached.Contains(aggregate.Type.FullName)).ToList();
+            if (kept.Count > 0)
+            {
+                code.Line().Line($"protected override global::System.Collections.Generic.IReadOnlyList<{Ef}.CachedAggregate> CachedAggregates {{ get; }} =").Line("[");
+                foreach (var aggregate in kept)
+                {
+                    code.Line($"    new(typeof({aggregate.Type.FullName}), typeof({RowName(aggregate)})),");
                 }
 
                 code.Line("];");

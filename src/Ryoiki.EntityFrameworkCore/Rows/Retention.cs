@@ -9,13 +9,16 @@ public sealed class Retention
 {
     private readonly Func<ModuleDbContext, DateTimeOffset, int, CancellationToken, Task<(int, int)>> _delete;
 
-    private Retention(string workflow, Func<ModuleDbContext, DateTimeOffset, int, CancellationToken, Task<(int, int)>> delete) => (Workflow, _delete) = (workflow, delete);
+    private readonly Type _row;
+
+    private Retention(string workflow, Type row, Func<ModuleDbContext, DateTimeOffset, int, CancellationToken, Task<(int, int)>> delete) =>
+        (Workflow, _row, _delete) = (workflow, row, delete);
 
     public string Workflow { get; }
 
     /// <param name="ended">The states that nothing leads out of.</param>
     public static Retention Of<TRow>(string workflow, TimeSpan keep, params string[] ended) where TRow : class, IEndingWorkflowRow =>
-        new(workflow, async (db, now, max, cancellationToken) =>
+        new(workflow, typeof(TRow), async (db, now, max, cancellationToken) =>
         {
             // A filter for a branch or tenant is about who may see them, and nobody is asking here.
             var rows = db.Set<TRow>().IgnoreQueryFilters().Where(row => ended.Contains(row.State));
@@ -31,5 +34,31 @@ public sealed class Retention
         });
 
     /// <returns>How many were seen for the first time, and how many were deleted, each at most <paramref name="max"/>.</returns>
-    internal Task<(int Found, int Deleted)> Delete(ModuleDbContext db, DateTimeOffset now, int max, CancellationToken cancellationToken) => _delete(db, now, max, cancellationToken);
+    internal Task<(int Found, int Deleted)> Delete(ModuleDbContext db, DateTimeOffset now, int max, CancellationToken cancellationToken)
+    {
+        if (db.CachedAggregates.FirstOrDefault(cached => cached.Row == _row) is not { } cached)
+        {
+            return _delete(db, now, max, cancellationToken);
+        }
+
+        // Nothing here goes through the store, which would tell the hosts that their cached responses are outdated.
+        return db.Database.CreateExecutionStrategy().ExecuteAsync(
+            async token =>
+            {
+                db.Reset();
+                await using var transaction = await db.Database.BeginTransactionAsync(token);
+                var (found, deleted) = await _delete(db, now, max, token);
+                if (found + deleted > 0)
+                {
+                    db.Touch(cached.Aggregate, now);
+                    db.AnnounceTouched();
+                    await db.SaveChangesAsync(token);
+                }
+
+                await transaction.CommitAsync(token);
+                db.ForgetTouched();
+                return (found, deleted);
+            },
+            cancellationToken);
+    }
 }

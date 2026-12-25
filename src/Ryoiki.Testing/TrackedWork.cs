@@ -94,6 +94,11 @@ public static class Tracking
         var outer = WorkObserver.Current;
         WorkObserver.Current = work =>
         {
+            if (work.Row.Name == CachedResponses.Changed)
+            {
+                return;
+            }
+
             var version = (work.Row as OutboxRow)?.EventVersion;
             attempts.Enqueue(new(work.Module, work.Row.Name, version, work.Row.Id, work.Attempt, work.Row.Whole, work.Outcome) { Handler = work.Handler });
             outer?.Invoke(work);

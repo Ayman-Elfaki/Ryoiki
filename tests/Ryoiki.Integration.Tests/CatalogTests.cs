@@ -105,6 +105,32 @@ public sealed class CatalogTests(Postgres postgres)
             staff.PutAsJsonAsync($"/products/{id}/price", new { price, version }, Token);
     }
 
+    /// <summary>The store is kept in memory, but nobody has to wait for what they have just changed themselves.</summary>
+    [Fact]
+    public async Task The_store_shows_a_new_price_at_once()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase(), workers: options => options.EveryHost = true);
+        var staff = shop.For(_customer, "staff");
+        var id = await Listed(staff, "A-1");
+
+        // Nothing notices a change in SQL, which shows that the list does come from memory. The host also hears of its own commit a
+        // moment later, and that empties the cache once more, so the first tries may still find the change.
+        var isKept = false;
+        for (var price = 100; price < 200 && !isKept; price++)
+        {
+            var before = await Price();
+            await shop.Execute($"UPDATE catalog.products SET price = {price}");
+            isKept = await Price() == before;
+        }
+
+        Assert.True(isKept);
+
+        (await staff.PutAsJsonAsync($"/products/{id}/price", new { price = 12 }, Token)).EnsureSuccessStatusCode();
+        Assert.Equal(12m, await Price());
+
+        async Task<decimal> Price() => (await (await shop.For(null).GetAsync("/products", Token)).Json()).GetProperty("items")[0].GetProperty("price").GetDecimal();
+    }
+
     [Fact]
     public async Task Products_are_arranged_together_or_not_at_all()
     {
