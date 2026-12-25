@@ -1,0 +1,154 @@
+@page "/"
+@inherits RestaurantPage
+
+<PageTitle>Book · Irori</PageTitle>
+
+<div class="split">
+    <section>
+        <h1>A table by the fire</h1>
+
+        <div class="filters" role="group" aria-label="When and how many">
+            <span>
+                <BbLabel For="evening">Evening</BbLabel>
+                <Evenings Id="evening" First="_today" Value="_evening" ValueChanged="Choose" />
+            </span>
+            <span>
+                <BbLabel For="party">People</BbLabel>
+                <BbNativeSelect TValue="int" Id="party" Class="amount" Value="_party" ValueChanged="Choose">
+                    @for (var people = 1; people <= 8; people++) { <option value="@people">@people</option> }
+                </BbNativeSelect>
+            </span>
+        </div>
+
+        @if (Problem is { } problem)
+        {
+            <Refusal Problem="problem" />
+        }
+        else if (_times is null)
+        {
+            <BbSpinner />
+        }
+        else if (_times.Count == 0)
+        {
+            <BbEmpty Title="Too late for this evening" Description="Choose another one." />
+        }
+        else
+        {
+            <ul class="times" aria-label="Times">
+                @foreach (var time in _times)
+                {
+                    <li @key="time.StartsAt">
+                        <BbButton Variant="@(time.IsFree ? ButtonVariant.Default : ButtonVariant.Outline)" Disabled="@(IsBusy || !time.IsFree)" AriaLabel="@($"Reserve {time.StartsAt.Time()}")" OnClick="() => Reserve(time.StartsAt)">@time.StartsAt.Time()</BbButton>
+                        <span class="muted">@(time.IsFree ? "free" : "full")</span>
+                    </li>
+                }
+            </ul>
+            <p class="muted">All times are UTC. A visit takes two hours.</p>
+
+            <h2>None of these?</h2>
+            <p class="muted">When a table becomes free it is offered to whoever has waited longest and fits. You have an hour to say yes.</p>
+            <div class="inline">
+                <BbLabel For="from">From</BbLabel>
+                <BbNativeSelect TValue="string" Id="from" Class="amount" @bind-Value="_from">
+                    @foreach (var time in _times) { <option value="@time.StartsAt.Time()">@time.StartsAt.Time()</option> }
+                </BbNativeSelect>
+                <BbLabel For="until">until</BbLabel>
+                <BbNativeSelect TValue="string" Id="until" Class="amount" @bind-Value="_until">
+                    @foreach (var time in _times) { <option value="@time.StartsAt.Time()">@time.StartsAt.Time()</option> }
+                </BbNativeSelect>
+                <BbButton Variant="ButtonVariant.Outline" Disabled="IsBusy" OnClick="Wait">Join the waitlist</BbButton>
+            </div>
+        }
+    </section>
+
+    <aside class="card" aria-label="Held for you">
+        <h2>Held for you</h2>
+        @if (Session.Current.Id is null)
+        {
+            <p class="muted">Anyone can look around. Sign in to reserve a table.</p>
+        }
+        else if (_held.Count == 0)
+        {
+            <p class="muted">Choose a time. The table is yours for 15 minutes, and stays yours if you confirm.</p>
+        }
+        @foreach (var held in _held)
+        {
+            <div class="offer" @key="held.Id">
+                <strong>@held.StartsAt.Day(), @held.StartsAt.Time()</strong>
+                <span>@held.Party.People()</span>
+                <span class="muted">Confirm before @held.HeldUntil?.Time(). It is @_now.Time() now.</span>
+                <div class="actions">
+                    <BbButton Size="ButtonSize.Small" Disabled="IsBusy" OnClick="() => Confirm(held)">Confirm</BbButton>
+                    <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Disabled="IsBusy" OnClick="() => Cancel(held)">No, thanks</BbButton>
+                </div>
+            </div>
+        }
+    </aside>
+</div>
+
+<Behind>
+    <Part Name="EXCLUDE USING gist" File="Restaurant.Host/Migrations/Reservations/…_NoOverlaps.cs">PostgreSQL never lets two visits overlap at one table. Whatever the code has seen before, this is asked at the commit.</Part>
+    <Part Name="RetryOnConflict = 3" File="Restaurant.Reservations/Features/Reservations.cs">Two guests who are equally fast both get a table: the second one starts over and finds the next.</Part>
+    <Part Name="[On(At = nameof(HeldUntil))]" File="Restaurant.Reservations/Background.cs">A workflow waits for the answer. Move the clock in <a href="/operations">Operations</a> by 16 minutes to see the table go.</Part>
+    <Part Name="offer-tables" File="Restaurant.Reservations/Background.cs">A job per evening offers what has become free. The offer and the place on the list change in one commit.</Part>
+</Behind>
+
+@code {
+    private DateTimeOffset _now;
+    private DateOnly _today;
+    private DateOnly _evening;
+    private int _party = 2;
+    private IReadOnlyList<TimeItem>? _times;
+    private IReadOnlyList<ReservationItem> _held = [];
+    private string? _from;
+    private string? _until;
+
+    protected override async Task Load()
+    {
+        var isFirst = _times is null;
+        _now = await Now();
+        _today = _now.Date();
+        _evening = _evening < _today ? _today : _evening;
+        var reply = await Times();
+        if (isFirst && reply.Ok && reply.Read<FreeTimes>().Times.Count == 0)
+        {
+            _evening = _today.AddDays(1);
+            reply = await Times();
+        }
+
+        Problem = reply.Problem;
+        _times = reply.Ok ? reply.Read<FreeTimes>().Times : null;
+        if (_times is { Count: > 0 } times && !(times.Any(time => time.StartsAt.Time() == _from) && times.Any(time => time.StartsAt.Time() == _until)))
+        {
+            (_from, _until) = (times[0].StartsAt.Time(), times[^1].StartsAt.Time());
+        }
+
+        _held = Session.Current.Id is not null && await Restaurant.Get("/reservations?size=50") is { Ok: true } mine
+            ? [.. mine.Read<Page<ReservationItem>>().Items.Where(item => item.State == "Held")]
+            : [];
+    }
+
+    private Task<Reply> Times() => Restaurant.Get($"/times?evening={_evening.Iso()}&party={_party}");
+
+    private Task Choose(DateOnly evening)
+    {
+        _evening = evening;
+        return Refresh();
+    }
+
+    private Task Choose(int party)
+    {
+        _party = party;
+        return Refresh();
+    }
+
+    private Task Reserve(DateTimeOffset startsAt) =>
+        Do(() => Restaurant.Post("/reservations", new { startsAt, party = _party }), $"A table is held for you at {startsAt.Time()}.");
+
+    private Task Confirm(ReservationItem held) => Do(() => Restaurant.Post($"/reservations/{held.Id}/confirm"), "See you then.");
+
+    private Task Cancel(ReservationItem held) => Do(() => Restaurant.Post($"/reservations/{held.Id}/cancel"), "The table is free again.");
+
+    private Task Wait() => Do(
+        () => Restaurant.Post("/waitlist", new { evening = _evening, party = _party, from = _from, until = _until }), "You are on the list.");
+}

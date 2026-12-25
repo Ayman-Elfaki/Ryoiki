@@ -112,6 +112,7 @@ Start with [Getting started](https://ayman-elfaki.github.io/Ryoiki/start/getting
 - [Testing](docs/testing.md): events, jobs and time in tests.
 - [Ryoiki and Wolverine](docs/wolverine.md): the terms side by side, what is tested where, and what is missing.
 - [samples/Shop](samples/Shop/README.md): a shop that uses nearly every feature, with a web interface to watch them work.
+- [samples/Restaurant](samples/Restaurant/README.md): reservations, where the same table must never be promised twice and much depends on time.
 - [samples/Notes](samples/Notes/Program.cs): the small application from Getting started.
 
 ## Working on this repository
@@ -122,10 +123,15 @@ The integration tests start PostgreSQL in Docker.
 dotnet test --solution Ryoiki.slnx
 ```
 
-So does the sample. [Its README](samples/Shop/README.md) says what to try and where each feature is.
+So do the samples. The READMEs of the [shop](samples/Shop/README.md) and the [restaurant](samples/Restaurant/README.md) say what to try and where
+each feature is.
 
 ```powershell
 dotnet run --project samples/Shop/Shop.AppHost
+```
+
+```powershell
+dotnet run --project samples/Restaurant/Restaurant.AppHost
 ```
 
 When you change what a generator emits, set `UPDATE_SNAPSHOTS=1` for one run of `Ryoiki.Generators.Tests` and review the

@@ -1,0 +1,24 @@
+@* Chooses an evening of the next two weeks. *@
+<BbNativeSelect TValue="string" Id="@Id" Class="choice" Value="@Value.Iso()" ValueChanged="Choose">
+    @for (var day = First; day <= First.AddDays(13); day = day.AddDays(1))
+    {
+        <option value="@day.Iso()">@(day == First ? $"Tonight, {day.Day()}" : day.Day())</option>
+    }
+</BbNativeSelect>
+
+@code {
+    [Parameter, EditorRequired]
+    public required string Id { get; set; }
+
+    /// <summary>Today, as the restaurant sees it.</summary>
+    [Parameter, EditorRequired]
+    public required DateOnly First { get; set; }
+
+    [Parameter, EditorRequired]
+    public required DateOnly Value { get; set; }
+
+    [Parameter]
+    public EventCallback<DateOnly> ValueChanged { get; set; }
+
+    private Task Choose(string? value) => ValueChanged.InvokeAsync(DateOnly.ParseExact(value!, "yyyy-MM-dd"));
+}

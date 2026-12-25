@@ -1,0 +1,201 @@
+@page "/floor"
+@inherits RestaurantPage
+
+<PageTitle>Floor · Irori</PageTitle>
+
+<div class="heading">
+    <h1>Floor</h1>
+    @if (_board is not null)
+    {
+        <BbLabel For="evening">Evening</BbLabel>
+        <Evenings Id="evening" First="_now.Date()" Value="_evening" ValueChanged="Choose" />
+    }
+</div>
+
+@if (Problem is { } problem)
+{
+    <Refusal Problem="problem" Hint="It shows who comes, so only staff may see it. Switch to Sam at the top." />
+}
+else if (_board is null)
+{
+    <BbSpinner />
+}
+else
+{
+    <div class="scroll">
+        <div class="board" style="--slots: @Slots(_board)">
+            <div class="hours" aria-hidden="true">
+                @for (var hour = _board.Opens; hour < _board.Closes; hour = hour.AddHours(1))
+                {
+                    <span style="left: @Left(_board, hour)">@hour.Time()</span>
+                }
+            </div>
+            @foreach (var table in _board.Tables)
+            {
+                <div class="@(table.IsInService ? "table" : "table closed")" @key="table.Id">
+                    <div class="label">
+                        <strong>@table.Label.Value</strong>
+                        <span class="muted">@table.Seats.Value seats@(table.IsInService ? "" : ", closed")</span>
+                    </div>
+                    <div class="lane">
+                        @if (_now > _board.Opens && _now < _board.Closes) { <span class="now" style="left: @Left(_board, _now)"></span> }
+                        @foreach (var visit in _board.Visits.Where(visit => visit.Table == table.Id && IsShown(_board, visit)))
+                        {
+                            <button type="button" @key="visit.Id" class="visit @visit.State.ToLowerInvariant() @(visit.Id == _selected ? "chosen" : null)" style="left: @Left(_board, visit.StartsAt); width: @Width(_board, visit)" title="@visit.State" @onclick="() => _selected = visit.Id">
+                                @visit.Name.Value, @visit.Party.Value<span class="hidden">, @visit.State from @visit.StartsAt.Time() at @table.Label.Value</span>
+                            </button>
+                        }
+                    </div>
+                    <BbButton Variant="ButtonVariant.Ghost" Size="ButtonSize.Small" Disabled="IsBusy" AriaLabel="@($"{(table.IsInService ? "Close" : "Open")} {table.Label.Value}")" OnClick="() => Toggle(table)">@(table.IsInService ? "Close" : "Open")</BbButton>
+                </div>
+            }
+        </div>
+    </div>
+    <p class="legend muted">
+        <span class="key held"></span> held <span class="key confirmed"></span> confirmed <span class="key seated"></span> seated <span class="key finished"></span> finished
+    </p>
+    <p class="muted">It is @_now.Day(), @_now.Time(). On the waitlist of this evening: @_board.Waiting.</p>
+
+    <div class="split">
+        <section>
+            <h2>Parties</h2>
+            @if (_board.Visits.Count == 0)
+            {
+                <p class="muted">Nobody yet.</p>
+            }
+            else
+            {
+                <div class="scroll">
+                    <table class="grid">
+                        <thead><tr><th>From</th><th>Name</th><th>People</th><th>Table</th><th>State</th><th><span class="hidden">Actions</span></th></tr></thead>
+                        <tbody>
+                            @foreach (var visit in _board.Visits)
+                            {
+                                <tr @key="visit.Id" class="@(visit.Id == _selected ? "selected" : null)">
+                                    <td>@visit.StartsAt.Time()</td>
+                                    <td>@visit.Name.Value @if (visit.Guest is null) { <span class="muted">walked in</span> } else if (Known(visit)?.Wishes is { } wishes) { <span class="muted">@wishes</span> }</td>
+                                    <td>@visit.Party.Value</td>
+                                    <td>@_board.Tables.FirstOrDefault(table => table.Id == visit.Table)?.Label.Value</td>
+                                    <td><StateBadge State="@visit.State" Reason="visit.Reason" /></td>
+                                    <td>
+                                        <div class="actions">
+                                            @if (visit.State == "Confirmed")
+                                            {
+                                                <BbButton Size="ButtonSize.Small" Disabled="IsBusy" AriaLabel="@($"Seat {visit.Name.Value}")" OnClick="@(() => Post(visit, "seat", $"{visit.Name.Value} is seated."))">Seat</BbButton>
+                                            }
+                                            @if (visit.State == "Seated")
+                                            {
+                                                <BbButton Size="ButtonSize.Small" Disabled="IsBusy" AriaLabel="@($"{visit.Name.Value} has left")" OnClick="@(() => Post(visit, "finish", "The table is free."))">Has left</BbButton>
+                                            }
+                                            @if (visit.State is "Held" or "Confirmed")
+                                            {
+                                                <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Disabled="IsBusy" AriaLabel="@($"Cancel {visit.Name.Value}")" OnClick="@(() => Post(visit, "cancel", "Cancelled."))">Cancel</BbButton>
+                                            }
+                                        </div>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </section>
+
+        <aside>
+            <h2>Someone walks in</h2>
+            <form class="form" @onsubmit="SeatWalkIn">
+                <Entry Label="Table">
+                    <BbNativeSelect TValue="string" Id="@context" @bind-Value="_table">
+                        <option value="">Choose a table</option>
+                        @foreach (var table in _board.Tables.Where(table => table.IsInService)) { <option value="@table.Id">@table.Label.Value, @table.Seats.Value seats</option> }
+                    </BbNativeSelect>
+                </Entry>
+                <Entry Label="Name"><BbInput Id="@context" UpdateTiming="UpdateTiming.Immediate" @bind-Value="_name" /></Entry>
+                <Entry Label="People"><BbNumericInput TValue="int" Id="@context" Class="amount" Min="1" Max="12" DisableDebounce="true" @bind-Value="_party" /></Entry>
+                <div class="actions"><BbButton Type="ButtonType.Submit" Disabled="@(IsBusy || string.IsNullOrEmpty(_table) || string.IsNullOrWhiteSpace(_name))">Seat now</BbButton></div>
+            </form>
+
+            @if (_guests.Any(guest => guest.Missed > 0))
+            {
+                <h2>Guests who did not come</h2>
+                <ul class="plain">
+                    @foreach (var guest in _guests.Where(guest => guest.Missed > 0))
+                    {
+                        <li @key="guest.Id" class="inline">
+                            @guest.Name.Value <span class="muted">@(guest.Missed == 1 ? "once" : $"{guest.Missed} times")</span>
+                            @if (!guest.IsWelcome) { <BbButton Variant="ButtonVariant.Outline" Size="ButtonSize.Small" Disabled="IsBusy" AriaLabel="@($"Forgive {guest.Name.Value}")" OnClick="() => Forgive(guest)">Forgive</BbButton> }
+                        </li>
+                    }
+                </ul>
+            }
+        </aside>
+    </div>
+}
+
+<Behind>
+    <Part Name="Reservation.WalkIn" File="Restaurant.Reservations/Domain/Reservation.cs">Guests without a reservation are a reservation that begins as seated. So one rule of the database protects both.</Part>
+    <Part Name="@("HasConflict(\"table.occupied\", …)")" File="Restaurant.Reservations/ReservationsModule.cs">Two hours are a guess, and guests may stay longer. A unique index lets nobody be seated before they have left.</Part>
+    <Part Name="[On(At = nameof(GiveUpAt))]" File="Restaurant.Reservations/Background.cs">Whoever is more than 15 minutes late loses the table, unless others still sit there. After three times they cannot reserve any more.</Part>
+    <Part Name="find-another-table" File="Restaurant.Reservations/Background.cs">Closing a table moves everyone who was promised it. If nothing is free it is tried again for a while, and <code>GaveUp</code> tells the guest.</Part>
+    <Part Name="IFloorLookup" File="Restaurant.Floor.Contracts/Floor.cs">The reservations ask the floor for its tables. Neither module sees the tables of the other in the database.</Part>
+</Behind>
+
+@code {
+    private DateTimeOffset _now;
+    private DateOnly _evening;
+    private Board? _board;
+    private IReadOnlyList<GuestProfile> _guests = [];
+    private ReservationId? _selected;
+    private string? _table = "";
+    private string? _name;
+    private int _party = 2;
+
+    protected override bool IsLive => _board is not null;
+
+    protected override async Task Load()
+    {
+        _now = await Now();
+        _evening = _evening < _now.Date() ? _now.Date() : _evening;
+        var reply = await Restaurant.Get($"/board?evening={_evening.Iso()}");
+        Problem = reply.Problem;
+        _board = reply.Ok ? reply.Read<Board>() : null;
+        _guests = _board is not null && await Restaurant.Get("/guests") is { Ok: true } guests ? guests.Read<Page<GuestProfile>>().Items : [];
+    }
+
+    private GuestProfile? Known(Visit visit) => _guests.FirstOrDefault(guest => guest.Id == visit.Guest);
+
+    /// <summary>In half hours.</summary>
+    private static double Slots(Board board) => (board.Closes - board.Opens).TotalMinutes / 30;
+
+    /// <summary>What was released has no table any more, and whoever comes at noon is only in the list.</summary>
+    private static bool IsShown(Board board, Visit visit) => visit.State != "Released" && visit.StartsAt < board.Closes && visit.EndsAt > board.Opens;
+
+    private static string Left(Board board, DateTimeOffset time) => Percent((time - board.Opens) / (board.Closes - board.Opens));
+
+    private static string Width(Board board, Visit visit) =>
+        Percent((visit.EndsAt!.Value - (visit.StartsAt > board.Opens ? visit.StartsAt : board.Opens)) / (board.Closes - board.Opens));
+
+    private static string Percent(double part) => FormattableString.Invariant($"{Math.Clamp(part, 0, 1) * 100:0.##}%");
+
+    private Task Choose(DateOnly evening)
+    {
+        (_evening, _selected) = (evening, null);
+        return Refresh();
+    }
+
+    private Task Post(Visit visit, string what, string done) => Do(() => Restaurant.Post($"/reservations/{visit.Id}/{what}"), done);
+
+    private Task Toggle(TableItem table) => table.IsInService
+        ? Do(() => Restaurant.Post($"/tables/{table.Id}/close"), $"{table.Label.Value} is closed. Its guests get another table.")
+        : Do(() => Restaurant.Post($"/tables/{table.Id}/open"), $"{table.Label.Value} is open.");
+
+    private Task Forgive(GuestProfile guest) => Do(() => Restaurant.Post($"/guests/{guest.Id}/forgive"), $"{guest.Name.Value} is welcome again.");
+
+    private async Task SeatWalkIn()
+    {
+        if ((await Do(() => Restaurant.Post("/walk-ins", new { table = _table, name = _name, party = _party }), "Seated.")).Ok)
+        {
+            (_table, _name) = ("", null);
+        }
+    }
+}

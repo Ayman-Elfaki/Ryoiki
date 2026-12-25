@@ -223,3 +223,4 @@ docker rm -f notes-db
 - [The big picture](big-picture.md) shows how these parts work together in a larger application.
 - The [guide](../guide/decisions.md) explains them one by one, beginning with decisions.
 - [The sample shop](../../samples/Shop/README.md) uses nearly every feature, and has a web interface to watch them work.
+- [The sample restaurant](../../samples/Restaurant/README.md) never promises a table twice, and shows deadlines, reminders and a waitlist.

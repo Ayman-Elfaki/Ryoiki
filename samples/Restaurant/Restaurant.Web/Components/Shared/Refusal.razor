@@ -1,0 +1,17 @@
+@* What the restaurant answered instead of what was asked for. *@
+<BbAlert Variant="AlertVariant.Warning">
+    <strong>@Problem.Title</strong>
+    <p class="muted">@Hint</p>
+    @if (Problem.TraceId is { } trace)
+    {
+        <p class="muted">Trace <code>@trace</code></p>
+    }
+</BbAlert>
+
+@code {
+    [Parameter, EditorRequired]
+    public required Problem Problem { get; set; }
+
+    [Parameter]
+    public string? Hint { get; set; }
+}
