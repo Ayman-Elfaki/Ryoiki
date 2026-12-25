@@ -377,19 +377,28 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
         foreach (var entity in builder.Model.GetEntityTypes())
         {
             Conflicts.Check(entity);
-            foreach (var property in entity.GetProperties())
+            ConfigureColumns(entity.GetProperties(), "");
+            foreach (var part in entity.ClrType.IsAssignableTo(typeof(IRow)) ? entity.GetComplexProperties() : [])
             {
-                // A name chosen by the application stays.
-                if (property.FindAnnotation(RelationalAnnotationNames.ColumnName) is null)
-                {
-                    property.SetColumnName(SnakeCase(property.Name));
-                }
+                ConfigureColumns(part.ComplexType.GetProperties(), SnakeCase(part.Name) + "_");
+            }
+        }
+    }
 
-                // Someone who chooses the column type also decides what a DateTime in it means.
-                if (property.FindAnnotation(RelationalAnnotationNames.ColumnType) is null)
-                {
-                    StoreInUtc(property);
-                }
+    private static void ConfigureColumns(IEnumerable<IMutableProperty> properties, string prefix)
+    {
+        foreach (var property in properties)
+        {
+            // A name chosen by the application stays.
+            if (property.FindAnnotation(RelationalAnnotationNames.ColumnName) is null)
+            {
+                property.SetColumnName(prefix + SnakeCase(property.Name));
+            }
+
+            // Someone who chooses the column type also decides what a DateTime in it means.
+            if (property.FindAnnotation(RelationalAnnotationNames.ColumnType) is null)
+            {
+                StoreInUtc(property);
             }
         }
     }

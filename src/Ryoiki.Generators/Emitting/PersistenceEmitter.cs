@@ -377,23 +377,35 @@ internal static class PersistenceEmitter
 
         foreach (var column in columns)
         {
-            var property = $"row.Property(r => r.{column.Name})";
-            var line = column.Kind switch
+            if (column.IsCollection)
             {
-                PropertyKind.Id => $"{property}.HasConversion<{Ef}.IdConverter<{column.Type}>>();",
-                PropertyKind.Value => $"{property}.HasConversion<{Ef}.ValueObjectConverter<{column.Type}, {column.Primitive}>>(){(column.MaxLength > 0 ? $".HasMaxLength({column.MaxLength})" : "")};",
-                PropertyKind.Enum => $"{property}.HasConversion<string>();",
-                PropertyKind.Json => $"{property}.HasConversion((global::Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter)new {Ef}.JsonColumnConverter<{column.Type}>(), new {Ef}.JsonColumnComparer<{column.Type}>());",
-                PropertyKind.Entities or PropertyKind.NonEmptyEntities =>
-                    $"row.HasMany(r => r.{column.Name}).WithOne().HasForeignKey(r => r.ParentId).IsRequired();",
-                _ => null,
-            };
-            if (line is not null)
+                code.Line($"row.HasMany(r => r.{column.Name}).WithOne().HasForeignKey(r => r.ParentId).IsRequired();");
+            }
+            else if (column.Kind == PropertyKind.Columns)
             {
-                code.Line(line);
+                using var _ = code.Block($"row.ComplexProperty(r => r.{column.Name}, part =>", "});");
+                foreach (var member in column.Members)
+                {
+                    // Each is named, because one that is computed is none of them.
+                    code.Line($"part.Property(p => p.{member.Name}){Conversion(member)};");
+                }
+            }
+            else if (Conversion(column) is { Length: > 0 } conversion)
+            {
+                code.Line($"row.Property(r => r.{column.Name}){conversion};");
             }
         }
     }
+
+    /// <summary>How a value becomes a column, if the database does not know its type.</summary>
+    private static string Conversion(PropertyModel column) => column.Kind switch
+    {
+        PropertyKind.Id => $".HasConversion<{Ef}.IdConverter<{column.Type}>>()",
+        PropertyKind.Value => $".HasConversion<{Ef}.ValueObjectConverter<{column.Type}, {column.Primitive}>>(){(column.MaxLength > 0 ? $".HasMaxLength({column.MaxLength})" : "")}",
+        PropertyKind.Enum => ".HasConversion<string>()",
+        PropertyKind.Json => $".HasConversion((global::Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter)new {Ef}.JsonColumnConverter<{column.Type}>(), new {Ef}.JsonColumnComparer<{column.Type}>())",
+        _ => "",
+    };
 
     private static IEnumerable<string> Includes(IEnumerable<PropertyModel> columns, string parameter)
     {

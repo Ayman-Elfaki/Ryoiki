@@ -85,7 +85,7 @@ The OpenAPI document describes the lengths, bounds and patterns too, so clients 
 |---|---|
 | Something that you refer to | `[Id]` |
 | One value with rules, or one that must not be mixed up | `[Value<T>]` |
-| Several values that belong together, such as an address | An immutable `record`. It is stored as JSON |
+| Several values that belong together, such as an address | An immutable `record`. It is stored as JSON, or with [`[Columns]`](../concepts.md#records-in-columns) in columns that queries can look into |
 | Something with an identity that lives in something else | [`[Entity]`](aggregates.md#entities) |
 
 Next: [Aggregates](aggregates.md). All the rules are in [Concepts](../concepts.md#ids-and-values).

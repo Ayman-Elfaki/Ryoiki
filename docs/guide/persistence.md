@@ -55,7 +55,7 @@ One table holds all the states. `State` has the name of the current one, and wha
 | Column | Draft | Placed | Cancelled |
 |---|---|---|---|
 | `id`, `customer` | ✓ | ✓ | ✓ |
-| `ship_to` (JSON) | ✓ | ✓ | |
+| `ship_to_street`, `ship_to_city` | ✓ | ✓ | |
 | `opened_at` | ✓ | | |
 | `placed_at` | | ✓ | |
 | `reason` | | | ✓ |
@@ -92,8 +92,9 @@ Look at the lines with `null`: when an order is placed, its `OpenedAt` is gone, 
 
 </details>
 
-You see here what the types become: an ID is a `uuid`, a `Sku` is a text with at most 32 characters, and an `Address` is JSON. `Version` is the concurrency
-token, which [Consistency](consistency.md) is about.
+You see here what the types become: an ID is a `uuid`, a `Sku` is a text with at most 32 characters, and an `Address`
+has `[Columns]`, so it gets two of its own. Without that attribute a record is one JSON column. `Version` is the concurrency token, which
+[Consistency](consistency.md) is about.
 
 Migrations work as in any project with EF Core, with the `dotnet ef` tool and one set for each module. In the sample they live in the host:
 

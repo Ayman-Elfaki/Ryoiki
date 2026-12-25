@@ -56,6 +56,8 @@ public sealed class SpecificationAnalyzer : DiagnosticAnalyzer
     {
         IPropertyReferenceOperation { Instance.Type: { } owner } reference => IsColumn(owner, reference.Property)
             ? null
+            : reference.Instance is IPropertyReferenceOperation { Instance.Type: { } holder } record && IsColumn(holder, record.Property) && owner.IsRecord
+                ? $"{owner.Name}.{reference.Property.Name} is inside of a JSON column, which queries cannot look into. Put [Columns] on {owner.Name} to give it columns of its own"
             : $"{owner.Name}.{reference.Property.Name} is not stored, so it cannot be used in a query",
         IInvocationOperation call => IsTranslatable(call)
             ? null
@@ -74,7 +76,7 @@ public sealed class SpecificationAnalyzer : DiagnosticAnalyzer
     private static ITypeSymbol? Enum(ITypeSymbol? type) => type?.Unwrap().Type is { TypeKind: TypeKind.Enum } found ? found : null;
 
     private static bool IsColumn(ITypeSymbol owner, IPropertySymbol property) =>
-        (owner is INamedTypeSymbol named && (owner.AggregateOf() is not null || owner.Has("EntityAttribute"))
+        (owner is INamedTypeSymbol named && (owner.AggregateOf() is not null || owner.Has("EntityAttribute") || owner.Has("ColumnsAttribute"))
             && named.PrimaryParameters().Any(parameter => parameter.Name == property.Name))
         || (property.Name == "Count" && (owner.IsRyoiki("EntityList`1") || owner.IsRyoiki("NonEmpty`1")))
         || (property.Name == "Value" && (owner.Has("ValueAttribute`1") || owner.Has("IdAttribute")))

@@ -152,9 +152,12 @@ internal sealed record SortKey(Expression Sorted, Expression Stored, bool IsDesc
     private static SortKey Create(Expression sorted, bool isDescending)
     {
         var type = Nullable.GetUnderlyingType(sorted.Type) ?? sorted.Type;
-        var canBeNull = sorted is MemberExpression { Expression: { } owner, Member: PropertyInfo property } && owner.Type.IsAssignableTo(typeof(IRow))
-            ? Nullables.GetOrAdd(property, static property => new NullabilityInfoContext().Create(property).ReadState != NullabilityState.NotNull)
-            : !sorted.Type.IsValueType || type != sorted.Type;
+        var canBeNull = IsNullable(sorted);
+        if (canBeNull && type == sorted.Type && type.IsValueType)
+        {
+            // Such as a number in a record that is not there.
+            sorted = Expression.Convert(sorted, typeof(Nullable<>).MakeGenericType(type));
+        }
 
         var stored = type.IsEnum ? typeof(string) : type == typeof(bool) ? typeof(int) : ValueTranslation.Primitive(type) ?? type;
         var target = canBeNull && stored.IsValueType ? typeof(Nullable<>).MakeGenericType(stored) : stored;
@@ -168,6 +171,12 @@ internal sealed record SortKey(Expression Sorted, Expression Stored, bool IsDesc
         var plain = stored == type ? sorted : Expression.Convert(Expression.Convert(sorted, typeof(object)), stored);
         return new(sorted, plain.Type == target ? plain : Expression.Convert(plain, target), isDescending, canBeNull);
     }
+
+    /// <summary>A column is null if it may be, or if the record that it belongs to may be missing.</summary>
+    private static bool IsNullable(Expression sorted) => sorted is MemberExpression { Expression: { } owner, Member: PropertyInfo property } && ValueTranslation.IsStored(owner)
+        ? Nullables.GetOrAdd(property, static property => new NullabilityInfoContext().Create(property).ReadState != NullabilityState.NotNull)
+            || (owner is MemberExpression && IsNullable(owner))
+        : !sorted.Type.IsValueType || Nullable.GetUnderlyingType(sorted.Type) is not null;
 
     /// <summary>PostgreSQL puts null last when it sorts upwards and first when it sorts downwards. Only the second needs a word.</summary>
     public static IQueryable<TRow> Sort<TRow>(IQueryable<TRow> rows, IReadOnlyList<SortKey> keys, ParameterExpression row, bool isBackward)

@@ -66,8 +66,9 @@ copies the new state onto the row that was loaded, so EF Core updates only colum
   would be lost. One that is computed from the parameters is fine.
 - Columns a state does not have are set to null when the aggregate enters it. Data you still need must be part of the new state.
 - `Version` changes on every save, also when only a child changed. The loser of a race gets a `Conflict`.
-- Entities live in child tables. Other immutable records are stored as JSON, and so are events and job arguments. JSON must be
-  able to restore them exactly, so abstract types, `object` and tuples do not compile (RYK008).
+- Entities live in child tables. Other immutable records are stored as JSON, unless they have [`[Columns]`](#records-in-columns).
+  Events and job arguments are JSON too. It must be able to restore them exactly, so abstract types, `object` and tuples do not
+  compile (RYK008).
 - An entity can move to another list of the same kind, within its aggregate or to another aggregate in the same commit. It has
   one parent at a time: if it also stays where it was, the commit throws. Give a copy an ID of its own.
 - JSON that lacks a value is not restored with nulls. What you add to such a record later must be nullable or have a default,
@@ -85,14 +86,39 @@ copies the new state onto the row that was loaded, so EF Core updates only colum
 - `OrdersDb.Reads` exposes the rows, untracked, for queries. Enum columns hold names there too, so SQL compares and sorts them
   alphabetically, not in the order of the members.
 - A query can look into a value or an ID: `row.Name.Value.ToLower().Contains(text)`, `EF.Functions.ILike(row.Name.Value, "%tea%")`,
-  `row.Lines.Sum(line => line.Quantity.Value * line.Price.Value)`. That works on the columns of a row, not inside a JSON column. To
-  compare whole values, leave it out: `row.Sku == sku`.
+  `row.Lines.Sum(line => line.Quantity.Value * line.Price.Value)`. That works on the columns of a row, not inside a JSON column. Give a
+  record that you search in [columns of its own](#records-in-columns). To compare whole values, leave it out: `row.Sku == sku`.
 - `[Aggregate(Stamped = true)]` adds `CreatedAt` and `UpdatedAt` to the row, for lists and support. Decisions do not see them. A time
   that a rule depends on, such as when an order was placed, belongs in the state. If you add it to an aggregate that has rows already,
   the migration would give them a time in the year 1. Write `defaultValueSql: "now()"` into it instead, or something better you know.
 - `ToPage` reads long lists in [pages](#pages).
 - Override `OnRowsConfigured` in your database class to add indexes, choose column names and the like, or write a
   [configuration class](#configuring-rows) for each row.
+
+### Records in columns
+
+```csharp
+[Columns]
+public sealed record Address(string Street, string City);
+```
+
+A state or entity that has an `Address? ShipTo` stores it in the columns `ship_to_street` and `ship_to_city` instead of in one with JSON. Then queries,
+[pages](#pages), indexes and [specifications](#specifications-and-load) can look into it:
+
+```csharp
+reads.Orders.Where(row => row.ShipTo!.City == city).OrderBy(row => row.ShipTo!.City)     // null has no city, so nothing is thrown
+builder.Entity<OrderRow>().HasIndex(row => row.ShipTo!.City);
+order => order.ShipTo != null && order.ShipTo.City == City                              // in a specification
+```
+
+- It can hold IDs, values, enums and simple types, but no lists and no other records. One of its parameters must be required, because otherwise an
+  empty record would look like a missing one (RYK008).
+- Only the columns that changed are written, as for the state itself. A new record with the same content writes nothing.
+- The specification is also evaluated in memory, so it has to check for null first. The query in SQL need not.
+- In a list, an event or the arguments of a job the attribute changes nothing. There such a record is JSON like any other.
+- `[Columns]` on a record that has rows already changes the schema. Look at the migration before you run it. EF Core does not copy the data, and it
+  can even take a new column for a new name of the old one, which leaves the JSON in it. Add the new columns, copy with SQL, and only then drop the old
+  one. The Shop does that in its migration `AddressColumns`.
 
 ### Configuring rows
 

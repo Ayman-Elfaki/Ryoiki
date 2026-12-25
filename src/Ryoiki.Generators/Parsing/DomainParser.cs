@@ -136,7 +136,8 @@ internal static class DomainParser
             isWorkflow ? WorkflowParser.Retention(type, null) : null);
     }
 
-    public static PropertyModel Property(IParameterSymbol parameter, int depth = 0)
+    /// <param name="isMember">Whether it is in a record with columns of its own, where only single values can be.</param>
+    public static PropertyModel Property(IParameterSymbol parameter, int depth = 0, bool isMember = false)
     {
         var (type, nullable) = parameter.Type.Unwrap();
         var model = new PropertyModel(parameter.Name, type.FullName(), nullable, type.IsValueType, PropertyKind.Json);
@@ -164,6 +165,20 @@ internal static class DomainParser
         if (IsPrimitive(type))
         {
             return model with { Kind = PropertyKind.Primitive };
+        }
+
+        if (isMember)
+        {
+            return model;
+        }
+
+        if (type is INamedTypeSymbol record && record.Has("ColumnsAttribute"))
+        {
+            return model with
+            {
+                Kind = PropertyKind.Columns,
+                Members = record.PrimaryParameters().Select(member => Property(member, isMember: true)).ToEquatable(),
+            };
         }
 
         if (depth < MaxDepth

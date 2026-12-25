@@ -1,9 +1,12 @@
 using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using Ryoiki.EntityFrameworkCore;
 using Ryoiki.Testing;
+using Shop.Orders;
 using Shop.Orders.Contracts;
 using Shop.Orders.Domain;
 
@@ -33,6 +36,28 @@ public sealed class PersistenceTests(Postgres postgres)
         await Transition<Order.Placed, Order.Cancelled>(shop, draft.Id, order => order.Cancel("no longer needed"));
         Assert.Equal("no longer needed", Assert.IsType<Order.Cancelled>(await Read(shop, draft.Id)).Reason);
         Assert.Equal(0L, await shop.Scalar<long>("SELECT count(*) FROM orders.order_lines"));
+    }
+
+    /// <summary>What docs/concepts.md asks of a migration that gives a record columns of its own.</summary>
+    [Fact]
+    public async Task The_migration_to_columns_keeps_the_data()
+    {
+        await using var shop = new ShopApp(await postgres.CreateDatabase());
+        var (sent, none) = (OrderId.New(), OrderId.New());
+        await Save(shop, (store, _) => Task.FromResult<object>(store.Add(Draft("A", "B", sent))));
+        await Save(shop, (store, _) => Task.FromResult<object>(store.Add(Order.Open(none, CustomerId.New(), null, ShopApp.Start))));
+
+        await Migrate("20261224221546_WorkSecrets");
+        Assert.Equal("Main St 1, Berlin", await shop.Scalar<string>("SELECT string_agg(ship_to::json ->> 'Street' || ', ' || (ship_to::json ->> 'City'), '|') FROM orders.orders"));
+        await Migrate(null);
+        Assert.Equal(new Address("Main St 1", "Berlin"), Assert.IsType<Order.Draft>(await Read(shop, sent)).ShipTo);
+        Assert.Null(Assert.IsType<Order.Draft>(await Read(shop, none)).ShipTo);
+
+        async Task Migrate(string? target)
+        {
+            await using var scope = shop.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<OrdersDb>().GetService<IMigrator>().MigrateAsync(target, cancellationToken: TestContext.Current.CancellationToken);
+        }
     }
 
     [Fact]

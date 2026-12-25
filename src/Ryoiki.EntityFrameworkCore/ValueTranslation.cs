@@ -17,6 +17,8 @@ internal sealed class ValueTranslation : IQueryExpressionInterceptor
 
     private static readonly ConcurrentDictionary<Type, Type?> Primitives = new();
 
+    private static readonly ConcurrentDictionary<Type, bool> Parts = new();
+
     public Expression QueryCompilationStarting(Expression queryExpression, QueryExpressionEventData eventData) =>
         new Visitor().Visit(queryExpression);
 
@@ -28,6 +30,11 @@ internal sealed class ValueTranslation : IQueryExpressionInterceptor
             var definition when definition == typeof(IId<>) => typeof(Guid),
             _ => null,
         }).FirstOrDefault(primitive => primitive is not null));
+
+    /// <summary>Whether what it has are columns: a row, or a record in one that has columns of its own.</summary>
+    public static bool IsStored(Expression owner) => owner.Type.IsAssignableTo(typeof(IRow)) || (IsPart(owner) && owner is MemberExpression { Expression: { } row } && IsStored(row));
+
+    private static bool IsPart(Expression owner) => Parts.GetOrAdd(owner.Type, static type => type.IsDefined(typeof(ColumnsAttribute), inherit: false));
 
     private sealed class Visitor : ExpressionVisitor
     {
@@ -45,6 +52,6 @@ internal sealed class ValueTranslation : IQueryExpressionInterceptor
         /// projection can still read its property, but not cast it.
         /// </summary>
         private static bool IsColumn(Expression value) => value is MemberExpression { Expression: { } owner, Member: PropertyInfo property }
-            && (owner.Type.IsAssignableTo(typeof(IRow)) || (property.Name == "Value" && Nullable.GetUnderlyingType(owner.Type) is not null && IsColumn(owner)));
+            && (IsStored(owner) || (property.Name == "Value" && Nullable.GetUnderlyingType(owner.Type) is not null && IsColumn(owner)));
     }
 }

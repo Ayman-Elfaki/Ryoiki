@@ -38,6 +38,28 @@ internal static class Sources
             public sealed partial record Done(CartId Id, NonEmpty<Item> Items, DateTimeOffset At) : Cart(Id);
         }
 
+        [Id] public readonly partial record struct ShelfId;
+        [Columns] public sealed record Berth(Name Room, CartId? Beside, DayOfWeek? Day, int? Row);
+
+        [Aggregate]
+        public closed partial record Shelf(ShelfId Id)
+        {
+            public static Decision<Used> Build(ShelfId id, Berth place) => new Used(id, place, null);
+
+            public sealed partial record Used(ShelfId Id, Berth Place, Berth? Next) : Shelf(Id)
+            {
+                public Decision<Broken> Break() => new Broken(Id, Place);
+            }
+
+            public sealed partial record Broken(ShelfId Id, Berth Place) : Shelf(Id);
+        }
+
+        [Specification]
+        public sealed partial record InRoom(Name Room)
+        {
+            Expression<Func<Shelf.Used, bool>> Criteria() => shelf => shelf.Place.Room == Room && shelf.Next != null && shelf.Next.Row > 1;
+        }
+
         [Specification]
         public sealed partial record Holding(CartId Id, Name Name)
         {

@@ -320,32 +320,62 @@ public sealed class DomainAnalyzer : DiagnosticAnalyzer
                 visited.Remove(item);
             }
         }
-        else if (DomainParser.Property(parameter).Kind == PropertyKind.Json && JsonShape.Problem(type) is { } problem)
+        else if (DomainParser.Property(parameter) is var property
+            && (property.Kind == PropertyKind.Json ? JsonShape.Problem(type) : property.Kind == PropertyKind.Columns ? Uncolumned((INamedTypeSymbol)type, property) : null) is { } problem)
         {
             Report(context, Rules.Storage, parameter, $"{parameter.ContainingType.Name}.{parameter.Name} {problem}");
         }
     }
 
+    /// <summary>Why a record cannot be stored in columns of its own.</summary>
+    private static string? Uncolumned(INamedTypeSymbol record, PropertyModel property) =>
+        !record.IsRecord || record.IsAbstract || property.Members.Count == 0 ? $"is a {record.Name}, whose [Columns] is for records that are created from their parameters"
+        : record.BaseType is { SpecialType: not SpecialType.System_Object } parent ? $"is a {record.Name} with [Columns], which cannot derive from another record such as {parent.Name}"
+        : property.Members.FirstOrDefault(member => member.Kind == PropertyKind.Json) is { } complex
+            ? $"is a {record.Name} with [Columns], but its {complex.Name} is more than a single value. Such a record can hold IDs, values, enums and simple types. Flatten it, or leave out [Columns] to store it as JSON"
+        : property.Members.FirstOrDefault(member => member.Name.IsKeyword()) is { } keyword
+            ? $"is a {record.Name} with [Columns], whose {keyword.Name} is named like a keyword of C#, which generated code cannot use. Choose another name"
+        : record.SetApart().FirstOrDefault() is { } extra
+            ? $"is a {record.Name} with [Columns], whose {extra.Name} would not be saved, because it is not a parameter of {record.Name}. Make it one, or compute it from them"
+        : property.Members.All(member => member.Nullable)
+            ? $"is a {record.Name} with [Columns], of which everything may be null. Then one that is empty looks like one that is missing. Make one of its parameters required"
+        : null;
+
     /// <summary>Columns are named in snake_case, where <c>UserID</c> and <c>UserId</c> are the same.</summary>
     private static void Column(SymbolAnalysisContext context, IParameterSymbol parameter, Dictionary<string, string> names, string[] reserved)
     {
-        var name = PersistenceEmitter.SnakeCase(parameter.Name);
         if (reserved.Contains(parameter.Name))
         {
             return; // Reported by its name.
         }
 
+        var name = PersistenceEmitter.SnakeCase(parameter.Name);
+        if (DomainParser.Property(parameter) is not { Kind: PropertyKind.Columns } property)
+        {
+            Column(context, parameter, name, parameter.Name, names, reserved);
+            return;
+        }
+
+        foreach (var member in property.Members)
+        {
+            Column(context, parameter, $"{name}_{PersistenceEmitter.SnakeCase(member.Name)}", $"{parameter.Name}.{member.Name}", names, reserved);
+        }
+    }
+
+    private static void Column(
+        SymbolAnalysisContext context, IParameterSymbol parameter, string name, string path, Dictionary<string, string> names, string[] reserved)
+    {
         if (reserved.Prepend("Id").FirstOrDefault(column => PersistenceEmitter.SnakeCase(column) == name) is { } taken)
         {
-            Report(context, Rules.Storage, parameter, $"{parameter.ContainingType.Name}.{parameter.Name} would be stored in the column {name}, which every row has for its {taken}. Choose another name");
+            Report(context, Rules.Storage, parameter, $"{parameter.ContainingType.Name}.{path} would be stored in the column {name}, which every row has for its {taken}. Choose another name");
         }
-        else if (names.TryGetValue(name, out var other) && other != parameter.Name)
+        else if (names.TryGetValue(name, out var other) && other != path)
         {
-            Report(context, Rules.Storage, parameter, $"{parameter.ContainingType.Name}.{parameter.Name} would be stored in the column {name}, which {other} also needs. Choose another name");
+            Report(context, Rules.Storage, parameter, $"{parameter.ContainingType.Name}.{path} would be stored in the column {name}, which {other} also needs. Choose another name");
         }
         else
         {
-            names[name] = parameter.Name;
+            names[name] = path;
         }
     }
 

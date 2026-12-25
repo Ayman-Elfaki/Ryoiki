@@ -10,7 +10,6 @@ The [comparison with Wolverine](wolverine.md) looks at the features of another l
 
 | The application needs | Ryoiki today |
 |---|---|
-| **A query that looks into a nested record**, such as the preferred date in the plan of a request | Such a record is one [JSON column](concepts.md#persistence), which queries cannot look into. Flatten what you search for into the state |
 | **Cached responses that a commit empties.** The catalog is read all the time and hardly ever changes | Nothing links a query to the aggregates that it reads. An event for every change and `[On(EveryHost = true)]` can empty a cache of your own |
 | **Large files from another store**, such as a video in object storage that the viewer can skip through | A feature can answer with a file, but a `Stream` that cannot seek is sent as a whole. Map an endpoint of your own that passes the range on |
 
@@ -32,7 +31,8 @@ The [comparison with Wolverine](wolverine.md) looks at the features of another l
 
 ## What is there
 
-Two audiences in one module, each with a prefix, a policy, a scheme for tokens and an OpenAPI document. Files as an answer. Soft delete, rows that not everyone may see, numbers for documents, search in columns, conflicts between two users, uploads, raw bodies, recurring and
-delayed jobs, retries, pages, and errors with data of their own. [Concepts](concepts.md) has them all.
+Two audiences in one module, each with a prefix, a policy, a scheme for tokens and an OpenAPI document. Queries that look into a nested record.
+Files as an answer. Soft delete, rows that not everyone may see, numbers for documents, search in columns, conflicts between two users, uploads, raw
+bodies, recurring and delayed jobs, retries, pages, and errors with data of their own. [Concepts](concepts.md) has them all.
 
 Two things were not looked at: writing the OpenAPI document without starting the host, and asking which policies a user meets.

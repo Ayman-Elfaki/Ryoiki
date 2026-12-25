@@ -202,18 +202,24 @@ public static partial class GetOrder
     }
 }
 
-/// <summary>The customer's latest orders.</summary>
+/// <summary>The customer's latest orders, or only those that go to a city.</summary>
 [Feature(Verb.Get, "/orders")]
 public static partial class ListOrders
 {
-    public sealed partial record Query(Cursor? Cursor, int Size = 20);
+    public sealed partial record Query(Cursor? Cursor, string? City = null, int Size = 20);
 
-    public sealed record Item(OrderId Id, string State, int Lines, decimal Total, string? Reason, string? Fulfilment);
+    public sealed record Item(OrderId Id, string State, int Lines, decimal Total, string? City, string? Reason, string? Fulfilment);
 
     static Task<Result<Page<Item>>> Handle(Query query, ICurrentUser user, OrdersDb.Reads reads, CancellationToken cancellationToken)
     {
         var customer = user.Id<CustomerId>();
-        return reads.Orders.Where(row => row.Customer == customer).OrderByDescending(row => row.Id).ToPage(
+        var orders = reads.Orders.Where(row => row.Customer == customer);
+        if (query.City is { } city)
+        {
+            orders = orders.Where(row => row.ShipTo!.City == city);
+        }
+
+        return orders.OrderByDescending(row => row.Id).ToPage(
             query.Cursor,
             query.Size,
             row => new Item(
@@ -221,6 +227,7 @@ public static partial class ListOrders
                 row.State,
                 row.Lines.Count,
                 row.Lines.Sum(line => line.Quantity.Value * line.Price.Value),
+                row.ShipTo!.City,
                 row.Reason,
                 reads.Fulfilments.Where(fulfilment => fulfilment.Id == row.Id).Select(fulfilment => fulfilment.State).FirstOrDefault()),
             cancellationToken: cancellationToken);

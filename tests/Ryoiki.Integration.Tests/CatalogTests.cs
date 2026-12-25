@@ -153,7 +153,12 @@ public sealed class CatalogTests(Postgres postgres)
         Assert.Equal(HttpStatusCode.NoContent, (await Save(_customer, "Side St 2")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await Save(Guid.NewGuid(), "Elsewhere 3")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await Save(null, "Nowhere 4")).StatusCode);
-        Assert.Equal("Side St 2", await shop.Scalar<string>("SELECT string_agg(ship_to::json ->> 'Street', ',') FROM orders.orders"));
+        Assert.Equal("Side St 2", await shop.Scalar<string>("SELECT string_agg(ship_to_street, ',') FROM orders.orders"));
+        Assert.Equal("Berlin", Assert.Single(await To("Berlin")).GetProperty("city").GetString());
+        Assert.Empty(await To("London"));
+
+        async Task<IEnumerable<JsonElement>> To(string city) =>
+            (await (await shop.For(_customer).GetAsync($"/orders?city={city}", Token)).Json()).GetProperty("items").EnumerateArray();
 
         Task<HttpResponseMessage> Save(Guid? customer, string street) =>
             shop.For(customer).PutAsJsonAsync($"/orders/{order}", new { shipTo = new { street, city = "Berlin" } }, Token);

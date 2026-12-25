@@ -12,6 +12,7 @@ partial class ShopDb
     protected override void ConfigureRows(global::Microsoft.EntityFrameworkCore.ModelBuilder builder)
     {
         global::Shop.CartRowMapper.Configure(builder);
+        global::Shop.ShelfRowMapper.Configure(builder);
         global::Shop.ShippingRowMapper.Configure(builder);
         global::Shop.VisitRowMapper.Configure(builder);
         builder.ApplyConfiguration(new global::Shop.CartItemsConfiguration());
@@ -28,6 +29,8 @@ partial class ShopDb
         private readonly ShopDb _database = database;
 
         internal global::System.Linq.IQueryable<global::Shop.CartRow> Carts => _database.Set<global::Shop.CartRow>().AsNoTracking();
+
+        internal global::System.Linq.IQueryable<global::Shop.ShelfRow> Shelfs => _database.Set<global::Shop.ShelfRow>().AsNoTracking();
 
         internal global::System.Linq.IQueryable<global::Shop.ShippingRow> Shippings => _database.Set<global::Shop.ShippingRow>().AsNoTracking();
 
