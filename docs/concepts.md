@@ -322,6 +322,8 @@ public static partial class ReceiveHook
 - ASP.NET Core refuses a form that comes from another site. If the host calls `UseAntiforgery()`, the form also needs a token. Either way
   the answer is a 400. An endpoint for programs, which send no cookies, can turn that off with
   `[RequireAntiforgeryToken(required: false)]`.
+- A feature that takes JSON or a form answers a body of another type with a 415. `[Consumes]` names other types. If a request has no body, its
+  `Content-Type` does not matter to a feature that takes JSON, unless the feature has a `[Consumes]` or a page of another site sent the request.
 - `[RequestSizeLimit]` limits how much can be sent. Except for a `Stream`, the whole body is read before the policies are asked, and before
   anyone knows who the caller is allowed to be. Files wait on the disk of the server if they are large.
 - A `Handle` that takes a `Stream` reads it while it arrives. The transaction is only opened for the commit, so a slow client does not hold one.

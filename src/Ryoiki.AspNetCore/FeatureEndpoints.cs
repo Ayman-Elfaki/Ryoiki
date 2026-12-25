@@ -75,6 +75,12 @@ public static class FeatureEndpoints
             : null;
         var endpoint = endpoints.MapMethods(route, [verb], async http =>
         {
+            if (!await JsonBody.IsAccepted(http))
+            {
+                http.Response.StatusCode = StatusCodes.Status415UnsupportedMediaType;
+                return;
+            }
+
             var reader = await RequestReader.Create(http, body);
             var isCheck = options?.Check is not null && reader.IsCheck();
             var key = options?.Once is not null && !isCheck ? reader.IdempotencyKey() : null;

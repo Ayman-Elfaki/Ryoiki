@@ -160,6 +160,8 @@ Nothing has been published yet. Until 1.0, any version may break.
 
 ### Fixed
 
+- A feature that takes JSON no longer answers a request without a body with a 415 because of its `Content-Type`. PowerShell names one for every
+  `POST`, for example.
 - A `[Consumes]` on a feature no longer breaks the OpenAPI document, which now has its content types.
 - With `EnableRetryOnFailure`, a feature could answer with a conflict although its decision was saved, if the connection broke
   at the end of the commit.
