@@ -1,0 +1,6 @@
+- name: How the generator works
+  href: generator.md
+- name: Every generated file
+  href: generated-files.md
+- name: What does not compile
+  href: illegal-code.md

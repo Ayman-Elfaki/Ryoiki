@@ -1,0 +1,36 @@
+- name: The domain
+  items:
+    - name: Results and decisions
+      href: decisions.md
+    - name: IDs and values
+      href: values.md
+    - name: Aggregates
+      href: aggregates.md
+- name: The application
+  items:
+    - name: Persistence
+      href: persistence.md
+    - name: Specifications and [Load]
+      href: loading.md
+    - name: Features
+      href: features.md
+    - name: Consistency
+      href: consistency.md
+    - name: Modules and the host
+      href: modules.md
+- name: The background
+  items:
+    - name: Events
+      href: events.md
+    - name: Jobs
+      href: jobs.md
+    - name: Workflows
+      href: workflows.md
+    - name: When something fails
+      href: failures.md
+- name: Around it
+  items:
+    - name: Testing
+      href: testing.md
+    - name: Watching it run
+      href: observability.md

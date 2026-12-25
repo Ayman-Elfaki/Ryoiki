@@ -1,0 +1,18 @@
+{
+  "$schema": "https://raw.githubusercontent.com/dotnet/docfx/main/schemas/docfx.schema.json",
+  "build": {
+    "content": [{ "files": ["**/*.md", "**/toc.yml"], "exclude": ["generated/**"] }],
+    "resource": [{ "files": ["images/**"] }],
+    "template": ["default", "modern", "template"],
+    "sitemap": { "baseUrl": "https://ayman-elfaki.github.io/Ryoiki/" },
+    "globalMetadata": {
+      "_appName": "Ryoiki",
+      "_appTitle": "Ryoiki",
+      "_appLogoPath": "images/logo.svg",
+      "_appFaviconPath": "images/logo.svg",
+      "_appFooter": "Ryoiki is open source under the MIT license.",
+      "_enableSearch": true,
+      "_disableContribution": true
+    }
+  }
+}
