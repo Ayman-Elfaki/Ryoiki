@@ -40,6 +40,14 @@ public abstract class ValueAttribute : Attribute
 public sealed class EntityAttribute : Attribute;
 
 /// <summary>
+/// Goes on a record without an identity that states or entities hold, such as the address of an order. It is stored in columns of its own, such
+/// as <c>address_city</c>, so queries and specifications can look into it. Any other record is one JSON column. It can hold IDs, values, enums
+/// and simple types, and at least one of them must always be there. In a list, an event or the arguments of a job it is JSON all the same.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class ColumnsAttribute : Attribute;
+
+/// <summary>
 /// A consistency boundary. Goes on a <c>closed partial record</c>; each lifecycle state is a sealed record nested in it
 /// and deriving from it. Static methods returning <see cref="Decision{T}"/> are factories, instance ones are transitions.
 /// </summary>

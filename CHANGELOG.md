@@ -88,6 +88,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 
 ### Added
 
+- `[Columns]` on a record stores it in columns of its own instead of as JSON, so queries, pages, indexes and specifications can look into it.
 - The [documentation](https://ayman-elfaki.github.io/Ryoiki/) has a guide that starts from the beginning, with diagrams and generated code.
 - A feature, event handler or job can change several aggregates in one commit by returning a tuple of decisions.
 - `[Load(Key = "...")]` chooses the ID to load by when the message has several of that type.

@@ -121,8 +121,17 @@ column of the `Id`. The names `State`, `Version` and `StateVersion` are taken in
 `CreatedAt` and `UpdatedAt` in a state of an aggregate that is `Stamped`, and `EndedAt` in one of a workflow with `KeepEnded`.
 A property cannot be named like a keyword either, such as `@class`.
 
+A record with `[Columns]` puts its name in front: `ShipTo` and its `City` become `ship_to_city`, and so would a property `ShipToCity`.
+
 PostgreSQL shortens names to 63 characters. That does no harm, unless two columns or tables of that length begin the same. Creating
 the tables fails then.
+
+## RYK008: records in columns
+
+A record with [`[Columns]`](concepts.md#records-in-columns) is created from its parameters, does not derive from another record, and holds only
+IDs, values, enums and simple types, such as text, numbers and times. A list or another record in it is refused, and so is a property that is
+not a parameter but could be set. At least one parameter must be required. If all of them may be null, a record that is empty and one that is
+missing would look the same in the database.
 
 ## RYK008: table names
 
@@ -133,7 +142,7 @@ the property's: `Cart.Items` is stored in `cart_items`, and so would be an aggre
 
 ## RYK011 in detail
 
-About the candidate, a specification may use its stored properties, comparisons, `&&`, `||`, `!`, null checks, `Any`, `All`
+About the candidate, a specification may use its stored properties, those of a record with `[Columns]`, comparisons, `&&`, `||`, `!`, null checks, `Any`, `All`
 and `Count` over child entities, `Contains`, `StartsWith` and `EndsWith` on text, and another specification's
 `IsSatisfiedBy`. Everything that does not involve the candidate is evaluated first and sent as a parameter.
 

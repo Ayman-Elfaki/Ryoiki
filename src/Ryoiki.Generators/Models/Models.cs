@@ -37,14 +37,16 @@ internal enum PropertyKind
     Enum,
     Entities,
     NonEmptyEntities,
+    Columns,
     Json,
 }
 
 /// <param name="Type">Fully qualified, without a nullable marker.</param>
 /// <param name="Primitive">The stored type of a value object.</param>
+/// <param name="Members">What a record with columns of its own holds.</param>
 internal sealed record PropertyModel(
     string Name, string Type, bool Nullable, bool IsStruct, PropertyKind Kind,
-    string Primitive = "", int MaxLength = 0, EntityModel? Entity = null)
+    string Primitive = "", int MaxLength = 0, EntityModel? Entity = null, EquatableArray<PropertyModel> Members = default)
 {
     public bool IsCollection => Kind is PropertyKind.Entities or PropertyKind.NonEmptyEntities;
 

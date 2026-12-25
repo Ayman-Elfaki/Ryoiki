@@ -12,7 +12,8 @@ public sealed partial record OrderLine(OrderLineId Id, Sku Sku, Quantity Quantit
     public static OrderLine Create(OrderLineId id, Sku sku, Quantity quantity, Money price) => new(id, sku, quantity, price);
 }
 
-/// <summary>Where to send an order. A plain immutable record is stored as JSON.</summary>
+/// <summary>Where to send an order. It has columns of its own, because the list of orders looks for a city. Without them it would be JSON.</summary>
+[Columns]
 public sealed record Address(string Street, string City);
 
 public static class OrderErrors

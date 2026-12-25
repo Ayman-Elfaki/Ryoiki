@@ -49,7 +49,7 @@ The database is new at every start.
 | `Normalize`, `Check` | `Sku`, `Money` in the [contracts](Shop.Orders.Contracts/Orders.cs) | Lab, "One SKU, one product" |
 | `[Aggregate]` with a type per state | [`Order`](Shop.Orders/Domain/Order.cs), [`Product`](Shop.Catalog/Domain/Product.cs) | Orders |
 | `[Entity]`, `EntityList`, `NonEmpty` | `OrderLine` in [`Order`](Shop.Orders/Domain/Order.cs), `Reservation` in [`Product`](Shop.Catalog/Domain/Product.cs) | An order |
-| An immutable record stored as JSON | `Address` in [`Order`](Shop.Orders/Domain/Order.cs) | The API only |
+| `[Columns]` on a record, and a query that looks into it | `Address` in [`Order`](Shop.Orders/Domain/Order.cs), `ListOrders` in [Orders](Shop.Orders/Features/Orders.cs) | The API: `/orders?city=Berlin` |
 | `DomainError` | `OrderErrors`, [`CatalogErrors`](Shop.Catalog/Domain/Product.cs) | Lab, "Rules and states" |
 | `Decision.Then` | `Draft.Take` in [`Order`](Shop.Orders/Domain/Order.cs) | Merging drafts |
 | `Decision.Raise` | `Draft.Place` in [`Order`](Shop.Orders/Domain/Order.cs) | Operations, events |
