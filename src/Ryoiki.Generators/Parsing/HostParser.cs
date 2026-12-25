@@ -66,9 +66,9 @@ internal static class HostParser
             yield return ($"event named {name} in version {DomainParser.Version(@event)}", type);
         }
 
-        if (type.Attribute("FeatureAttribute") is { ConstructorArguments: [{ Value: int verb }, { Value: string route }] })
+        if (type.Attribute("FeatureAttribute") is { ConstructorArguments: [{ Value: int verb }, { Value: string route }] } feature)
         {
-            yield return ($"endpoint at {HandlerParser.Verb(verb)} {HandlerParser.RouteShape(route)}", type);
+            yield return ($"endpoint at {HandlerParser.Verb(verb)} {HandlerParser.RouteShape(HandlerParser.Prefix(feature.Named<ITypeSymbol>("Group")) + route)}", type);
         }
     }
 

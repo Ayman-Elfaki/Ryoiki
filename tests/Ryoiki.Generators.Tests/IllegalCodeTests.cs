@@ -353,6 +353,19 @@ public sealed class IllegalCodeTests
     [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; public static class Hidden { [Behavior(typeof(Wrap<,>))] public sealed class WrapAttribute : Attribute; private sealed class Wrap<TM, TR> : IBehavior<TM, Result<TR>> where TR : notnull  { public Task<Result<TR>> Handle(TM message, Next<Result<TR>> next, CancellationToken token) => next(); } } [Feature, Hidden.Wrap] public static partial class Look { public sealed record Command(int Number); public sealed record Response(string Text); static Response Handle(Command command) => new(\"\"); }")]
     [InlineData("RYK012", "[Feature(Verb.Post, \"/carts\"), Public]", "[Feature(Verb.Post, \"/carts\")]")]
     [InlineData("RYK012", "[Feature(Verb.Post, \"/carts\"), Public]", "[Feature(Verb.Post, \"/carts\"), Public, Require<SignedIn>]")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [FeatureGroup(\"/a\"), Require<SignedIn>] public static class Group; [Feature(Group = typeof(Group))] public static partial class Bad { static int Handle() => 1; }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; public static class Group; [Feature(Verb.Get, \"/x\", Group = typeof(Group)), Public] public static partial class Bad { static int Handle() => 1; }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Feature(Verb.Get, \"/x\", Group = typeof(int[])), Public] public static partial class Bad { static int Handle() => 1; }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [FeatureGroup(\"a\"), Require<SignedIn>] public static class Group;")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [FeatureGroup(\"/a/{id}\"), Require<SignedIn>] public static class Group;")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [FeatureGroup(\"/a\"), Require<MayClose>] public static class Group;")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [FeatureGroup(\"/a\")] public static class Group<T>;")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; public static class Outer { [FeatureGroup(\"/a\")] private static class Group; }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Feature(Verb.Get, \"/back/carts/count\"), Public] public static partial class Bad { static int Handle() => 1; }")]
+    [InlineData("RYK010", "public interface IClockFace;", "public interface IClockFace; [Feature(Verb.Get, \"/CARTS/count\", Group = typeof(BackOffice))] public static partial class Bad { static int Handle() => 1; }")]
+    [InlineData("RYK012", "public interface IClockFace;", "public interface IClockFace; [FeatureGroup(\"/a\"), Public] public static class Group;")]
+    [InlineData("RYK012", "public interface IClockFace;", "public interface IClockFace; [FeatureGroup(\"/a\")] public static class Group; [Feature(Verb.Get, \"/x\", Group = typeof(Group))] public static partial class Bad { static int Handle() => 1; }")]
+    [InlineData("RYK012", "public interface IClockFace;", "public interface IClockFace; [Feature(Verb.Get, \"/x\", Group = typeof(BackOffice)), Public, Require<SignedIn>] public static partial class Bad { static int Handle() => 1; }")]
     // [Public] lets everyone in, whatever ASP.NET Core is asked to check.
     [InlineData("RYK012", "[Feature(Verb.Post, \"/carts\"), Public]", "[Feature(Verb.Post, \"/carts\"), Public, Microsoft.AspNetCore.Authorization.Authorize]")]
     [InlineData("RYK012", "[Feature(Verb.Post, \"/carts\"), Public]", "[Feature(Verb.Post, \"/carts\"), Microsoft.AspNetCore.Authorization.Authorize]")]
@@ -497,7 +510,6 @@ public sealed class IllegalCodeTests
     [Theory]
     [InlineData("int? Limit) : Cart(Id)\n    {", "int? Limit) : Cart(Id)\n    {\n        public int Size => Items.Count;\n        public int? Limit { get; init; } = Limit is < 0 ? null : Limit;\n        public int? Most { get => Limit; init => Limit = value; }")]
     [InlineData("public interface IClockFace;", "public interface IClockFace; [Feature(Verb.Get, \"/x\", Stream = StreamFormat.JsonLines), Public] public static partial class Look { static async Task<Result<IAsyncEnumerable<string?>>> Handle() { await Task.Yield(); return new Error.NotFound(\"x\"); } }")]
-    [InlineData("public interface IClockFace;", "public interface IClockFace; [Feature(Verb.Get, \"/x\"), Public] public static partial class Look { static async Task<Result<FileAnswer>> Handle() { await Task.Yield(); return FileAnswer.From(System.IO.Stream.Null, \"a/b\", \"c\"); } }")]
     [InlineData("public interface IClockFace;", "public interface IClockFace; [Feature(Verb.Post, \"/x\"), Public] public static partial class Look { public sealed record Command([property: Cookie(\"a\")] int? A, [property: RawBody] string Text); static Result<Accepted<int>> Handle(Command command) => new Accepted<int>(null, 1); }")]
     [InlineData("public interface IClockFace;", "public interface IClockFace; [Feature(Verb.Post, \"/x/{id}\", RetryOnConflict = 3), Public] public static partial class Bad { public sealed record Command(CartId Id, [RawBody] byte[] Body); static int Handle(Command command, [Load] Cart.Open cart) => 1; }")]
     [InlineData("public interface IClockFace;", "public interface IClockFace; [Feature(Verb.Post, \"/x/{id}\"), Public] public static partial class Both { public sealed record Command(CartId Id, CartId From, long Version); static int Handle(Command command, [Load(Key = \"Id\", IfMatch = \"Version\")] Cart.Open cart, [Load(Key = \"From\", IfMatch = \"Version\")] Cart.Open other) => 1; }")]
@@ -562,6 +574,37 @@ public sealed class IllegalCodeTests
         Assert.StartsWith("RYK007", Assert.Single(errors));
 
         Assert.Empty(await Compiler.Errors(Compiler.Compile("[assembly: RyoikiHost]", "Host", reference)));
+    }
+
+    [Fact]
+    public async Task A_group_can_be_in_an_assembly_that_modules_share()
+    {
+        var shared = Reference("Shared", """
+            [FeatureGroup("/portal"), Require<Clerk>] public static class Portal;
+            [FeatureGroup("/hidden"), Require<Secret>] public static class Hidden;
+            public sealed class Clerk : IPolicy { public ValueTask<bool> Allows(ICurrentUser user, CancellationToken token) => new(true); }
+            internal sealed class Secret : IPolicy { public ValueTask<bool> Allows(ICurrentUser user, CancellationToken token) => new(true); }
+            """);
+        Assert.Empty(await Errors("Portal"));
+        Assert.StartsWith("RYK010", Assert.Single(await Errors("Hidden")));
+
+        Task<IReadOnlyList<string>> Errors(string group) => Compiler.Errors(Compiler.Compile(
+            $"[Module(\"mine\")] public static partial class MyModule; [Feature(Verb.Get, \"/x\", Group = typeof({group}))] public static partial class Look {{ static int Handle() => 1; }}", "Mine", shared));
+    }
+
+    /// <summary>A host compares the whole route, with what the group puts in front of it.</summary>
+    [Fact]
+    public async Task Modules_can_have_the_same_route_in_different_groups()
+    {
+        const string look = "public static partial class Look { static int Handle() => 1; }";
+        MetadataReference[] modules =
+        [
+            Reference("One", $"[Module(\"one\")] public static partial class OneModule; [FeatureGroup(\"/a\")] public static class A; [Feature(Verb.Get, \"/x\", Group = typeof(A)), Public] {look}"),
+            Reference("Two", $"[Module(\"two\")] public static partial class TwoModule; [Feature(Verb.Get, \"/x\"), Public] {look}"),
+            Reference("Three", $"[Module(\"three\")] public static partial class ThreeModule; [Feature(Verb.Get, \"/a/x\"), Public] {look}"),
+        ];
+        Assert.Empty(await Compiler.Errors(Compiler.Compile("[assembly: RyoikiHost]", "Host", modules[..2])));
+        Assert.StartsWith("RYK009", Assert.Single(await Compiler.Errors(Compiler.Compile("[assembly: RyoikiHost]", "Host", modules))));
     }
 
     [Theory]

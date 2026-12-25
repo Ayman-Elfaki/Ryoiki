@@ -46,6 +46,7 @@ if (builder.Environment.IsDevelopment())
 
 builder.Services.AddHealthChecks().AddRyoiki();
 builder.Services.AddOpenApi(options => options.AddRyoiki());
+builder.Services.AddOpenApi("staff", options => options.AddRyoiki());
 builder.Services.AddAuthentication("Demo").AddScheme<AuthenticationSchemeOptions, DemoAuthentication>("Demo", null);
 
 var app = builder.Build();

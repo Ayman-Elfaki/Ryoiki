@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Ryoiki.AspNetCore;
 
 namespace Ryoiki.Integration.Tests;
 
@@ -112,4 +113,68 @@ public sealed class EndpointTests
             endpoint => endpoint.Metadata.GetMetadata<AudienceAttribute>()!.Name);
         Assert.Equal(("guests", "everyone"), (audiences["boards.Limited"], audiences["boards.Survey"]));
     }
+
+    [Theory]
+    [InlineData(null, 403, 403)]
+    [InlineData("front", 201, 403)]
+    [InlineData("back", 201, 200)]
+    public async Task Every_endpoint_of_a_group_asks_its_policies(string? desk, int ring, int limits)
+    {
+        await using var server = await At(desk);
+        using var client = server.GetTestClient();
+        Assert.Equal(ring, (int)(await client.PostAsJsonAsync("/desk/bells", new { }, Token)).StatusCode);
+        Assert.Equal(limits, (int)(await client.GetAsync("/desk/limited", Token)).StatusCode);
+        Assert.Equal("\"nine to five\"", await client.GetStringAsync("/desk/hours", Token));
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/hours", Token)).StatusCode);
+
+        // Code that calls the feature is asked as well.
+        await using var scope = server.Services.CreateAsyncScope();
+        var called = await scope.ServiceProvider.GetRequiredService<RingBell.Handler>().Handle(new(null), Token);
+        Assert.IsType<Error.Forbidden>(called.TryGetValue(out Error? error) ? error : null);
+    }
+
+    [Theory]
+    [InlineData(null, "/desk/bells/1", "")]
+    [InlineData(null, "/api/desk/bells/1", "/api")]
+    [InlineData("https://example.com/hours", "https://example.com/hours", "/api")]
+    public async Task A_location_is_in_the_same_group(string? where, string expected, string prefix)
+    {
+        await using var server = await At("front", prefix);
+        var answer = await Answer.Of(await server.GetTestClient().PostAsJsonAsync($"{prefix}/desk/bells", new { where }, Token));
+        Assert.Equal((201, expected), (answer.Status, answer["Location"]));
+    }
+
+    [Fact]
+    public async Task An_attribute_of_a_group_is_between_those_of_the_module_and_the_feature()
+    {
+        await using var server = await DataTests.Server();
+        var audiences = server.Services.GetRequiredService<EndpointDataSource>().Endpoints.ToDictionary(
+            endpoint => endpoint.Metadata.GetMetadata<EndpointNameMetadata>()!.EndpointName,
+            endpoint => endpoint.Metadata.GetMetadata<AudienceAttribute>()!.Name);
+        Assert.Equal(("clerks", "managers", "everyone"), (audiences["boards.RingBell"], audiences["boards.DeskLimits"], audiences["boards.Survey"]));
+    }
+
+    [Fact]
+    public async Task A_group_can_have_a_document_of_its_own()
+    {
+        await using var server = await DataTests.Server(openApi: true, configure: builder => builder.Services.AddOpenApi("desk", options => options.AddRyoiki()));
+        var desk = await Paths("desk");
+        Assert.Superset(new HashSet<string> { "/desk/bells", "/desk/hours", "/desk/limited", "/limited" }, desk);
+        var rest = await Paths("v1");
+        Assert.Contains("/limited", rest);
+        Assert.DoesNotContain(rest, path => path.StartsWith("/desk", StringComparison.Ordinal));
+
+        async Task<HashSet<string>> Paths(string name) =>
+            [.. (await server.GetTestClient().GetFromJsonAsync<JsonElement>($"/openapi/{name}.json", Token)).GetProperty("paths").EnumerateObject().Select(path => path.Name)];
+    }
+
+    private static Task<WebApplication> At(string? desk, string prefix = "") => DataTests.Server(prefix: prefix, use: app =>
+    {
+        app.Use((http, next) =>
+        {
+            http.User = desk is null ? new() : new(new ClaimsIdentity([new Claim("desk", desk)], "test"));
+            return next(http);
+        });
+        app.UseRouting();
+    });
 }

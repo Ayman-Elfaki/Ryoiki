@@ -175,10 +175,15 @@ internal sealed record JobKeyModel(string Property, string Type, bool IsUnique, 
 /// <param name="CanCheck">Whether a request can ask only to be checked.</param>
 /// <param name="Body">What the body is if it is not JSON, as a <c>BodyKind</c>.</param>
 /// <param name="Stream">How to create the format in which the items of the response are sent one by one.</param>
+/// <param name="Group">What it has in common with other endpoints.</param>
 internal sealed record FeatureModel(
     string? Verb, string? Route, bool Reads, string Response, bool HasRespond, ValidateModel? Validate, bool IsPublic,
     bool AllowsAnyone, EquatableArray<PolicyModel> Policies, EquatableArray<WireModel> Wire, int Retries,
-    long KeepTicks = 0, string? ETag = null, bool CanCheck = false, string? Body = null, string? Stream = null);
+    long KeepTicks = 0, string? ETag = null, bool CanCheck = false, string? Body = null, string? Stream = null,
+    GroupModel? Group = null);
+
+/// <param name="Prefix">Without a slash at the end. Empty if there is none.</param>
+internal sealed record GroupModel(string Type, string Prefix, EquatableArray<PolicyModel> Policies);
 
 /// <param name="IsLate">Whether it asks something else than the message, so that only those who are allowed may learn the answer.</param>
 /// <param name="IsStream">Whether it returns an <c>IAsyncEnumerable</c>.</param>

@@ -18,7 +18,6 @@ The [comparison with Wolverine](wolverine.md) looks at the features of another l
 
 | The application needs | Ryoiki today |
 |---|---|
-| **Two audiences in one module.** Staff and customers each have a prefix, a policy, a scheme for tokens and an OpenAPI document | Each feature says all of that itself. A module can say it, but only for everything in it |
 | **A list that searches and shows what belongs to another module**, such as reservations by the phone number of the customer | An interface in the contracts can add names to a page, but not filter it. For that the module keeps a copy of its own, filled by `[On]`. Nothing helps to fill it the first time, or again |
 | **Commit, call another system, commit again, and then answer**, for example to create an employee and their account | A job or a [workflow](concepts.md#workflows) does it safely, but the response cannot say how it ended |
 | **Settings** with defaults, for everything or for one branch | One aggregate for each group of settings, and a `[Load]` that may be null |
@@ -33,7 +32,7 @@ The [comparison with Wolverine](wolverine.md) looks at the features of another l
 
 ## What is there
 
-Soft delete, rows that not everyone may see, numbers for documents, search in columns, conflicts between two users, uploads, raw bodies, recurring and
+Two audiences in one module, each with a prefix, a policy, a scheme for tokens and an OpenAPI document. Files as an answer. Soft delete, rows that not everyone may see, numbers for documents, search in columns, conflicts between two users, uploads, raw bodies, recurring and
 delayed jobs, retries, pages, and errors with data of their own. [Concepts](concepts.md) has them all.
 
 Two things were not looked at: writing the OpenAPI document without starting the host, and asking which policies a user meets.

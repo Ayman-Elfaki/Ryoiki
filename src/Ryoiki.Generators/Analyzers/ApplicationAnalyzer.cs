@@ -82,6 +82,16 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
             }
         }
 
+        if (type.Has("FeatureGroupAttribute"))
+        {
+            HandlerParser.GroupPolicies(type, Report);
+            if (type.Has("PublicAttribute"))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Rules.Access, type.Locations.FirstOrDefault(),
+                    $"{type.Name} is a group, so [Public] would open everything that is ever added to it. Put it on each feature that anyone may call"));
+            }
+        }
+
         if (type.IsModuleDatabase())
         {
             found.Databases.Add(type);
@@ -176,8 +186,8 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         else if (handler?.Feature?.Route is not null)
         {
             found.Names.Add(($"endpoint named {type.Name}", type));
-            found.Names.Add(($"endpoint at {handler.Feature.Verb} {HandlerParser.RouteShape(handler.Feature.Route)}", type));
-            Access(context, type, found);
+            found.Names.Add(($"endpoint at {handler.Feature.Verb} {HandlerParser.RouteShape(handler.Feature.Group?.Prefix + handler.Feature.Route)}", type));
+            Access(context, type, handler.Feature.Group?.Policies is { Count: > 0 }, found);
         }
 
         if (type.Attribute("EventAttribute") is { } @event)
@@ -241,11 +251,11 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         .FirstOrDefault(feature => feature?.Attribute("FeatureAttribute") is { } attribute && !HandlerParser.Reads(feature, attribute));
 
     /// <summary>A forgotten policy looks like any other feature, so leaving an endpoint open has to be said.</summary>
-    private static void Access(SymbolAnalysisContext context, INamedTypeSymbol type, Found found)
+    private static void Access(SymbolAnalysisContext context, INamedTypeSymbol type, bool groupRequires, Found found)
     {
         var problem = (type.Has("PublicAttribute"), type.Has("RequireAttribute`1")) switch
         {
-            (false, false) when !found.ModuleRequires.Value => $"Anyone could call {type.Name}. Add [Require<SignedIn>] or another policy, or [Public] if that is intended",
+            (false, false) when !groupRequires && !found.ModuleRequires.Value => $"Anyone could call {type.Name}. Add [Require<SignedIn>] or another policy, or [Public] if that is intended",
             (true, true) => $"{type.Name} is [Public] but also requires a policy. Remove one of them",
             (true, _) when type.GetMembers("Handle").Prepend(type).SelectMany(member => member.GetAttributes()).FirstOrDefault(IsAuthorization) is { } authorization =>
                 $"{type.Name} is [Public], so ASP.NET Core would let everyone in despite its [{authorization.AttributeClass!.Name.Replace("Attribute", "")}]. Replace [Public] with [Require<SignedIn>] or another policy",

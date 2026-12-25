@@ -57,7 +57,7 @@ on the module.
 
 ## Attributes of ASP.NET Core
 
-Any other attribute on a feature, on its `Handle` method or on the module becomes metadata of the endpoint, as it would on an
+Any other attribute on a feature, on its `Handle` method, on its [group](concepts.md#features) or on the module becomes metadata of the endpoint, as it would on an
 endpoint written by hand:
 
 ```csharp
@@ -69,7 +69,7 @@ public static partial class Reserve
 }
 ```
 
-One on the feature counts more than the same one on the module, and both count more than what Ryoiki says itself, such as the tag
+One on the feature counts more than the same one on its group, that one more than one on the module, and all of them more than what Ryoiki says itself, such as the tag
 with the module's name. The host needs the matching middleware, such as `UseRateLimiter()`.
 
 `[ResponseCache]` writes its headers without any middleware, but not on errors. `[OutputCache]` keeps answers on the server, and

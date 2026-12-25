@@ -272,6 +272,25 @@ policy about a state is asked about every aggregate loaded in that state. Leavin
 A `[Require<TPolicy>]` on the module is asked first by every endpoint in it, except the `[Public]` ones. It can only be a policy
 about the user. Features without a route do not ask it, because code calls them, often where nobody is signed in.
 
+If only some of the endpoints of a module have something in common, such as those for staff, put them into a group:
+
+```csharp
+[FeatureGroup("/portal"), Require<Staff>, EndpointGroupName("portal")]
+public static class Portal;
+
+[Feature(Verb.Get, "/rooms", Group = typeof(Portal))]
+public static partial class ListRooms
+```
+
+- The endpoint is at `/portal/rooms`. The prefix can be left out, and cannot have a placeholder.
+- The policies of the group are asked after those of the module and before those of the feature. As on a module they can only be about the user,
+  and a `[Public]` feature asks none of them. If the group has one, its features need no `[Require<TPolicy>]` of their own.
+- Attributes of ASP.NET Core on the group are [on every endpoint](extending.md#attributes-of-aspnet-core) in it. With `[EndpointGroupName("portal")]`
+  they are in an OpenAPI document of their own, `AddOpenApi("portal", options => options.AddRyoiki())`, and no longer in the others.
+- A [`Location`](#more-than-200-and-204) that starts with `/` is one in the same group. Return a complete address for one in another group.
+- Several modules can use the same group. Put it into an assembly that they share, together with its policies.
+- A [behavior](extending.md) cannot be on a group, and a group cannot be in another one.
+
 A policy that does not care which message it is about says so, and serves every feature:
 
 ```csharp
@@ -392,7 +411,7 @@ It reads its message from the body like a `Post`, and never commits, like a `Get
 static Created<Response> Respond(Order.Draft order) => new($"/orders/{order.Id}", new(order.Id));
 ```
 
-The location is the route of a feature. If the host has put the module into a group such as `/api`, or behind a path base, that is added.
+The location is the route of a feature. The prefix of a [`Group`](#features) is added, and so is what the host puts in front, such as `/api` or a path base.
 Escape what goes into it with `Uri.EscapeDataString` unless it is an ID or a number. `Created` and `Accepted` without a type have no body.
 
 `Accepted` suits a feature that starts a [workflow](#workflows). Its location is a `Get` feature that reads the state of the workflow:

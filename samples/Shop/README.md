@@ -87,6 +87,7 @@ The database is new at every start.
 | `[Feature(…, Idempotent = true)]` | `ReceivePayment` in [Billing](Shop.Billing/Billing.cs) | Lab, "Paid once" |
 | `[Aggregate(Stamped = true)]` | [`Product`](Shop.Catalog/Domain/Product.cs), read by `BrowseProducts` | Catalog, Changed |
 | `Reads` for queries | `ListOrders` in [Orders](Shop.Orders/Features/Orders.cs) | Orders |
+| `[FeatureGroup]` | `ForStaff` in [Products](Shop.Catalog/Features/Products.cs) | Catalog, as Sam |
 | `FileAnswer` | `ExportProducts` in [Products](Shop.Catalog/Features/Products.cs) | Catalog, CSV |
 | `ToPage`, `Cursor` | `ListOrders`, and `BrowseProducts` in [Products](Shop.Catalog/Features/Products.cs) | Store, Next |
 | The `Value` inside a column, in SQL | The totals of `ListOrders`, the search of `BrowseProducts` in [Products](Shop.Catalog/Features/Products.cs) | Orders; Store, Search |
@@ -134,7 +135,7 @@ The database is new at every start.
 | Traces and metrics | [Program](Shop.Host/Program.cs) | Aspire dashboard. One trace runs from the web app to the last job |
 | `[Traced]` | `PlaceOrder`, `OrderPlaced`, `SendReceipt` | Aspire dashboard: `ryoiki.message.id`, `order_id` and `order` |
 | Health check | [Program](Shop.Host/Program.cs) | Operations: degraded while there is dead work |
-| OpenAPI | [Program](Shop.Host/Program.cs) | <http://localhost:5080/openapi/v1.json> |
+| OpenAPI, with a document for the endpoints of staff | [Program](Shop.Host/Program.cs) | <http://localhost:5080/openapi/v1.json>, <http://localhost:5080/openapi/staff.json> |
 | `Ryoiki.Testing` | [CatalogTests](../../tests/Ryoiki.Integration.Tests/CatalogTests.cs) | `RunDueWork`, `ShouldBeAccepted`, `ShouldBeRejected`; more in [Testing](../../docs/testing.md) |
 
 ### Not shown

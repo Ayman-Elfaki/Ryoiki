@@ -92,6 +92,22 @@ public sealed class FeatureAttribute : Attribute
     /// the feature can still fail like any other. After that the client only sees that the response ends too early.
     /// </summary>
     public StreamFormat Stream { get; set; }
+
+    /// <summary>The class with the <see cref="FeatureGroupAttribute"/> that the endpoint belongs to.</summary>
+    public Type? Group { get; set; }
+}
+
+/// <summary>
+/// What several endpoints have in common, such as those for staff. Goes on a <c>static class</c>, also in an assembly that several modules
+/// share, and features name it as their <see cref="FeatureAttribute.Group"/>. Every <see cref="RequireAttribute{TPolicy}"/> next to it is asked
+/// after those of the module, except by a feature that is <see cref="PublicAttribute"/>. Attributes of ASP.NET Core next to it are on every
+/// endpoint in it.
+/// </summary>
+/// <param name="prefix">What comes before the route of each feature, such as <c>/portal</c>.</param>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class FeatureGroupAttribute([StringSyntax("Route")] string prefix = "") : Attribute
+{
+    public string Prefix { get; } = prefix;
 }
 
 /// <summary>

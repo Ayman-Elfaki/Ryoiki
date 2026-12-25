@@ -129,6 +129,7 @@ Nothing has been published yet. Until 1.0, any version may break.
 - `[Header]`, `[Cookie]`, `[Feature(…, Form = true)]`, `IFormFile` and `[RawBody]` fill a message from more than JSON.
 - `Change<T>` tells what a request left out from what it set to null, for JSON Merge Patch.
 - `Created<T>` and `Accepted<T>` answer with 201 and 202 and a `Location`.
+- `[FeatureGroup("/portal")]` gives several endpoints a prefix, policies and attributes of ASP.NET Core in common, also across modules.
 - `FileAnswer` answers with a file, also in parts, and with a 304 for a client that has it already.
 - `docs/gaps.md` lists what a real application needs that Ryoiki does not offer yet.
 - `[Feature(…, Stream = StreamFormat.JsonLines)]` sends an `IAsyncEnumerable<T>` as JSON lines, or as server-sent events.

@@ -16,7 +16,7 @@ into an error, they enforce what C# alone cannot. Generated code is exempt. Edit
 | <a id="ryk009"></a>RYK009 | One `[Module]` and at most one database class per assembly. Both are required once something needs them, such as an aggregate or a job. The modules of one host share no module name, event (name and version) or endpoint (verb and route) | Add the missing class, or rename one of the two |
 | <a id="ryk010"></a>RYK010 | A feature, handler, job or workflow has a shape that can be wired up | The message says what is missing |
 | <a id="ryk011"></a>RYK011 | A specification uses only what SQL can express | See below |
-| <a id="ryk012"></a>RYK012 | A feature with a route has a `[Require<...>]` or `[Public]`, not both. `[Public]` does not go with `[Authorize]` either, which it would override. A `[Require<...>]` on the module counts for all of them. The module itself cannot be `[Public]` | `Require<SignedIn>`, or a policy of your own |
+| <a id="ryk012"></a>RYK012 | A feature with a route has a `[Require<...>]` or `[Public]`, not both. `[Public]` does not go with `[Authorize]` either, which it would override. A `[Require<...>]` on the module or on the `Group` of the feature counts as well. Neither of them can be `[Public]` | `Require<SignedIn>`, or a policy of your own |
 | <a id="ryk013"></a>RYK013 | The rules of a `[Value]` fit its type and can be met, and its pattern is a valid regular expression | Correct them, or implement `Check` |
 | <a id="ryk014"></a>RYK014 | A decision is not ignored. `order.Place(now);` alone changes nothing. One kept in a variable that is never used is not found | Return it, chain with `Then`, or write `_ =` if you mean it |
 
@@ -75,7 +75,9 @@ Among others, it reports:
 - a policy about a state that the feature also loads as a list, because the policy would not see the list;
 - a policy about a state that the feature does not load, because that part of it would never be asked. One about any message, such
   as `IPolicy<object, Order.Draft>`, may also decide about states that other features load;
-- a policy on a module that decides about more than the user;
+- a policy on a module or group that decides about more than the user;
+- a `Group` on a feature without a route, or one that has no `[FeatureGroup]`, a prefix without a `/` in front, a placeholder in it, or a policy that
+  the module cannot use;
 - a workflow event without exactly one property of the workflow's ID type;
 - a workflow with two handlers for the same event in one state, or two that start it, because only one could be called;
 - a workflow that finds itself by a different `Key` for the same event in different states, because the state is not known yet;
@@ -96,7 +98,7 @@ Among others, it reports:
 - a `FileAnswer` from a feature that commits or has no route;
 - an `[ETag]` that is there twice, that is not a whole number, a string, a `Guid`, an enum, an ID or a `[Value]` of one of these, or that is in a type of a feature which it does not answer with;
 - two handlers, jobs, events or endpoints with the same name;
-- two features with the same verb and route. Different placeholder names or letter case do not make a route different.
+- two features with the same verb and route, with the prefix of their group. Different placeholder names or letter case do not make a route different.
 
 ## RYK008: what JSON can restore
 
