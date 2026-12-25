@@ -1,4 +1,6 @@
+using System.Text;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Ryoiki;
@@ -75,6 +77,14 @@ public static partial class BrowseProducts
             withTotal: true,
             cancellationToken: cancellationToken);
     }
+}
+
+/// <summary>A whole response that is a file. A browser saves it, because it has a name.</summary>
+[Feature(Verb.Get, "/products.csv"), Public, Produces("text/csv")]
+public static partial class ExportProducts
+{
+    static async Task<FileAnswer> Handle(CatalogDb.Reads reads, ProductCsv csv, CancellationToken cancellationToken) => FileAnswer.From(
+        Encoding.UTF8.GetBytes(csv.Write(await reads.Products.OrderBy(row => row.Sku).ToListAsync(cancellationToken))), "text/csv; charset=utf-8", "products.csv");
 }
 
 [Feature(Verb.Post, "/products"), Require<Staff>]

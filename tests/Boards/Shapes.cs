@@ -110,6 +110,44 @@ public static partial class Sum
         Convert.ToHexString(await SHA256.HashDataAsync(command.Body, cancellationToken));
 }
 
+/// <summary>A file that is small enough for memory, and one that is read while it is sent.</summary>
+[Feature(Verb.Get, "/files/{name}"), Require<SignedIn>, Produces("text/plain", "application/pdf")]
+public static partial class Download
+{
+    public static readonly DateTimeOffset Changed = new(2026, 1, 31, 12, 0, 0, TimeSpan.Zero);
+
+    public sealed record Query(string Name);
+
+    static Result<FileAnswer> Handle(Query query, Wire wire) => query.Name switch
+    {
+        "digits" => FileAnswer.From("0123456789"u8.ToArray(), "text/plain") with { ETag = "v 1" },
+        "report" => FileAnswer.From("%PDF"u8.ToArray(), "application/pdf", "Bericht März.pdf"),
+        "stream" => FileAnswer.From(new Reel(wire, canSeek: true), "text/plain") with { LastModified = Changed },
+        "live" => FileAnswer.From(new Reel(wire, canSeek: false), "text/plain"),
+        _ => new Error.NotFound("file"),
+    };
+
+    private sealed class Reel(Wire wire, bool canSeek) : MemoryStream("0123456789"u8.ToArray())
+    {
+        public override bool CanSeek => canSeek;
+
+        protected override void Dispose(bool disposing)
+        {
+            wire.IsClosed = true;
+            base.Dispose(disposing);
+        }
+    }
+}
+
+/// <summary>Without another content type it is a file of any kind.</summary>
+[Feature(Verb.Query, "/files"), Public]
+public static partial class Pack
+{
+    public sealed record Query(IReadOnlyList<string> Names);
+
+    static FileAnswer Handle(Query query) => FileAnswer.From(Encoding.UTF8.GetBytes(string.Join('+', query.Names)), "application/x-pack") with { ETag = "1" };
+}
+
 /// <summary>What a test sends through a response.</summary>
 public sealed class Wire
 {

@@ -87,6 +87,7 @@ The database is new at every start.
 | `[Feature(…, Idempotent = true)]` | `ReceivePayment` in [Billing](Shop.Billing/Billing.cs) | Lab, "Paid once" |
 | `[Aggregate(Stamped = true)]` | [`Product`](Shop.Catalog/Domain/Product.cs), read by `BrowseProducts` | Catalog, Changed |
 | `Reads` for queries | `ListOrders` in [Orders](Shop.Orders/Features/Orders.cs) | Orders |
+| `FileAnswer` | `ExportProducts` in [Products](Shop.Catalog/Features/Products.cs) | Catalog, CSV |
 | `ToPage`, `Cursor` | `ListOrders`, and `BrowseProducts` in [Products](Shop.Catalog/Features/Products.cs) | Store, Next |
 | The `Value` inside a column, in SQL | The totals of `ListOrders`, the search of `BrowseProducts` in [Products](Shop.Catalog/Features/Products.cs) | Orders; Store, Search |
 
@@ -121,7 +122,7 @@ The database is new at every start.
 | Feature | Example | See it in |
 |---|---|---|
 | `[Module]`, contracts and lookups | [`ICatalogLookup`](Shop.Catalog.Contracts/Catalog.cs), [`IOrderLookup`](Shop.Orders.Contracts/Orders.cs) | Store, adding a product |
-| `OnConfigureServices`, `OnMapEndpoints` | [`CatalogModule`](Shop.Catalog/CatalogModule.cs) | Catalog, CSV |
+| `OnConfigureServices` | [`CatalogModule`](Shop.Catalog/CatalogModule.cs) | Decaf beans, one minute after the start |
 | `OnRowsConfigured`, `HasConflict` | [`CatalogDb`](Shop.Catalog/CatalogModule.cs), [`OrdersDb`](Shop.Orders/OrdersModule.cs) | Lab, "One SKU, one product" |
 | `[Behavior]` on a feature and on a module, also around its background work, `IWorkContext` | [`AuditedAttribute`](Shop.Auditing/Auditing.cs) | Catalog, audit log, as Sam |
 | `[ModuleContribution]`, services and endpoints | [`AuditingContribution`](Shop.Auditing/Auditing.cs) | Catalog, audit log, as Sam |

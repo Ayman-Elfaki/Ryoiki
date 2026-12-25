@@ -15,7 +15,7 @@ internal static class EntityTags
     /// <summary>Whether the caller has it already, so that there is no need to send it again.</summary>
     public static bool Write(HttpContext http, object version)
     {
-        var tag = new EntityTagHeaderValue($"\"{Text(JobKey.Of(version))}\"");
+        var tag = Of(JobKey.Of(version));
         http.Response.Headers.ETag = tag.ToString();
 
         // For a read it does not matter that a proxy has marked the tag as weak, for example because it compresses.
@@ -23,6 +23,8 @@ internal static class EntityTags
             && EntityTagHeaderValue.TryParseList(http.Request.Headers.IfNoneMatch, out var known)
             && known.Any(other => other.Equals(EntityTagHeaderValue.Any) || other.Compare(tag, useStrongComparison: false));
     }
+
+    public static EntityTagHeaderValue Of(string version) => new($"\"{Text(version)}\"");
 
     /// <summary>
     /// The version in <c>If-Match</c>, or null if it does not name one. A tag that cannot be ours is no mistake in the request: it belongs

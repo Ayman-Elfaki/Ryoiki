@@ -115,10 +115,10 @@ public static class FeatureEndpoints
             endpoint.AllowAnonymous();
         }
 
-        FeatureDescriptions.Describe(endpoint, body, verb, options);
+        FeatureDescriptions.Describe(endpoint, body, verb, options, attributes);
 
         // The last one of a kind counts, so an attribute replaces what is said above, and that of a feature the one of its module.
-        endpoint.WithMetadata(attributes);
+        endpoint.WithMetadata(typeof(TResponse) == typeof(FileAnswer) ? [.. attributes.Except(FeatureDescriptions.FileTypes(attributes))] : attributes);
     }
 
     /// <summary>The framework cannot describe a <c>[Consumes]</c> without a type. Any will do, because its schema is replaced by that of the message.</summary>
@@ -155,6 +155,11 @@ public static class FeatureEndpoints
         caching?.Write(http);
         if (result.TryGetValue(out TResponse? response) && response is not Success)
         {
+            if (response is FileAnswer file)
+            {
+                return Send(http, file);
+            }
+
             var answer = response as IAnswer;
             http.Response.StatusCode = answer?.Status ?? StatusCodes.Status200OK;
             if (answer?.Location is { } location)
@@ -175,5 +180,19 @@ public static class FeatureEndpoints
 
         http.Response.StatusCode = StatusCodes.Status204NoContent;
         return Task.CompletedTask;
+    }
+
+    /// <summary>ASP.NET Core knows about ranges, and when a client has the file already.</summary>
+    private static Task Send(HttpContext http, FileAnswer file)
+    {
+        var tag = file.ETag is { } version ? EntityTags.Of(version) : null;
+        if (file.Stream is not { } stream)
+        {
+            return Results.Bytes(file.Bytes, file.ContentType, file.Name, enableRangeProcessing: true, file.LastModified, tag).ExecuteAsync(http);
+        }
+
+        // Also if it is not sent after all.
+        http.Response.RegisterForDisposeAsync(stream);
+        return Results.Stream(stream, file.ContentType, file.Name, file.LastModified, tag, enableRangeProcessing: stream.CanSeek).ExecuteAsync(http);
     }
 }

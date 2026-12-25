@@ -55,12 +55,12 @@ internal static class JsonShape
             if (named.AllInterfaces.Prepend(named).Any(contract => contract.Name is "IResult" or "IActionResult"
                 && contract.ContainingNamespace.ToDisplayString().StartsWith("Microsoft.AspNetCore.", StringComparison.Ordinal)))
             {
-                return $"holds an {type.Name}, which would be written as JSON instead of being run. Return the data itself, or a Result with an Error";
+                return $"holds an {type.Name}, which would be written as JSON instead of being run. Return the data itself, a FileAnswer, or a Result with an Error";
             }
 
             if (type.TypeKind == TypeKind.Delegate || Parents(named).Any(parent => parent.Name == "Stream" && parent.ContainingNamespace.ToDisplayString() == "System.IO"))
             {
-                return $"holds a {type.Name}, which cannot be written as JSON. Map an endpoint of your own for it";
+                return $"holds a {type.Name}, which cannot be written as JSON. A FileAnswer sends one as it is";
             }
 
             if (type.IsAbstract)
@@ -93,6 +93,7 @@ internal static class JsonShape
     private static string? Request(ITypeSymbol type) =>
         type.IsRyoiki("Change`1") ? "holds a Change, which only the Command of a feature or a record inside of it can have"
         : WireParser.IsFile(type) ? "holds an IFormFile, which is part of a form. Make it, or an IReadOnlyList<IFormFile>, a property of the Command itself"
+        : type.IsRyoiki("FileAnswer") ? "holds a FileAnswer, which is a whole response of its own and nothing that JSON can hold"
         : null;
 
     private const string Dimensions = "holds an array of several dimensions, which JSON does not support. Use a list of lists";

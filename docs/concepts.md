@@ -423,6 +423,32 @@ public static partial class ExportOrders
 - [Behaviors](extending.md), the trace and the duration of the feature end when `Handle` returns, which is before the first item is read.
 - To return the enumerable of a method as a `Result`, write `new Result<IAsyncEnumerable<T>>(items)`. C# has no conversion from an interface.
 
+### Files
+
+A feature that only reads can answer with a file:
+
+```csharp
+[Feature(Verb.Get, "/orders/{id}/invoice"), Require<Staff>, Produces("application/pdf")]
+public static partial class DownloadInvoice
+{
+    public sealed record Query(OrderId Id);
+
+    static async Task<Result<FileAnswer>> Handle(Query query, IInvoices invoices, CancellationToken cancellationToken) =>
+        await invoices.Print(query.Id, cancellationToken) is { } pdf
+            ? FileAnswer.From(pdf, "application/pdf", "invoice.pdf")
+            : new Error.NotFound("invoice");
+}
+```
+
+- With a name the browser saves the file. Without one it shows it, if it can.
+- `FileAnswer.From` takes bytes or a `Stream`, which is closed when the response is over.
+- Set `ETag` or `LastModified`, `FileAnswer.From(…) with { ETag = version }`, and a client that has the file already gets a 304.
+- A client can ask for a part of the file, for example to go on with a download or to skip through a video. A `Stream` that cannot seek is always
+  sent as a whole.
+- `[Produces]` tells OpenAPI what kind of file it is. Without it the document says `application/octet-stream`.
+- The file is the whole response. It cannot be in a record, and a feature that commits answers with a [`Location`](#more-than-200-and-204)
+  instead.
+
 ### Requests that come twice
 
 A client that gets no answer does not know whether its request was carried out. `Idempotent` lets it ask again:
@@ -1084,5 +1110,6 @@ Analyzers can be suppressed, and reflection or a hand-written `JsonSerializer.De
 rule. Ryoiki prevents mistakes, not sabotage.
 
 It has no support for event sourcing, a database per tenant, message brokers or Native AOT. The HTTP side only speaks JSON, apart from
-forms, files and raw bodies, and has no versions of an API: give a new version a route of its own. The
-[comparison with Wolverine](wolverine.md#what-is-not-covered) has the reasons, and the smaller things that are missing.
+forms, files, streams and raw bodies, and has no versions of an API: give a new version a route of its own. The
+[comparison with Wolverine](wolverine.md#what-is-not-covered) has the reasons, and the smaller things that are missing. [Gaps](gaps.md) lists what a
+real application still has to write itself.
