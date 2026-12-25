@@ -555,6 +555,7 @@ internal static class HandlerEmitter
                 feature.Body is null ? null : $"Body = global::Ryoiki.AspNetCore.BodyKind.{feature.Body}",
                 feature.Stream is null ? null : $"Stream = global::Ryoiki.AspNetCore.ResponseStreams.{feature.Stream}()",
                 feature.ETag is null ? null : $"ETag = static response => response.{feature.ETag}",
+                feature.Wire.FirstOrDefault(property => property.Source == WireSource.IfMatch) is { } version ? $"IfMatch = {version.Name.Literal()}" : null,
                 feature.KeepTicks == 0 || module.Database is null ? null : $"Once = static (services, message, request, cancellationToken) => {Resolve("Handler")}.Handle(message, request, cancellationToken)",
                 !feature.CanCheck ? null : $"Check = static (services, message, cancellationToken) => {Resolve("Handler")}.Check(message, cancellationToken)",
             ];

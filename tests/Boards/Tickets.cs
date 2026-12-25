@@ -114,20 +114,20 @@ public static partial class Tagged
 [Feature(Verb.Put, "/tickets/{id}/title"), Require<SignedIn>, ValidateOnly]
 public static partial class RenameTicket
 {
-    public sealed record Command(TicketId Id, string Title, [IfMatch] long? Version = null);
+    public sealed record Command(TicketId Id, string Title, long? Version = null);
 
     static IEnumerable<Violation> Validate(Command command) => command.Title.Length == 0 ? [new Violation("title", "Must not be empty.")] : [];
 
-    static Decision<Ticket.Open> Handle(Command command, [Load(Version = nameof(Command.Version))] Ticket.Open ticket) => ticket.Rename(command.Title);
+    static Decision<Ticket.Open> Handle(Command command, [Load(IfMatch = nameof(Command.Version))] Ticket.Open ticket) => ticket.Rename(command.Title);
 }
 
 /// <summary>Whoever does not say what they have seen can only create one.</summary>
 [Feature(Verb.Put, "/tickets/{id}"), Require<SignedIn>]
 public static partial class SaveTicket
 {
-    public sealed record Command(TicketId Id, string Title, [IfMatch] long? Version);
+    public sealed record Command(TicketId Id, string Title, long? Version);
 
-    static Decision<Ticket.Open> Handle(Command command, [Load(Version = nameof(Command.Version))] Ticket.Open? ticket) =>
+    static Decision<Ticket.Open> Handle(Command command, [Load(IfMatch = nameof(Command.Version))] Ticket.Open? ticket) =>
         ticket is null ? Ticket.Buy(command.Id, command.Title) : ticket.Rename(command.Title);
 }
 
@@ -135,11 +135,11 @@ public static partial class SaveTicket
 [Feature(Verb.Post, "/tickets/{id}/swap"), Require<SignedIn>, Idempotent, ValidateOnly]
 public static partial class SwapTicket
 {
-    public sealed record Command(TicketId Id, string Title, [property: IfMatch] long Version);
+    public sealed record Command(TicketId Id, string Title, long Version);
 
     public sealed record Response(string Title);
 
-    static Decision<Ticket.Open> Handle(Command command, [Load(Version = nameof(Command.Version))] Ticket.Open ticket) => ticket.Rename(command.Title);
+    static Decision<Ticket.Open> Handle(Command command, [Load(IfMatch = nameof(Command.Version))] Ticket.Open ticket) => ticket.Rename(command.Title);
 
     static Response Respond(Ticket.Open ticket) => new(ticket.Title);
 }

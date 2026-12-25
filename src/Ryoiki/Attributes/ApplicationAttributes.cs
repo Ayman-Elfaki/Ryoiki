@@ -61,6 +61,12 @@ public sealed class LoadAttribute : Attribute
     /// seen none, and it is a conflict if there is one.
     /// </summary>
     public string? Version { get; set; }
+
+    /// <summary>
+    /// The same, but the property is read from the <c>If-Match</c> header of the request, which holds the <see cref="ETagAttribute"/> of
+    /// what the caller has seen. If it is another one by now, the answer is a 412.
+    /// </summary>
+    public string? IfMatch { get; set; }
 }
 
 /// <summary>
@@ -76,6 +82,9 @@ public sealed class LoadAttribute<TSpecification> : Attribute
 
     /// <inheritdoc cref="LoadAttribute.Version"/>
     public string? Version { get; set; }
+
+    /// <inheritdoc cref="LoadAttribute.IfMatch"/>
+    public string? IfMatch { get; set; }
 }
 
 /// <summary>Only callers allowed by <typeparamref name="TPolicy"/> may run the feature.</summary>
@@ -269,13 +278,6 @@ public sealed class ValidateOnlyAttribute : Attribute;
 /// </summary>
 [AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter)]
 public sealed class ETagAttribute : Attribute;
-
-/// <summary>
-/// Reads the version that a <see cref="LoadAttribute.Version"/> names from the <c>If-Match</c> header, which holds the <c>ETag</c> of what the
-/// caller has seen. If it is another one by now, the answer is a 412.
-/// </summary>
-[AttributeUsage(AttributeTargets.Property | AttributeTargets.Parameter)]
-public sealed class IfMatchAttribute : Attribute;
 
 /// <summary>
 /// Reads a property of a message from a header. A list takes several values, separated by commas or in headers of the same name. An

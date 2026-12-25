@@ -151,7 +151,7 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         }
 
         foreach (var name in type.TypeKind is TypeKind.Class or TypeKind.Struct && !(IsMessage(type) && type.Name != "Args")
-            ? new[] { "IfMatchAttribute", "HeaderAttribute", "CookieAttribute", "RawBodyAttribute" } : [])
+            ? new[] { "HeaderAttribute", "CookieAttribute", "RawBodyAttribute" } : [])
         {
             foreach (var match in DomainParser.Marked(type, name))
             {

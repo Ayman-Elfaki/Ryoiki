@@ -30,6 +30,9 @@ public sealed class EndpointOptions<TMessage, TResponse>
     /// <summary>The part of the response that says whether it is still the same.</summary>
     public Func<TResponse, object?>? ETag { get; init; }
 
+    /// <summary>The parameter of the message that <c>If-Match</c> fills.</summary>
+    public string? IfMatch { get; init; }
+
     /// <summary>Runs the feature, or answers like the first time if the request is a repeated one.</summary>
     public Func<IServiceProvider, TMessage, IdempotencyKey, CancellationToken, Task<Result<TResponse>>>? Once { get; init; }
 

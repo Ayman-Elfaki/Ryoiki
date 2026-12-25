@@ -122,10 +122,10 @@ internal static class Sources
         [RetryOnConflict(2), Idempotent(KeepFor = "12:00:00"), ValidateOnly]
         [Feature(Verb.Put, "/carts/{id}/item"), Require<MayRefill>] public static partial class RefillCart
         {
-            public sealed partial record Command(CartId Id, Name Name, Amount Amount, [IfMatch] long? Version);
+            public sealed partial record Command(CartId Id, Name Name, Amount Amount, long? Version);
             static IEnumerable<Violation> Validate(Command command, IClockFace clock) => [];
             public sealed record Response(CartId Id, [ETag] int Items);
-            static Decision<Cart.Open> Handle(Command command, [Load(Version = nameof(Command.Version))] Cart.Open cart) =>
+            static Decision<Cart.Open> Handle(Command command, [Load(IfMatch = nameof(Command.Version))] Cart.Open cart) =>
                 cart.Add(Item.Create(command.Name, command.Amount));
             static Response Respond(Cart.Open cart) => new(cart.Id, cart.Items.Count);
         }

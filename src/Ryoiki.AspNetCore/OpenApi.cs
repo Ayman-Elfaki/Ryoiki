@@ -242,7 +242,7 @@ internal static class FeatureDescriptions
             foreach (var parameter in parameters)
             {
                 var name = JsonNamingPolicy.CamelCase.ConvertName(parameter.Name!);
-                if (Has<IfMatchAttribute>(parameter))
+                if (parameter.Name == options?.IfMatch)
                 {
                     elsewhere.Add(name);
                     Header(HeaderNames.IfMatch, !IsOptional(parameter), "The ETag of what the caller has seen. If it is another one by now, the answer is 412.");

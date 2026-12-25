@@ -25,6 +25,9 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
     /// <summary>The list of messages that a batch takes instead of one.</summary>
     private ITypeSymbol? _batch;
 
+    /// <summary>The message properties that a <c>[Load]</c> compares with <c>If-Match</c>.</summary>
+    private readonly List<string> _ifMatch = [];
+
     /// <summary>What a valid feature, event handler or job shows its behaviors.</summary>
     public Wrapped? Wrapped { get; private set; }
 
@@ -237,21 +240,17 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
     /// <summary>Finds the property that <c>If-Match</c> fills. False if it cannot.</summary>
     private bool IfMatch(INamedTypeSymbol message, string? route, bool reads, string kind, out string? name)
     {
-        name = null;
-        var marked = DomainParser.Marked(message, "IfMatchAttribute").ToList();
-        if (marked is [])
+        name = _ifMatch.FirstOrDefault();
+        if (name is null)
         {
             return true;
         }
 
-        name = marked[0].Name;
-        var match = name;
-        if ((marked.Count > 1 ? $"has {marked.Count} [IfMatch] properties, but a request has only one such header"
-            : route is null ? $"has an [IfMatch] on {match}, but no route, so there is no header to read"
-            : reads ? $"is a {kind}, which nobody can overwrite anything with. So [IfMatch] on {match} has no use"
-            : marked[0].Type.Unwrap().Type.SpecialType != SpecialType.System_Int64 ? $"has an [IfMatch] on {match}, which must be a long or long? that holds a version"
-            : !_arguments.Any(argument => argument.Load?.IsPrecondition == true) ? $"has an [IfMatch] on {match}, but nothing compares it. Name it in [Load(Version = nameof({match}))]"
-            : IsInRoute(route, match) ? $"has {match} in its route, but also an [IfMatch] on it"
+        var other = _ifMatch.FirstOrDefault(one => one != _ifMatch[0]);
+        if ((other is not null ? $"compares If-Match as {name} and as {other}, but a request has only one such header. Name one property, or use Version for what is in the body"
+            : route is null ? $"compares {name} with If-Match, but has no route, so there is no header to read. Use [Load(Version = nameof({name}))]"
+            : reads ? $"is a {kind}, which nobody can overwrite anything with. So comparing {name} with If-Match has no use"
+            : IsInRoute(route, name) ? $"has {name} in its route, but also reads it from If-Match"
             : null) is not { } problem)
         {
             return true;
@@ -268,10 +267,11 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
     private bool Sources(INamedTypeSymbol message, string? route, string? verb, List<WireModel> wire, bool isIdempotent, bool startsOver, out string? body)
     {
         body = null;
-        string[] all = ["HeaderAttribute", "CookieAttribute", "RawBodyAttribute", "IfMatchAttribute"];
+        string[] all = ["HeaderAttribute", "CookieAttribute", "RawBodyAttribute"];
         var problems = wire.SelectMany(property =>
         {
-            var marks = all.Where(name => DomainParser.Marked(message, name).Any(marked => marked.Name == property.Name)).Select(name => $"[{name.Replace("Attribute", "")}]").ToList();
+            var marks = all.Where(name => DomainParser.Marked(message, name).Any(marked => marked.Name == property.Name)).Select(name => $"[{name.Replace("Attribute", "")}]")
+                .Concat(property.Source == WireSource.IfMatch ? ["If-Match"] : []).ToList();
             var isFile = property.Kind is WireKind.File or WireKind.Files;
             return new[]
             {
@@ -826,11 +826,17 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
         var max = attribute.Named<int>("Max");
         var properties = _batch is null ? _message?.PublicProperties().ToList() ?? [] : [];
         var isOptional = !isList && parameter.NullableAnnotation == NullableAnnotation.Annotated;
-        if (attribute.Named<string>("Version") is { } seen)
+        var (version, ifMatch) = (attribute.Named<string>("Version"), attribute.Named<string>("IfMatch"));
+        if (version is not null && ifMatch is not null)
+        {
+            return FailLoad(parameter, "sets both Version and IfMatch. Keep Version if the version is in the body, or IfMatch if it is in the header");
+        }
+
+        if ((version ?? ifMatch) is { } seen)
         {
             if (isList)
             {
-                return FailLoad(parameter, "loads a list, whose items have a version each, so Version does not apply");
+                return FailLoad(parameter, $"loads a list, whose items have a version each, so {(version is null ? "IfMatch" : "Version")} does not apply");
             }
 
             if (properties.FirstOrDefault(property => property.Name == seen)?.Type.Unwrap() is not ({ SpecialType: SpecialType.System_Int64 }, var mayBeNull))
@@ -841,6 +847,11 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             if (isOptional && !mayBeNull)
             {
                 return FailLoad(parameter, $"may be null, but {seen} always holds a version, so nothing could ever be created. Make it a long?");
+            }
+
+            if (ifMatch is not null)
+            {
+                _ifMatch.Add(ifMatch);
             }
         }
 
@@ -905,8 +916,7 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
 
         LoadModel Model(bool byId, string? expression, string? builder, IEnumerable<ArgumentModel> arguments) => new(
             aggregate.FullName(), id.FullName(), state.FullName(), isList, isOptional, max, byId, expression, builder?.Escaped(),
-            arguments.ToEquatable(), attribute.Named<string>("Version") is { } version ? $"message.{version.Escaped()}" : null,
-            attribute.Named<string>("Version") is { } header && _message is not null && DomainParser.Marked(_message, "IfMatchAttribute").Any(property => property.Name == header));
+            arguments.ToEquatable(), (version ?? ifMatch) is { } compared ? $"message.{compared.Escaped()}" : null, ifMatch is not null);
     }
 
     private List<PolicyModel>? Policies()
