@@ -83,8 +83,8 @@ The database is new at every start.
 | Several aggregates in one commit | `MergeOrders`, `ChangeOrder` in [Orders](Shop.Orders/Features/Orders.cs) | Lab, "Both or neither" |
 | Any number of aggregates in one commit | `ArrangeProducts` in [Products](Shop.Catalog/Features/Products.cs) | Catalog, ↑ |
 | Versions and conflicts | Every aggregate | Lab, "Lost race" |
-| `[RetryOnConflict]` | `ChangePrice` in [Products](Shop.Catalog/Features/Products.cs) | Lab, "Drafts follow the price" |
-| `[Idempotent]` | `ReceivePayment` in [Billing](Shop.Billing/Billing.cs) | Lab, "Paid once" |
+| `[Feature(…, RetryOnConflict = …)]` | `ChangePrice` in [Products](Shop.Catalog/Features/Products.cs) | Lab, "Drafts follow the price" |
+| `[Feature(…, Idempotent = true)]` | `ReceivePayment` in [Billing](Shop.Billing/Billing.cs) | Lab, "Paid once" |
 | `[Aggregate(Stamped = true)]` | [`Product`](Shop.Catalog/Domain/Product.cs), read by `BrowseProducts` | Catalog, Changed |
 | `Reads` for queries | `ListOrders` in [Orders](Shop.Orders/Features/Orders.cs) | Orders |
 | `ToPage`, `Cursor` | `ListOrders`, and `BrowseProducts` in [Products](Shop.Catalog/Features/Products.cs) | Store, Next |
@@ -104,7 +104,7 @@ The database is new at every start.
 | `[Event(Key = …)]`, `workers.Events(…)` | The contracts of the [orders](Shop.Orders.Contracts/Orders.cs) and the [catalog](Shop.Catalog.Contracts/Catalog.cs), [Program](Shop.Host/Program.cs) | Operations, events |
 | `[Job(Cron = …)]` | `ExpireDrafts` in [Background](Shop.Orders/Background.cs) | Operations, +31 days |
 | `[Job(Every = …)]` | `ReorderStock` in the [catalog](Shop.Catalog/Background.cs) | Decaf beans, one minute after the start |
-| `ISchedules` | [Program](Shop.Host/Program.cs), `MapRyoikiOperations` | Operations as Sam, pause and run now |
+| `IOperations` | [Program](Shop.Host/Program.cs), `MapRyoikiOperations` | Operations as Sam, pause and run now |
 | A list of decisions | `ExpireDrafts`, `ReorderStock` | The same |
 | Work that may run twice | `ReserveStock` in the [catalog](Shop.Catalog/Background.cs) | [CatalogTests](../../tests/Ryoiki.Integration.Tests/CatalogTests.cs) |
 | `[Workflow]` | `Fulfilment` in [Background](Shop.Orders/Background.cs) | An order, payment workflow |

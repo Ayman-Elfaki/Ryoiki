@@ -39,7 +39,7 @@ Among others, it reports:
 - an `[On(EveryHost = true)]` on a method of a workflow, or on a handler that returns a decision, takes an `IJobScheduler`, has a `GaveUp` or handles an event with
   a `[Secret]`, because every host would do the same, or find the secret removed;
 - a `[Secret]` on something that is not a property of an event or `Args`, that is also `[Traced]`, or that is the `Key`;
-- a `[Form]` or a file in a `Verb.Query` feature, because no browser sends one with that method;
+- a `Form` or a file in a `Verb.Query` feature, because no browser sends one with that method;
 - a `KeepEnded` on a workflow that never ends;
 - a handler of a workflow with `KeepEnded` whose event does not say what happens `IfMissing`, because it can arrive after the workflow was deleted;
 - a handler that returns a state instead of a decision, because nothing would be saved;
@@ -54,7 +54,7 @@ Among others, it reports:
 - a feature, handler, job, aggregate, policy or `[Service]` that is generic, private or named like a keyword, or whose message or
   response is private, because generated code could not name it;
 - a behavior, on the feature, handler, job or workflow or its module, that is private or whose constraints the message or response does not meet;
-- a behavior attribute without an `IBehavior` on a feature, or without an `IWorkBehavior` on an event handler, job or workflow, because it would never run;
+- a behavior attribute whose behaviors are all for something else, such as one with an outcome of `Delivery` on a feature, because it would never run;
 - a `Validate` that is there twice, does not take the message once, returns anything but violations, or takes a `[Load]`, an `IJobScheduler`, an `IUnitOfWork`
   or a feature that commits, because it only checks;
 - a `[Traced]` on something that is not a property of a command, query, event or `Args`, or whose type is more than a single value;
@@ -62,7 +62,7 @@ Among others, it reports:
   `NaN` or infinity. The framework would fail to describe the whole API with it;
 - a property of a routed message that can be set but is not a parameter, because a request could not set it;
 - a `[Load]` by ID when the message has no property of that type, or several and no `Key`;
-- a `Version` in a `[Load]` that is not a `long` or `long?` of the message, is on a list or in a background handler, or is never null
+- a `Version` or `IfMatch` in a `[Load]` that is not a `long` or `long?` of the message, is on a list or in a background handler, or is never null
   although the aggregate may be;
 - a policy about a state that may be null, because there may be nothing to ask about;
 - a tuple that holds anything but decisions and `AllOrNothing`, or a `Respond` that does not take every new state;
@@ -81,15 +81,15 @@ Among others, it reports:
   workflow, because nothing would ask it. A feature answers its caller instead;
 - a `Reaction.Pause` that does not say for how long, or another reaction that does;
 - a `GaveUp` that is not static, takes anything but the message and a `Failure`, or returns something else than an event, or one that takes a `Failure` on a feature or workflow, which cannot give up;
-- a `[RetryOnConflict]` on a read, on a feature that returns a plain list of decisions, on anything but a feature, or that never retries;
-- an `[Idempotent]` without a route, on a read, next to `[Public]`, on a feature that returns a plain list of decisions or something that JSON cannot read again, on anything but a feature, or with an invalid `KeepFor`;
-- a `[ValidateOnly]` without a route, on a read, next to a message property of that name, or on anything but a feature;
-- an `[IfMatch]` that is not a `long` or `long?`, that no `[Load(Version = …)]` compares, that is there twice or also in the route, or that is not in the `Command` of a feature with a route;
+- a `RetryOnConflict` on a read, on a feature that returns a plain list of decisions, or that is less than 1;
+- an `Idempotent` feature without a route, that only reads, that is `[Public]`, or that returns a plain list of decisions or something that JSON cannot read again; a `KeepFor` that is invalid or not on an `Idempotent` feature;
+- a `ValidateOnly` without a route, on a read, or next to a message property of that name;
+- a `[Load(IfMatch = …)]` in a feature without a route or that only reads, whose property is also in the route or is read from somewhere else, that sets `Version` as well, or that names another property than a second one does;
 - a `[Header]`, `[Cookie]` or `[RawBody]` that is not in the message of a feature with a route, that is next to another one or also in the route, that has the name of another one or none that HTTP allows, or that holds something its place cannot;
-- a `[RawBody]` that is a `Stream` on a feature that is `[Idempotent]` or has a `[RetryOnConflict]`, because it can be read only once;
-- a `[Form]` or an `IFormFile` without a body to come from, next to a `[RawBody]`, or with a record or dictionary in the same message; an `IFormFile` anywhere but in the message itself;
+- a `[RawBody]` that is a `Stream` on a feature that is `Idempotent` or has a `RetryOnConflict`, because it can be read only once;
+- a `Form` or an `IFormFile` without a body to come from, next to a `[RawBody]`, or with a record or dictionary in the same message; an `IFormFile` anywhere but in the message itself;
 - a `Change<T>` in a route, a query string, a form or a header, or in a response;
-- a `[Streamed]` without a route, on a feature that commits, or that does not return an `IAsyncEnumerable<T>`, and an `SseItem<T>` that is not sent as an event;
+- a `Stream` without a route, on a feature that commits, or that does not return an `IAsyncEnumerable<T>`, and an `SseItem<T>` that is not sent as an event;
 - a `Created` or `Accepted` from a read or a feature without a route;
 - an `[ETag]` that is there twice, that is not a whole number, a string, a `Guid`, an enum, an ID or a `[Value]` of one of these, or that is in a type of a feature which it does not answer with;
 - two handlers, jobs, events or endpoints with the same name;

@@ -203,7 +203,7 @@ public static class Experiments
                 await run.Eventually("Units left of 30", "29", () => run.Stock(sku));
             })),
 
-        new("Paid once", "The answer to a payment got lost, so the same request comes three times. It has the same key, so one payment is received and all get its answer.", "[Idempotent]", async run =>
+        new("Paid once", "The answer to a payment got lost, so the same request comes three times. It has the same key, so one payment is received and all get its answer.", "[Feature(…, Idempotent = true)]", async run =>
         {
             var order = await run.Placed(LabRun.Line());
             await run.Eventually("The workflow", "AwaitingPayment", async () => (await run.Order(order)).Fulfilment ?? "not started");
