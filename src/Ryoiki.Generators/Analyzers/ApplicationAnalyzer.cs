@@ -166,7 +166,7 @@ public sealed class ApplicationAnalyzer : DiagnosticAnalyzer
         }
         else if (handler?.Kind == HandlerKind.Job)
         {
-            found.Names.Add(($"job named {handler.JobName}", type));
+            found.Names.Add(($"job named {handler.Job!.Name}", type));
         }
         else if (handler?.Feature?.Route is not null)
         {

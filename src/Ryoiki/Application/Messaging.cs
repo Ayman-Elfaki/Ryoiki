@@ -99,18 +99,13 @@ public sealed record EventSubscription(
             try
             {
                 Restore(scope.ServiceProvider, envelope);
-                delivery = FailureRuntime.React(await Deliver(scope.ServiceProvider, envelope, cancellationToken), OnError, host);
+                delivery = FailureRuntime.React(await Deliver(scope.ServiceProvider, envelope, cancellationToken), envelope.HasSecret, OnError, host);
             }
             catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 Logger(scope.ServiceProvider)?.LogError(exception, "{Handler} failed on {Event} {Id}.", Handler, envelope.Name, envelope.Id);
-                delivery = FailureRuntime.React(exception, OnError, host);
+                delivery = FailureRuntime.React(exception, envelope.HasSecret, OnError, host);
             }
-        }
-
-        if (envelope.HasSecret)
-        {
-            delivery = FailureRuntime.WithoutMessage(delivery);
         }
 
         if (delivery is Delivery.Retry last && envelope.IsLast)

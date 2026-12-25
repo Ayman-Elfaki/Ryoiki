@@ -80,18 +80,26 @@ public sealed record HostFailureRules(IReadOnlyList<FailureRule> Rules);
 public static class FailureRuntime
 {
     /// <summary>The rule for the most specific type counts. What the exception wraps does not: it is often not about this work.</summary>
-    public static Delivery React(Exception exception, IReadOnlyList<FailureRule> own, IReadOnlyList<FailureRule> host)
+    /// <param name="hasSecret">Whether the work is about a <c>[Secret]</c>, so that no message may be kept.</param>
+    public static Delivery React(Exception exception, bool hasSecret, IReadOnlyList<FailureRule>? own = null, IReadOnlyList<FailureRule>? host = null)
     {
-        return Apply(Failure.From(exception), Find(own) ?? Find(host));
+        var delivery = Apply(Failure.From(exception), Find(own ?? []) ?? Find(host ?? []));
+        return hasSecret ? WithoutMessage(delivery) : delivery;
 
         FailureRule? Find(IReadOnlyList<FailureRule> rules) =>
             rules.Where(rule => rule.Exception?.IsInstanceOfType(exception) == true).MaxBy(rule => Depth(rule.Exception!));
     }
 
     /// <summary>Only errors are looked at. What has already been decided stays.</summary>
-    public static Delivery React(Delivery delivery, IReadOnlyList<FailureRule> own, IReadOnlyList<FailureRule> host)
+    /// <inheritdoc cref="React(Exception, bool, IReadOnlyList{FailureRule}?, IReadOnlyList{FailureRule}?)"/>
+    public static Delivery React(Delivery delivery, bool hasSecret, IReadOnlyList<FailureRule>? own = null, IReadOnlyList<FailureRule>? host = null)
     {
-        return delivery is Delivery.Retry { Cause: { } cause } && (Find(own) ?? Find(host)) is { } rule ? Apply(cause, rule) : delivery;
+        if (delivery is Delivery.Retry { Cause: { } cause } && (Find(own ?? []) ?? Find(host ?? [])) is { } rule)
+        {
+            delivery = Apply(cause, rule);
+        }
+
+        return hasSecret ? WithoutMessage(delivery) : delivery;
 
         FailureRule? Find(IReadOnlyList<FailureRule> rules) => rules.FirstOrDefault(rule => rule.Code == cause.Code);
     }
@@ -100,7 +108,7 @@ public static class FailureRuntime
     /// Leaves out the messages of a delivery that failed, because whatever an exception or an error says can contain the secret that it
     /// is about. What was skipped on purpose keeps its reason, because nothing failed.
     /// </summary>
-    public static Delivery WithoutMessage(Delivery delivery)
+    private static Delivery WithoutMessage(Delivery delivery)
     {
         const string leftOut = "The message is left out, because it could contain a [Secret].";
         var cause = delivery.Cause is { } known ? known with { Message = leftOut } : null;

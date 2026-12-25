@@ -184,6 +184,25 @@ public abstract class ModuleDbContext(DbContextOptions options) : DbContext(opti
         ChangeTracker.Clear();
     }
 
+    /// <summary>Adds a row at once and forgets it. False if it is there already.</summary>
+    internal async Task<bool> TryAdd<T>(T row, CancellationToken cancellationToken) where T : class
+    {
+        Set<T>().Add(row);
+        try
+        {
+            await SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateException exception) when (IsDuplicate(exception))
+        {
+            return false;
+        }
+        finally
+        {
+            Reset();
+        }
+    }
+
     /// <param name="traceParent">The trace that it belongs to, if that is not the current one.</param>
     /// <param name="context">What it takes along, if that is not what this scope knows.</param>
     internal void Publish(IEvent @event, DateTimeOffset at, string? traceParent = null, string? context = null)

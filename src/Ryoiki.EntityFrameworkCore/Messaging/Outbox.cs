@@ -167,8 +167,7 @@ public sealed class InProcessTransport(
         {
             // Not the handler, but what remembers how it ended.
             logger.LogError(exception, "The outcome of {Handler} for {Event} {Id} is lost.", subscription.Handler, envelope.Name, envelope.Id);
-            var delivery = FailureRuntime.React(exception, [], []);
-            return envelope.HasSecret ? FailureRuntime.WithoutMessage(delivery) : delivery;
+            return FailureRuntime.React(exception, envelope.HasSecret);
         }
         finally
         {

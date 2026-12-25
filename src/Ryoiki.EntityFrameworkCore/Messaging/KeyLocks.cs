@@ -1,0 +1,58 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+
+namespace Ryoiki.EntityFrameworkCore;
+
+/// <summary>Locks that all hosts see, and that end by themselves if their host dies.</summary>
+internal sealed class KeyLocks(ILogger logger)
+{
+    /// <returns>Null if someone else has it.</returns>
+    public async Task<WorkLock?> Take(ModuleDbContext db, string scope, string key, DateTimeOffset now, TimeSpan length, CancellationToken cancellationToken)
+    {
+        // Not the token of a row, because a worker claims several rows with the same one.
+        var turn = new WorkLock { Scope = scope, Key = key, LeaseToken = Guid.NewGuid(), LeaseUntil = now + length };
+        var locks = db.Set<WorkLock>().Where(other => other.Scope == turn.Scope && other.Key == turn.Key);
+        var known = await locks.Select(other => new { other.LeaseUntil }).FirstOrDefaultAsync(cancellationToken);
+        if (known?.LeaseUntil > now)
+        {
+            return null;
+        }
+
+        try
+        {
+            // One that is over was left behind by a worker that died. Or it is this very one, if the answer to its commit was lost.
+            return (known is null && await db.TryAdd(turn, cancellationToken)) || await locks
+                .Where(other => other.LeaseUntil == null || other.LeaseUntil <= now || other.LeaseToken == turn.LeaseToken).ExecuteUpdateAsync(
+                    set => set.SetProperty(other => other.LeaseToken, turn.LeaseToken).SetProperty(other => other.LeaseUntil, turn.LeaseUntil),
+                    cancellationToken) > 0 ? turn : null;
+        }
+        catch
+        {
+            await End(db, turn);
+            throw;
+        }
+    }
+
+    /// <param name="isKept">
+    /// Whether the row stays, for a lock that is taken again and again. Two that add it at the same moment do no harm, but EF Core logs an
+    /// error for one of them.
+    /// </param>
+    public async Task End(ModuleDbContext db, WorkLock? turn, bool isKept = false)
+    {
+        try
+        {
+            if (turn is not null)
+            {
+                var mine = db.Set<WorkLock>().Where(row => row.Scope == turn.Scope && row.Key == turn.Key && row.LeaseToken == turn.LeaseToken);
+                await (isKept
+                    ? mine.ExecuteUpdateAsync(set => set.SetProperty(row => row.LeaseUntil, (DateTimeOffset?)null), CancellationToken.None)
+                    : mine.ExecuteDeleteAsync(CancellationToken.None));
+            }
+        }
+        catch (Exception exception)
+        {
+            // The work itself is over, so this is no reason to run it again.
+            logger.LogWarning(exception, "Work with the key {Key} waits until {Until}, because its lock could not be removed.", turn!.Key, turn.LeaseUntil);
+        }
+    }
+}

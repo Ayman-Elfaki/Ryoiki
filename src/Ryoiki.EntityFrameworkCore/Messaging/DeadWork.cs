@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -134,22 +135,42 @@ internal abstract class DeadWork<TDb, TRow>(string module, IServiceScopeFactory 
     /// <summary>What the payload is read as. Null if there is none, or if nobody here knows.</summary>
     protected abstract Type? PayloadType(TRow row);
 
-    /// <param name="changed">The only row, if there is a new payload.</param>
-    /// <param name="payload">The new one, or null to keep the old one.</param>
-    protected abstract Task<int> Update(IQueryable<TRow> rows, DateTimeOffset now, TRow? changed, string? payload, CancellationToken cancellationToken);
+    /// <summary>The key that goes with a new payload, because other data can be about something else.</summary>
+    protected abstract string? KeyOf(TRow row, object payload);
 
-    /// <summary>A new payload as it is stored, or nothing if there is none.</summary>
-    protected (string? Data, string? Secret) Apart(TRow? changed, string? payload) =>
-        payload is not null && changed is not null && PayloadType(changed) is { } type ? Secrets.Split(payload, type) : (null, null);
+    /// <summary>Sets what the tables do not have in common.</summary>
+    /// <param name="payload">The new one, or null to keep the old one.</param>
+    protected abstract void Set(UpdateSettersBuilder<TRow> set, string? payload);
 
     protected static string? TraceId(TRow row) => row.TraceParent?.Split('-') is [_, var trace, ..] ? trace : null;
 
     /// <summary>
     /// Without attempts it is new to everyone, also to the handlers that remember to have given it up. See <see cref="IInbox.Find"/>.
     /// </summary>
+    /// <param name="changed">The only row, if there is a new payload.</param>
     private async Task<int> Revive(IQueryable<TRow> dead, TRow? changed, string? payload, CancellationToken cancellationToken)
     {
-        var count = await Update(dead, clock.GetUtcNow(), changed, payload, cancellationToken);
+        var (data, secret, key) = ((string?)null, (string?)null, (string?)null);
+        if (payload is not null && changed is not null && PayloadType(changed) is { } type)
+        {
+            (data, secret) = Secrets.Split(payload, type);
+            key = KeyOf(changed, JsonSerializer.Deserialize(payload, type, StoredJson.Options)!);
+        }
+
+        var now = clock.GetUtcNow();
+        var count = await dead.ExecuteUpdateAsync(
+            set =>
+            {
+                Set(set, data);
+                set.SetProperty(row => row.Secret, row => data == null ? row.Secret : secret)
+                    .SetProperty(row => row.Key, row => data == null ? row.Key : key)
+                    .SetProperty(row => row.DeadAt, (DateTimeOffset?)null)
+                    .SetProperty(row => row.Attempts, 0)
+                    .SetProperty(row => row.DueAt, now)
+                    .SetProperty(row => row.Failure, (string?)null)
+                    .SetProperty(row => row.FailureKind, (string?)null);
+            },
+            cancellationToken);
         if (count > 0)
         {
             WorkSignal.For(typeof(TDb)).Set();
@@ -223,25 +244,9 @@ internal sealed class DeadEvents<TDb>(
     protected override Type? PayloadType(OutboxRow row) => subscriptions
         .FirstOrDefault(subscription => subscription.EventName == row.Name && subscription.EventVersion == row.EventVersion)?.EventType;
 
-    protected override Task<int> Update(
-        IQueryable<OutboxRow> rows, DateTimeOffset now, OutboxRow? changed, string? payload, CancellationToken cancellationToken)
-    {
-        // Other data can be about something else.
-        var key = payload is not null && changed is not null && PayloadType(changed) is { } type
-            ? (JsonSerializer.Deserialize(payload, type, StoredJson.Options) as IEvent)?.EventKey : null;
-        var (data, secret) = Apart(changed, payload);
-        return rows.ExecuteUpdateAsync(
-            set => set
-                .SetProperty(row => row.Payload, row => data ?? row.Payload)
-                .SetProperty(row => row.Secret, row => data == null ? row.Secret : secret)
-                .SetProperty(row => row.Key, row => data == null ? row.Key : key)
-                .SetProperty(row => row.DeadAt, (DateTimeOffset?)null)
-                .SetProperty(row => row.Attempts, 0)
-                .SetProperty(row => row.DueAt, now)
-                .SetProperty(row => row.Failure, (string?)null)
-                .SetProperty(row => row.FailureKind, (string?)null),
-            cancellationToken);
-    }
+    protected override string? KeyOf(OutboxRow row, object payload) => (payload as IEvent)?.EventKey;
+
+    protected override void Set(UpdateSettersBuilder<OutboxRow> set, string? payload) => set.SetProperty(row => row.Payload, row => payload ?? row.Payload);
 }
 
 internal sealed class DeadJobs<TDb>(
@@ -256,30 +261,13 @@ internal sealed class DeadJobs<TDb>(
         LacksSecret = row.Secret is Secrets.Removed,
     };
 
-    protected override Type? PayloadType(JobRow row) =>
-        Definition(row.Name)?.ArgsType;
+    protected override Type? PayloadType(JobRow row) => Definition(row.Name)?.ArgsType;
+
+    protected override string? KeyOf(JobRow row, object payload) => Definition(row.Name)?.Key?.Invoke(payload);
 
     /// <remarks>Whoever tries it again wants it to run, however late it is.</remarks>
-    protected override Task<int> Update(
-        IQueryable<JobRow> rows, DateTimeOffset now, JobRow? changed, string? payload, CancellationToken cancellationToken)
-    {
-        // Other arguments can be about something else.
-        var key = payload is not null && Definition(changed?.Name) is { Key: { } keyOf, ArgsType: { } type }
-            ? keyOf(JsonSerializer.Deserialize(payload, type, StoredJson.Options)!) : null;
-        var (data, secret) = Apart(changed, payload);
-        return rows.ExecuteUpdateAsync(
-            set => set
-                .SetProperty(row => row.Args, row => data ?? row.Args)
-                .SetProperty(row => row.Secret, row => data == null ? row.Secret : secret)
-                .SetProperty(row => row.Key, row => data == null ? row.Key : key)
-                .SetProperty(row => row.ExpiresAt, (DateTimeOffset?)null)
-                .SetProperty(row => row.DeadAt, (DateTimeOffset?)null)
-                .SetProperty(row => row.Attempts, 0)
-                .SetProperty(row => row.DueAt, now)
-                .SetProperty(row => row.Failure, (string?)null)
-                .SetProperty(row => row.FailureKind, (string?)null),
-            cancellationToken);
-    }
+    protected override void Set(UpdateSettersBuilder<JobRow> set, string? payload) =>
+        set.SetProperty(row => row.Args, row => payload ?? row.Args).SetProperty(row => row.ExpiresAt, (DateTimeOffset?)null);
 
-    private JobDefinition? Definition(string? name) => definitions.FirstOrDefault(job => job.Module == Module && job.Name == name);
+    private JobDefinition? Definition(string name) => definitions.FirstOrDefault(job => job.Module == Module && job.Name == name);
 }

@@ -150,10 +150,16 @@ internal sealed record HandlerModel(
     TypeDeclaration Type, HandlerKind Kind, string? Message, EquatableArray<ArgumentModel> Arguments,
     Outcome Outcome, bool IsAsync, EquatableArray<DecidedModel> Decided,
     FeatureModel? Feature = null, string EventName = "", int EventVersion = 0,
-    string JobName = "", string? Cron = null, long EveryTicks = 0, string? Queue = null, bool ArgsArePublic = false,
+    JobModel? Job = null,
     EquatableArray<FailureRuleModel> OnError = default, string? GaveUp = null,
-    string? TimeZone = null, JobKeyModel? Key = null, long ExpiresAfterTicks = 0, long TimeoutTicks = 0, int Batch = 0,
     EquatableArray<TracedModel> Traced = default, EquatableArray<BehaviorModel> Behaviors = default, bool EveryHost = false);
+
+/// <summary>What only a job has. A duration of 0 is one that it does not set.</summary>
+/// <param name="ArgsArePublic">Whether other assemblies can see its arguments, and so queue it.</param>
+/// <param name="Batch">How many run at once, or 0 if each runs alone.</param>
+internal sealed record JobModel(
+    string Name, string? Cron, long EveryTicks, string? TimeZone, string? Queue, bool ArgsArePublic, JobKeyModel? Key,
+    long ExpiresAfterTicks, long TimeoutTicks, int Batch);
 
 /// <summary>What a job is about.</summary>
 /// <param name="Property">The property of its arguments, as it is written in C#.</param>

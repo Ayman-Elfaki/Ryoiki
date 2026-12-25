@@ -552,16 +552,9 @@ internal sealed class HandlerParser(INamedTypeSymbol type, Compilation compilati
             ? model with
             {
                 Kind = HandlerKind.Job,
-                JobName = attribute.ConstructorArguments.FirstOrDefault().Value as string ?? type.Name,
-                Cron = cron,
-                EveryTicks = interval.Ticks,
-                Queue = queue,
-                ArgsArePublic = _message?.IsPublic() ?? false,
-                TimeZone = timeZone,
-                Key = key,
-                ExpiresAfterTicks = expiresAfter.Ticks,
-                TimeoutTicks = timeout.Ticks,
-                Batch = batch,
+                Job = new(
+                    attribute.ConstructorArguments.FirstOrDefault().Value as string ?? type.Name, cron, interval.Ticks, timeZone, queue,
+                    _message?.IsPublic() ?? false, key, expiresAfter.Ticks, timeout.Ticks, batch),
             }
             : null;
 

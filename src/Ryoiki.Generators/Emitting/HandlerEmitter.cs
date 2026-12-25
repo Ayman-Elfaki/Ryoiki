@@ -305,8 +305,9 @@ internal static class HandlerEmitter
 
     private static string Job(HandlerModel model, ModuleContext module)
     {
-        var once = model.Key?.UniqueForTicks > 0 && module.Database is not null;
-        var parameter = model.Batch > 0 ? $"global::System.Collections.Generic.IReadOnlyList<{model.Message}>" : model.Message;
+        var job = model.Job!;
+        var once = job.Key?.UniqueForTicks > 0 && module.Database is not null;
+        var parameter = job.Batch > 0 ? $"global::System.Collections.Generic.IReadOnlyList<{model.Message}>" : model.Message;
         var behaviors = Behaviors(module, model.Behaviors, parameter ?? Success);
         var execute = $"Execute(services, {(parameter is null ? "" : "message, ")}cancellationToken)";
         var code = new CodeWriter();
@@ -315,41 +316,41 @@ internal static class HandlerEmitter
             if (model.Message is not null)
             {
                 code.Line("/// <summary>Queues this job in the current unit of work. It runs once the change is committed and the time has come.</summary>");
-                using (code.Block($"{(model.ArgsArePublic ? "public" : "internal")} static void Enqueue(global::Ryoiki.IJobScheduler scheduler, {model.Message} args, global::System.DateTimeOffset due)"))
+                using (code.Block($"{(job.ArgsArePublic ? "public" : "internal")} static void Enqueue(global::Ryoiki.IJobScheduler scheduler, {model.Message} args, global::System.DateTimeOffset due)"))
                 {
-                    code.Line($"scheduler.Enqueue({model.JobName.Literal()}, args, due{(model.Key is null ? "" : $", {Key($"args.{model.Key.Property}")}")}{Expires()});");
+                    code.Line($"scheduler.Enqueue({job.Name.Literal()}, args, due{(job.Key is null ? "" : $", {Key($"args.{job.Key.Property}")}")}{Expires()});");
                 }
 
                 code.Line();
-                if (model.Key is not null)
+                if (job.Key is not null)
                 {
                     code.Line("/// <summary>Skips the jobs with this key that have not started, or that wait for another attempt, once the change is committed. What already runs goes on.</summary>");
-                    using (code.Block($"{(model.ArgsArePublic ? "public" : "internal")} static void Cancel(global::Ryoiki.IJobScheduler scheduler, {model.Key.Type} key)"))
+                    using (code.Block($"{(job.ArgsArePublic ? "public" : "internal")} static void Cancel(global::Ryoiki.IJobScheduler scheduler, {job.Key.Type} key)"))
                     {
-                        code.Line($"scheduler.Cancel({model.JobName.Literal()}, {Key("key")});");
+                        code.Line($"scheduler.Cancel({job.Name.Literal()}, {Key("key")});");
                     }
 
                     code.Line();
                     code.Line("/// <summary>Moves the jobs that <c>Cancel</c> would skip to another time. Does nothing if there are none.</summary>");
-                    using (code.Block($"{(model.ArgsArePublic ? "public" : "internal")} static void Reschedule(global::Ryoiki.IJobScheduler scheduler, {model.Key.Type} key, global::System.DateTimeOffset due)"))
+                    using (code.Block($"{(job.ArgsArePublic ? "public" : "internal")} static void Reschedule(global::Ryoiki.IJobScheduler scheduler, {job.Key.Type} key, global::System.DateTimeOffset due)"))
                     {
-                        code.Line($"scheduler.Reschedule({model.JobName.Literal()}, {Key("key")}, due{Expires()});");
+                        code.Line($"scheduler.Reschedule({job.Name.Literal()}, {Key("key")}, due{Expires()});");
                     }
 
                     code.Line();
                 }
             }
 
-            if (model.Batch > 0)
+            if (job.Batch > 0)
             {
                 code.Line($"internal static {TaskOf}<{Delivery}> Run(global::System.IServiceProvider services, string? args, {Token}) => RunBatch(services, [args], cancellationToken);").Line();
             }
 
-            using (code.Block(model.Batch > 0
+            using (code.Block(job.Batch > 0
                 ? $"internal static async {TaskOf}<{Delivery}> RunBatch(global::System.IServiceProvider services, global::System.Collections.Generic.IReadOnlyList<string?> batch, {Token})"
                 : $"internal static async {TaskOf}<{Delivery}> Run(global::System.IServiceProvider services, string? args, {Token})"))
             {
-                if (model.Batch > 0)
+                if (job.Batch > 0)
                 {
                     code.Line("var message = global::System.Linq.Enumerable.ToArray(global::System.Linq.Enumerable.Select(batch, Read));");
                     using (code.Block($"static {model.Message} Read(string? args)"))
@@ -365,12 +366,12 @@ internal static class HandlerEmitter
                     ReadArguments();
                 }
 
-                if (model.Batch == 0)
+                if (job.Batch == 0)
                 {
                     Traced(code, model.Traced);
                 }
 
-                foreach (var property in model.Batch > 0 ? model.Traced : [])
+                foreach (var property in job.Batch > 0 ? model.Traced : [])
                 {
                     code.Line($"global::Ryoiki.Telemetry.TraceAll({property.Tag.Literal()}, global::System.Linq.Enumerable.Select(message, static item => (object?)item.{property.Property}));");
                 }
@@ -378,7 +379,7 @@ internal static class HandlerEmitter
                 var isWrapped = Wrap(code, behaviors, parameter is null ? $"default({Success})" : "message");
                 if (once)
                 {
-                    code.Line($"return await global::Ryoiki.EntityFrameworkCore.JobRuns.Once({Resolve(module.Database!.FullName)}, {model.JobName.Literal()}, {Key($"message.{model.Key!.Property}")}, global::System.TimeSpan.FromTicks({model.Key.UniqueForTicks}L), {Resolve("global::System.TimeProvider")}, () => {execute}, cancellationToken{(isWrapped ? ", Wrap" : "")});");
+                    code.Line($"return await global::Ryoiki.EntityFrameworkCore.JobRuns.Once({Resolve(module.Database!.FullName)}, {job.Name.Literal()}, {Key($"message.{job.Key!.Property}")}, global::System.TimeSpan.FromTicks({job.Key.UniqueForTicks}L), {Resolve("global::System.TimeProvider")}, () => {execute}, cancellationToken{(isWrapped ? ", Wrap" : "")});");
                 }
                 else if (isWrapped)
                 {
@@ -414,12 +415,12 @@ internal static class HandlerEmitter
 
         static string Key(string value) => $"global::Ryoiki.JobKey.Of({value})";
 
-        string Expires() => model.ExpiresAfterTicks == 0 ? "" : $", expires: due + global::System.TimeSpan.FromTicks({model.ExpiresAfterTicks}L)";
+        string Expires() => job.ExpiresAfterTicks == 0 ? "" : $", expires: due + global::System.TimeSpan.FromTicks({job.ExpiresAfterTicks}L)";
 
         void ReadArguments()
         {
             code.Line($"var message = global::System.Text.Json.JsonSerializer.Deserialize<{model.Message}>(args ?? \"null\", global::Ryoiki.StoredJson.Options)");
-            code.Line($"    ?? throw new global::System.Text.Json.JsonException(\"The job {model.JobName} was queued without arguments.\");");
+            code.Line($"    ?? throw new global::System.Text.Json.JsonException(\"The job {job.Name} was queued without arguments.\");");
         }
     }
 

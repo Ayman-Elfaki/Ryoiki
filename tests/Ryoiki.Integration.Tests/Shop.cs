@@ -70,6 +70,9 @@ public sealed class ShopApp(string connection, FakeTimeProvider? clock = null, A
 {
     public static readonly DateTimeOffset Start = new(2027, 1, 1, 12, 0, 0, TimeSpan.Zero);
 
+    /// <summary>Beside the connections of the app, so that looking at the database does not disturb them.</summary>
+    private readonly NpgsqlDataSource _source = NpgsqlDataSource.Create(connection);
+
     public string Connection { get; } = connection;
 
     public FakeTimeProvider Clock { get; } = clock ?? new FakeTimeProvider(Start);
@@ -94,6 +97,7 @@ public sealed class ShopApp(string connection, FakeTimeProvider? clock = null, A
     public override async ValueTask DisposeAsync()
     {
         await base.DisposeAsync();
+        await _source.DisposeAsync();
         Postgres.Release(Connection);
     }
 
@@ -112,15 +116,13 @@ public sealed class ShopApp(string connection, FakeTimeProvider? clock = null, A
     /// <summary>Reads the database directly, so tests do not trust the mapping they are testing.</summary>
     public async Task<T> Scalar<T>(string sql)
     {
-        await using var source = NpgsqlDataSource.Create(Connection);
-        await using var command = source.CreateCommand(sql);
+        await using var command = _source.CreateCommand(sql);
         return await command.ExecuteScalarAsync() is T value ? value : default!;
     }
 
     public async Task<int> Execute(string sql)
     {
-        await using var source = NpgsqlDataSource.Create(Connection);
-        await using var command = source.CreateCommand(sql);
+        await using var command = _source.CreateCommand(sql);
         return await command.ExecuteNonQueryAsync();
     }
 
